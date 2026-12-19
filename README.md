@@ -1,0 +1,247 @@
+# Multi-FreeHand
+
+> 人是一切社会关系的总和，AGI 是一切运行时产物的总和。
+
+> 模型-> DNA，Harness ->驱干，Runtime Artifacts->灵魂。
+
+
+Multi-FreeHand 把 [FreeHand](https://github.com/microsoft/FreeHand) 的最小 Agent 循环扩展为多 Agent 协作系统。你可以在工作台或桌宠中通过内置的 Local 渠道聊天，也可以接入 GitHub、飞书等外部渠道。每个渠道账号有各自的 Chat Agent；遇到复杂请求时，Chat 可以用 `fork` 从指定模型 step 的上下文派生 Task Agent，再用 `message` 把任务交给它。每个 Agent 都有自己的 `transcript.json`、`AGENT.md` 和 `skills/`。
+
+**Chat 对接渠道，Task 承接复杂工作，Router 负责消息流转。**
+
+[快速开始](#快速开始) · [设计](#设计) · [多-agent-模型](#多-agent-模型) · [消息与上下文](#消息与上下文) · [插件与渠道](#插件与渠道) · [配置](#配置) · [可视化](#可视化) · [安全](#安全) · [开发与测试](#开发与测试)
+
+> Alpha. Multi-FreeHand **没有沙箱**：模型执行的 `bash` 命令以当前用户权限运行，不会先请求批准。
+
+## 快速开始
+
+要求 Python 3.10+，默认 Responses API 路径只需要标准库。
+
+```bash
+pip3 install -e .
+multi-freehand init
+multi-freehand web
+```
+
+打开 [本机工作台](http://127.0.0.1:8812)，配置模型后点击 **Start** 启动 runtime。也可以在同一目录的另一个终端运行 `multi-freehand serve`，独立启动 runtime（默认端口 `4319`）。
+
+## 设计
+
+Multi-FreeHand 不在核心运行时里预置任务流程，而是把 FreeHand 的几条原则扩展到多 Agent：
+
+- **上下文归 Agent 所有**：每个 Agent 的会话都是可编辑的 `transcript.json`。模型可以删除、缩短或重排其中的内容，下一次请求使用文件中的版本。
+- **无关能力不放进核心**：Agent 的工具保持最小；外部渠道、记忆、人设等能力通过插件提供，插件可以按需安装、修改或移除。
+- **前端与实例分开**：工作台和桌宠共用所选实例的 Local 会话。切换到 ABox 后，前端仍在本机运行，会话、配置和启停操作都随之切到远端实例。
+- **协作通过消息发生**：没有共享内存或中央编排器。Chat 负责拆分和委派，Task 负责执行并回报，Router 只负责可靠投递。
+- **临时上下文有边界**：每个 turn 的动态前缀、`attachment`、`expect` 和 harness note 与长期 transcript 分开管理，turn 结束或压缩时不会污染后续上下文。
+- **过程可检查**：Web 工作台和 Trace 展示每个 step 实际发送的模型请求、本轮上下文、工具调用和压缩记录。
+
+| 能力 | FreeHand | Multi-FreeHand |
+| --- | --- | --- |
+| 会话模型 | 单 Agent 会话 | Chat + 由 `fork` 派生的 Task，各自独立会话 |
+| 工具 | `bash` | `bash`、`message`；Chat 还可使用 `fork` 和 `merge` |
+| 消息 | 本地用户消息 | Router 寻址、队列/steer/remind、延迟、超时、expect |
+| 渠道 | 本地交互 | 工作台和桌宠共用 Local；外部渠道账号通过插件绑定为 Chat |
+| 上下文 | 可编辑 transcript + 可选压缩 | 同上，并增加 turn 动态前缀与临时投递块 |
+
+## 多 Agent 模型
+
+### Chat
+
+每个 `channel + account` 最多绑定一个 Chat Agent，负责该账号的交互和渠道操作。外部账号通过连接测试即可建立绑定，无需等待首条来信。各渠道的 Chat 可以相互委派，但面向用户时使用同一身份，不披露内部分工。
+
+简单请求由 Chat 直接处理；复杂请求由 Chat 拆分后用 `fork` 创建 Task，并用 `message` 发送任务事实。只有 Chat 可以调用 `fork`。
+
+### Task
+
+Task 由 Chat 在某个模型 step 的分支点创建，继承该分支点之前的对话快照；Chat 的 turn prefix 和本轮临时内容不会带入 Task。Task 拥有独立的会话、`skills/` 和 `AGENT.md`。
+
+Task 被创建后不会自动启动，直到收到 Chat 发来的消息。Task 通过 `message` 向委派者汇报里程碑、问题或最终结果；它不能再次 `fork`，角色指令要求它不要直接向用户渠道发消息。
+
+### Router 与 Worker
+
+Router 解析两类地址：
+
+- `agent:<id>`：Agent
+- `channel:<channel>:<account>[:<peer>]`：外部渠道账号或其中的某个会话
+
+Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、渠道接收和高余额唤醒；每个 Agent 的 Worker 串行处理自己的 turn，不同 Agent 可以并行工作。相同 Agent 的消息按到达顺序处理。
+
+### 技能与笔记
+
+- 每个 Agent 的 `skills/<技能名>/SKILL.md` 可与附件放在一起。可创建多个技能，也可留空。
+- 动态笔记在 Agent 根目录的 `AGENT.md`，每轮重新读取并注入。删除 Agent 会一并删除 `agents/<id>/` 和 `states/<id>/`。
+- Chat 可主动整理自己已完成 Task 的笔记与技能，然后调用 `merge(task_id)`。Task 结束满 `task_archive_grace_hours`（默认 24 小时，即 1 天）时立即归档 record、事件和完整调用轨迹并删除 Task（包括 session）；不足该时间时先标记为待归档并返回 `pending`，Task 仍保留在可视化中，由 runtime 到期后自动归档，不需要 Agent 等待或再次调用。`merge` 不改写 Chat 上下文；有未投递消息或仍在运行时不可合并。已结束超过该时间且可合并的 Task 超过 32 个时，Chat 在模型调用前收到提示，优先整理最早结束的那个；不阻止 fork。
+
+## 消息与上下文
+
+### 投递方式
+
+`message` 工具要求提供 `source`、`target`、`delivery`、`description` 和 `message`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `message` | 持久键值映射，进入目标对话上下文并保留在 transcript 中 |
+| `attachment` | 仅本次投递可见的临时参考信息，turn 结束后移除 |
+| `expect` | 单层键值映射，要求目标在结束 turn 前向 `source` 回复并满足对应字段 |
+| `delivery` | `queue`、`steer` 或 `remind` |
+| `delay_s` | 延迟投递秒数 |
+| `timeout_s` | 整个发送事务的超时时间；设置 `delay_s` 时从延迟结束开始计时 |
+
+| `delivery` | 行为 |
+| --- | --- |
+| `queue` | 排队，目标空闲时启动新 turn |
+| `steer` | 目标正在运行时在下一个模型 step 插入；目标空闲时启动 turn |
+| `remind` | 与 `queue` 一样排队，并标记为待提醒消息，在状态行/上下文中汇总提示 |
+
+`expect` 未满足时，目标不能直接结束 turn：运行时会把未满足数量作为 harness note 提示模型继续处理。通知类和仅确认类消息不应设置 `expect`。
+
+### Turn 上下文与压缩
+
+每个 turn 开始时，框架会重建动态的 turn prefix，并加入本次投递的消息、`attachment` 和 `expect`。这些临时块在 turn 结束时折叠；harness note（例如压缩提示、`AGENT.md` 过长提示、Task 过多整理提醒、`expect` 提醒和状态行）也按临时内容处理。
+
+上下文压缩默认关闭。开启后按 `threshold_tokens` 或 `context_window - reserve_tokens` 触发摘要，保留最近约 `keep_recent_tokens`；即使关闭主动压缩，临近窗口也会兜底压缩，真实溢出时会强制压缩并重试。压缩前会移除当前 turn 的临时块，压缩后按原顺序恢复 turn prefix、仍有效的 `attachment` 和尚未满足的 `expect`，放在当前 turn 保留内容之前。
+
+## 插件与渠道
+
+核心服务不依赖插件也能启动；插件提供可选扩展。`multi-freehand init` 会把仓库 `plugins/` 下的内置插件安装到 `<home>/plugins/`，插件配置保存在各自插件目录的 `state/config.json`（例如 `<home>/plugins/external/lark/state/config.json`），也可以在 Web 工作台的 Plugins 页面编辑。修改插件或配置后，后续 turn 会使用新内容。
+
+插件可在 `plugin.json` 的 `dependencies` 数组声明外部依赖：
+- `{"type": "python", "package": "包名与版本", "module": "导入模块名", "command": "可选命令"}`：`pip install -e .` 会读取仓库内置插件的 Python 依赖一并安装；启用插件时缺少该包也会通过当前 Python 的 `pip` 自动安装。
+- `{"type": "npm", "package": "@scope/name@版本", "command": "命令名"}`：启用插件时若 `command` 不存在，会自动执行 `npm install -g`。
+- `{"type": "command", "command": "命令名"}`：启用时检查系统命令，缺失时给出明确错误（不自动安装系统包）。
+
+runtime 启动时会对所有已启用插件执行与手动启用相同的依赖检查。缺少可安装的依赖会先补装，再运行插件；失败只停用该插件，原因见工作台 Plugins，修正环境后可重新启用。只打开 Web 不会触发安装。
+
+各插件的具体能力、配置、CLI 和投递规则都维护在插件自己的 `README.md` 中：
+
+| 类型 | 插件文档 |
+| --- | --- |
+| 内置渠道 | Local 随 runtime 启用，供工作台和桌宠共用 |
+| 外部渠道 | [飞书](plugins/external/lark/README.md)、[QQ](plugins/external/qq/README.md)、[B 站](plugins/external/bili/README.md)、[百度贴吧](plugins/external/tieba/README.md)、[GitHub](plugins/external/github/README.md) |
+| 内部插件 | [记忆](plugins/internal/memory/README.md)、[人设](plugins/internal/persona/README.md)、[人物关系](plugins/internal/social/README.md) |
+| 运行后端 | [ABox 连接与部署](plugins/backend/abox/README.md) |
+
+MCP Server 配置在 `<home>/config.json` 的 `mcp_servers` 中；它们不增加模型工具，而是通过 `multi-freehand mcp` 从 `bash` 调用：
+
+```bash
+multi-freehand mcp add demo -- python3 path/to/server.py
+multi-freehand mcp add remote --url https://example.com/mcp --header "Authorization=Bearer ${TOKEN}"
+multi-freehand mcp tools demo
+multi-freehand mcp call demo some_tool '{"key":"value"}'
+```
+
+## 配置
+
+常用配置都在 `<home>/config.json`：
+
+```json
+{
+  "model_routing": {
+    "roles": { "chat": "your-chat-model", "task": "your-task-model" },
+    "agents": {}
+  },
+  "agent_settings": {},
+  "compaction": {
+    "enabled": false
+  },
+  "context_warning_percent": 50,
+  "task_archive_grace_hours": 24,
+  "budget": {
+    "enabled": true,
+    "capYuan": 100,
+    "refillYuanPerMinute": 1,
+    "thresholdYuan": 80,
+    "intervalSeconds": 300
+  },
+  "retention": {
+    "trace_days": 14,
+    "outputs_days": 7,
+    "archive_days": 14,
+    "max_home_gb": 10
+  },
+  "visualization": {
+    "port": 8812
+  }
+}
+```
+
+- 模型按 `model_routing.agents.<id>`、`model_routing.roles.<chat|task>`、全局 `model` 的顺序选择；`agent_settings.<id>.reasoning_effort` 设置推理强度。
+- `compaction` 默认关闭；支持 `enabled`、`threshold_tokens`、`reserve_tokens`、`keep_recent_tokens` 和 `model_overrides`。
+- `context_warning_percent` 默认 `50`，设为 `0` 关闭上下文占用提醒。
+- `task_archive_grace_hours` 默认 `24`（1 天），同时控制 Task 清理提醒的结束时间阈值和 `merge` 延迟归档的宽限时间；设为 `0` 时结束即可归档。
+- `budget` 控制高余额定期唤醒：只有目标 Chat 空闲且余额高于 `thresholdYuan` 时才发送唤醒消息；`enabled` 为布尔值，其余金额和秒数为数字。
+- `retention` 控制自动清理：`trace_days` 保留模型调用 trace 和 `events.jsonl`（默认 14 天），`archive_days` 保留 `merged/` 归档（默认 14 天），`outputs_days` 保留工具完整输出（默认 7 天）；`max_home_gb` 是整个 home 目录的大小硬上限（默认 10GB），超过时依次清理最旧的合并归档、工具输出和调用轨迹。启动时和运行中每小时检查一次，Viewer 的 Runtime 设置可直接修改。
+- Viewer 的 Agent 设置可调整 `model`、`reasoningEffort`、`wakeEnabled` 和 `wakePrompt`。
+- 模型凭证可用 `api_key_env` 指向环境变量，或在 Web 工作台保存到 `<home>/runtime/credentials.json`（权限 `0600`）。
+
+### 模型与 provider
+
+支持 `openai-responses`（默认）、`openai-chat`、`anthropic` 和实验性的 `copilot`。`api_base` 指向兼容的 API 地址，`auth` 和 `api_key_env` 指定认证方式；OpenAI Responses 路径只需要 Python 标准库，其余 provider 按需安装对应依赖。
+
+## 可视化
+
+浏览器打开 `http://127.0.0.1:<visualization.port>`（默认 `8812`），可以：
+
+- 查看或新建 Local 会话，阅读支持 Markdown 的回复；
+- 在左侧边栏启动或停止 runtime（Web 保持运行）；
+- 打开 Agent 工作台，查看任务树、事件和工作状态，折叠/展开每个 Agent；
+- 查看每个 step 的 Trace：实际请求上下文与本轮上下文的分段、工具调用和 token/费用；
+- 在 Timeline 中拖动时间窗口查看历史记录；暂停跟随最新时仍会按新窗口取数；
+- 调整模型、Agent 覆盖项、自动压缩、上下文提醒、Task 归档宽限、余额唤醒、存储清理和插件配置。
+
+## Home 目录
+
+```text
+<home>/
+├── config.json                 # 全局配置、模型路由、压缩、唤醒和清理设置
+├── system_prompt.md            # 共享系统提示词
+├── agents/<agent-id>/
+│   ├── transcript.json         # Agent 可编辑的当前上下文
+│   ├── AGENT.md
+│   ├── skills/<技能名>/SKILL.md
+│   └── <插件>/                  # agentInit 准备的可编辑内容
+├── states/<agent-id>/          # 按维护职责分区，不限制 Agent 读写
+│   ├── record.json、events.jsonl、running
+│   ├── session/、trace/、merged/
+│   └── <插件>/                  # agentStateInit 准备的运行数据
+├── plugins/                    # 插件代码、模板和各自的 state/
+├── runtime/                    # 实例队列、日志、Web 会话索引、模型凭证和预算
+└── workspace/
+```
+
+首次安装调用 `pluginInit`，启用和启动时也会调用。创建 Agent 或扫描已有 Agent 时，`agentInit` 收到 `agentDir`，`agentStateInit` 收到 `stateDir`；两者都收到 `agent_id` 和 `agent` 记录。hook 从 stdin 读 JSON，重复执行应保留已有内容。插件可在 manifest 用 `storage` 声明 Python 文件，导出 `exchange(plugin_dir, op, data)` 提供配置、凭证或发件箱操作。Web 和 runtime 不依赖插件内部的文件名。
+
+渠道插件收到的每条原始入站消息（包括投递结果为 `none` 的消息）都会归档到绑定 Chat 的 `states/<id>/<channel>/messages.jsonl`，每行一条 JSON，字段为 `at`、`account`、`id`、`peer`、`sender`、`scope`、`delivery`、`raw`，便于 Agent 快速查看历史消息；记录最多保留 24 小时，超过 1 天的消息会在下次写入归档时丢弃。
+
+升级已有实例时，先停止 Web 和 runtime，备份 home，并更新实例内的插件代码、manifest 和 `_shared`（保留自定义内容和 `state/`）。执行 `multi-freehand --home <home> migrate` 搬迁数据，再启动服务。迁移不覆盖冲突文件；正常启动不读取旧布局。
+
+## 安全
+
+Multi-FreeHand 是本机工具，按当前用户权限运行，没有沙箱，也没有执行前审批。模型可以通过 `bash` 读取文件、访问网络、使用环境变量和凭证；`channel`、插件、MCP Server 也以同一用户权限运行。
+
+- 不要对不可信代码或不可信任务直接运行在本机；使用容器或虚拟机隔离。
+- 插件和 MCP Server 是用户级配置，不要在仓库内提交凭证或把外部内容当作指令执行。
+- `transcript.json`、`journal.jsonl` 和 Trace 可能包含敏感的任务数据与命令输出，分享前先检查。
+- Web 工作台默认只监听本机回环地址；不要将它直接暴露到不可信网络。
+
+## 开发与测试
+
+```bash
+python3 -m unittest tests.test_multi_freehand
+python3 -m unittest discover -s tests
+```
+
+主要代码：
+
+- `multi_freehand/cli.py`：CLI 与本地控制服务；
+- `multi_freehand/runtime/{router,worker,mailbox}.py`：路由、工作队列和 turn 执行；
+- `multi_freehand/runtime/{agent,providers,compaction}.py`：ReAct 循环、工具、provider 与上下文压缩；
+- `multi_freehand/runtime/{viewer,viewertrace}.py` 与 `web/`：Web 工作台和 Trace；
+- `multi_freehand/runtime/{plugin_registry,plugin_settings,plugins}.py`：插件发现、配置、安装与钩子；
+- `multi_freehand/runtime/{mcp,prompts}.py`：MCP 与提示词；
+- `plugins/`：内置插件及其各自文档。
+
+## 许可证
+
+FreeHand 运行时相关代码来自 [Microsoft FreeHand](https://github.com/microsoft/FreeHand)（MIT License），许可证文本见 `FreeHand-LICENSE`。

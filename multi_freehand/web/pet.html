@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Dafeiyu · Local</title>
+<meta name="mfh-target" content="__MFH_TARGET__" data-scope="__MFH_SCOPE__"><script src="backend.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#143e4a;background:#e8f4f1}body.native{background:transparent}main{width:min(100%,400px);margin:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+button,select,input,a{font:inherit}button,select,a{cursor:pointer;color:inherit}button{border:0;border-radius:9px;background:#e4f1ed;padding:5px 10px}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #137a72}button:disabled,input:disabled{opacity:.55;cursor:default}
+#stage{position:relative;height:150px;text-align:center}.native #stage{ -webkit-app-region:drag}#pet{padding:0;width:70%;height:100%;background:transparent;-webkit-app-region:no-drag}video{height:100%;width:100%;object-fit:contain}
+#bubble{position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);width:max-content;max-width:90%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:white;box-shadow:0 2px 10px #1232;-webkit-app-region:no-drag}
+#bubble.below{bottom:auto;top:calc(100% + 4px)}
+.surface{background:#fcfdfd;color:#243746;border:1px solid #34495c30;border-radius:15px;box-shadow:0 2px 6px #25374514;overflow:hidden;font-size:13px;line-height:1.4}
+.strip{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 12px 10px 15px}.metrics,.foot{display:flex;align-items:center;gap:10px}.state{font-size:11px;color:#586772}.state:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;background:#95a1a8}.state.running:before{background:#29805f}
+.metrics{flex-wrap:wrap;gap:2px 9px;margin-top:4px;color:#51616c;font-size:11px;font-variant-numeric:tabular-nums}.metrics button,.foot button{background:transparent;color:inherit;padding:2px 4px}.metrics button:hover,.foot button:hover{background:#edf1f3}
+#menu{border-top:1px solid #e4e9ed;padding:5px 8px 7px}.menu-row{display:flex;align-items:center;gap:9px;width:100%;min-height:30px;padding:4px 8px;color:inherit;background:transparent;border-radius:6px;text-decoration:none;text-align:left}.menu-row:hover{background:#edf2f5}.menu-row svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;fill:none;flex:none;color:#657987}.menu-row span{margin-left:auto;color:#81919b}.action-row{position:relative}.action-row select{position:absolute;inset:0;width:100%;opacity:0}.action-row:focus-within{outline:2px solid #137a72}
+#power.stopped{color:#166443}#power.running{color:#a0353e}#power svg{color:inherit}.foot{justify-content:space-between;align-items:flex-start;border-top:1px solid #e4e9ed;margin-top:4px;padding:6px 6px 0;color:#586772;font-size:11px}.foot details{flex:1}.foot summary,.foot button{padding:4px;cursor:pointer}.foot p{margin:4px;line-height:1.6}.foot a{color:inherit}
+#notice:empty{display:none}#notice{background:#fff4df;color:#73521c;padding:5px 14px;font-size:12px}
+[hidden]{display:none!important}
+body:not(.native){min-height:100svh;display:grid;align-items:end;background:#efeff5}
+.native main{position:absolute;inset:auto 0 0;min-height:180px;justify-content:flex-end}
+.native #dock[hidden]{display:block!important;visibility:hidden;pointer-events:none}
+.native.below #dock{order:1}
+.native.below #dock:after{top:-6px;bottom:auto;transform:rotate(225deg)}
+body{--ink:#292941;--muted:#646579;--accent:#59538f;color:var(--ink)}
+.surface{color:var(--ink);background:#fffefe;border:1px solid #d9d8e2;box-shadow:0 2px 6px #26263d12;position:relative;margin:0 5px 5px;overflow:visible}
+.menu-row:hover{background:#f1f0f7}
+.surface:after{content:"";position:absolute;width:10px;height:10px;bottom:-6px;left:calc(50% - 5px);background:#fffefe;border:solid #d9d8e2;border-width:0 1px 1px 0;transform:rotate(45deg)}
+.header-actions{display:flex;align-items:center;gap:2px;flex:none}
+#menu{border-top:0}
+.icon-btn{display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:50%;color:var(--muted);background:transparent}.icon-btn:hover{background:#efeff5}.icon-btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#log{min-height:48px;max-height:145px;overflow:auto;overscroll-behavior:contain;padding:3px 14px;scrollbar-width:thin}
+#log:empty{display:none}#empty{margin:5px 16px 13px;color:var(--muted);font-size:13px}#log:not(:empty)+#empty{display:none}
+#log>article{overflow-wrap:anywhere;width:fit-content;max-width:90%;font-size:13px;line-height:1.46;margin:5px 0;padding:7px 10px;border-radius:12px 12px 12px 4px;background:#f2f1f6}
+#log .user{white-space:pre-wrap;margin-left:auto;background:#e9e6f6;color:#383453;border-radius:12px 12px 4px 12px}
+#log .assistant{overflow-x:auto}
+#log .assistant :is(p,ul,ol,blockquote,h1,h2,h3,h4,h5,h6,pre){margin:.45em 0}
+#log .assistant>:first-child{margin-top:0}#log .assistant>:last-child{margin-bottom:0}
+#log :is(h1,h2,h3,h4,h5,h6){font-size:1.06em}#log h1{font-size:1.18em}
+#log :is(ul,ol){padding-left:1.4em}#log blockquote{border-left:2px solid var(--muted);padding-left:.6em}
+#log .task{list-style:none}#log .box:before{content:"☐ "}#log .box.on:before{content:"☑ "}
+#log a{color:var(--accent)}#log code{font-size:.92em}#log pre,#log .table,#log .math.display{overflow-x:auto}
+#log pre{padding:6px 8px;background:color-mix(in srgb,currentColor 6%,transparent);border-radius:6px}
+#log .code-bar{font-size:.85em;color:var(--muted)}#log .code-tools{display:none}
+#log table{border-collapse:collapse}#log :is(th,td){padding:3px 6px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);text-align:start}
+#chat form{display:flex;align-items:center;gap:6px;margin:9px 10px 10px;padding:4px 5px 4px 11px;border-radius:14px;background:#f5f4f8;border:1px solid #e8e6ee}
+#chat form:focus-within{border-color:#a8a1c9}#text{background:transparent;border:0;outline:none;min-width:0;flex:1;padding:5px 0;color:var(--ink);font-size:13px}#text::placeholder{color:#67677a}
+#send{background:var(--accent);color:white}#send:disabled{background:#dddbe6;color:#747284;opacity:1}
+.panel-body{position:relative;height:var(--panel-height,110px)}
+.strip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 4px;padding:10px 9px 5px 14px}
+.strip .metrics{grid-column:1/-1;margin:1px 0 0;gap:2px 14px;color:#626173}
+.metric{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.metric{position:relative}
+.metric[data-tip]:is(:hover,:focus-visible):not([aria-expanded=true]){color:var(--accent)}
+.metric[data-tip]:is(:hover,:focus-visible):not([aria-expanded=true])::after{content:attr(data-tip);position:absolute;z-index:5;top:calc(100% + 5px);left:50%;transform:translateX(-50%);width:max-content;pointer-events:none;background:#faf9fd;color:#433f56;border:1px solid #dedbe7;padding:4px 9px;border-radius:8px;font:500 11px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 2px 6px #25223712}
+#budgetMetric[data-tip]::after{left:0;transform:none}
+.metric svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;color:#79768d}
+.metrics .metric:is(button){min-height:22px;padding:0 4px;margin-left:-4px;border-radius:5px}
+.header-actions .menu-row{display:grid;place-items:center;width:25px;height:28px;min-height:0;padding:0;border-radius:7px}
+.header-actions .menu-row svg{width:16px;height:16px;color:inherit}
+#heightGrip{display:grid;place-items:center;position:absolute;z-index:1;top:0;left:15%;width:70%;height:10px;cursor:ns-resize;touch-action:none;user-select:none;border-radius:4px}
+#heightGrip:after{content:"";width:26px;height:3px;background:#d5d2dd;border-radius:4px}
+#heightGrip:hover:after,#heightGrip:focus-visible:after{background:#867da1}
+.agent-metric{position:relative}
+#count:disabled{opacity:1;cursor:default;background:transparent}
+#count[aria-expanded=true]{background:#efedf6;color:var(--accent)}
+#agents{position:absolute;z-index:2;right:0;top:calc(100% + 2px);box-sizing:border-box;width:max-content;max-width:165px;max-height:var(--panel-height,110px);overflow:auto;padding:7px 10px;background:#fffefe;color:var(--ink);border:1px solid #dfdce8;border-radius:9px;box-shadow:0 3px 10px #2929411c}
+#agents strong{font-size:10px;font-weight:550;color:var(--muted)}#agentList{list-style:none;padding:0;margin:2px 0 0}
+#agentList li{display:flex;align-items:baseline;gap:6px;padding:3px 0;font-size:12px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+#agentList li:before{content:"";width:5px;height:5px;flex:none;border-radius:50%;background:#358665;align-self:center}
+.panel-body #chat{position:absolute;inset:0;overflow:auto}
+.panel-body #chat{display:flex;flex-direction:column}
+.panel-body #log{min-height:0;max-height:none;flex:1}
+.panel-body #chat form{flex:none;margin-top:auto}
+.native #pet{cursor:grab;touch-action:none;user-select:none}.native #pet:active{cursor:grabbing}.native #clip{pointer-events:none}
+#themeMoon,body[data-theme=dark] #themeSun{display:none}
+body[data-theme=dark] #themeMoon{display:block}
+body[data-theme=dark]{--ink:#f0edf7;--muted:#b4afc2;--accent:#b6a9e8;--paper:#25232d;--line:#484451;--well:#322f3c;color-scheme:dark}
+body[data-theme=dark]:not(.native){background:#1c1b22}
+[data-theme=dark] :is(.surface,#agents,#bubble),[data-theme=dark] .surface:after{background:var(--paper);border-color:var(--line);color:var(--ink)}
+[data-theme=dark] :is(.state,.metrics,.metric svg),[data-theme=dark] #text::placeholder{color:var(--muted)}
+[data-theme=dark] :is(.menu-row:hover,.icon-btn:hover,.metric:hover,#count[aria-expanded=true],#log>article,#chat form){background:var(--well);border-color:var(--line)}
+[data-theme=dark] #log .user{background:#483f60;color:#f4edff}
+[data-theme=dark] #chat form:focus-within{border-color:var(--accent)}
+[data-theme=dark] #send{color:#282337}
+[data-theme=dark] #send:disabled{background:#423e4d;color:#a39daf}
+[data-theme=dark] #notice{background:#403726;color:#f3d89e}
+[data-theme=dark] #power.stopped{color:#83d3af}[data-theme=dark] #power.running{color:#f09da3}
+[data-theme=dark] #heightGrip:after{background:#615b71}
+[data-theme=dark] .metric[data-tip]:is(:hover,:focus-visible)::after{background:#37333f;border-color:#575163;color:#f2edf8}
+#pet{position:relative}
+#petIcon{position:absolute;inset:0;margin:auto;width:60px;height:60px;padding:10px;background:#edf4fa;border:1px solid #9bb8c6;border-radius:50%;color:#356078;pointer-events:none}
+#pet.has-frame #petIcon{display:none}
+#mediaNotice{margin:0;padding:3px 14px;color:var(--muted);font-size:11px}
+</style><main>
+<div class="surface" id="dock" hidden><div id="heightGrip" role="slider" tabindex="0" aria-orientation="vertical" aria-label="Panel height" title="Drag to resize"></div><section class="strip"><span class="state" id="state">Connecting…</span>
+<div class="header-actions" role="group" aria-label="Pet controls">
+<button class="menu-row" id="petTheme" type="button" title="Switch to dark theme" aria-label="Switch to dark theme"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="themeSun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path id="themeMoon" d="M20.4 14.1A8.8 8.8 0 0 1 9.9 3.6a8.8 8.8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="menu-row" id="settings" title="Settings" aria-label="Settings" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.6 2.3-1.8 1-2.3-.7-2 3.4 1.7 1.7v2.6l-1.7 1.7 2 3.4 2.3-.7 1.8 1 .6 2.3h4l.6-2.3 1.8-1 2.3.7 2-3.4-1.7-1.7v-2.6L20.7 9l-2-3.4-2.3.7-1.8-1L14 3z"/><circle cx="12" cy="12" r="3.2"/></svg></a>
+<a class="menu-row" id="plugins" title="Plugins" aria-label="Plugins" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v4m6-4v4M6 8h10v3a5 5 0 0 1-10 0zM11 16v1a3 3 0 0 0 3 3h3"/></svg></a>
+<button class="menu-row" id="power" title="Start instance" aria-label="Start instance" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v7M6 5a7 7 0 1 0 8 0"/></svg></button>
+<button class="menu-row" id="closePet" title="Close pet" aria-label="Close pet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9 3H4v14h5m-1-7h9m-4-4 4 4-4 4"/></svg></button>
+</div><div class="metrics" id="metrics" hidden>
+<span id="budgetMetric" class="metric" role="img"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 6V4H5a2 2 0 0 0 0 4h12v8H5a2 2 0 0 1-2-2V6"/><path d="M17 10h-4v3h4"/></svg><span id="balance"></span></span>
+<span id="spendMetric" class="metric" role="img"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5l2 1 3-1 3 1 2-1v15l-2-1-3 1-3-1-2 1zM8 7h4M8 10h4"/></svg><span id="spent"></span></span>
+<div class="agent-metric"><button id="count" class="metric" aria-controls="agents" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="7" r="2.7"/><path d="M2.5 16c.2-3 2-4.5 5.5-4.5s5.3 1.5 5.5 4.5M13 4.7a2.5 2.5 0 0 1 0 4.7M14.5 11.8c2 .4 2.9 1.9 3 3.8"/></svg><span id="activeCount"></span></button><section id="agents" aria-label="Active agents" hidden><strong>Active agents</strong><ul id="agentList"></ul></section></div></div></section>
+<div id="notice" role="status"></div><p id="mediaNotice" role="status" hidden>Animation unavailable. Chat is still available when the instance is running.</p>
+<div class="panel-body"><section id="chat" aria-label="Local chat" hidden>
+<div id="log" role="log" aria-label="Messages" aria-live="polite"></div><p id="empty">Start a conversation.</p><form><input id="text" placeholder="Message Dafeiyu…" aria-label="Message" autocomplete="off" required><button id="send" class="icon-btn" aria-label="Send message" title="Send message"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5 5 5-5 5 5"/></svg></button></form></section>
+</div></div>
+<div id="stage"><button id="pet" aria-label="Toggle pet panel" aria-expanded="false" aria-controls="dock"><video muted playsinline id="clip"></video><svg id="petIcon" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 20q11-18 23-3l7-5v16l-7-5Q16 38 5 20Z"/><circle cx="13" cy="19" r="1.5" fill="currentColor"/></svg></button><button id="bubble" hidden></button></div>
+</main><script src="md.js"></script><script src="pet.js"></script></html>

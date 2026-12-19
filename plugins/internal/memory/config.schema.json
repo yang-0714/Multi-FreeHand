@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "title": "记忆",
+  "default": {
+    "ttlDays": 7,
+    "promiseGraceDays": 3
+  },
+  "properties": {
+    "ttlDays": { "type": "number", "title": "记忆保留天数" },
+    "promiseGraceDays": { "type": "number", "title": "承诺宽限天数" }
+  }
+}

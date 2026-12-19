@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "title": "飞书",
+  "default": {},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "title": "飞书账号",
+        "properties": {
+          "title": { "type": "string", "title": "会话标题" },
+          "webhookHost": { "type": "string", "title": "Webhook 监听地址" },
+          "webhookPort": { "type": "number", "title": "Webhook 端口" },
+          "webhookPath": { "type": "string", "title": "Webhook 路径" },
+          "baseURL": { "type": "string", "title": "API 地址" },
+          "cli": { "type": "array", "title": "CLI 命令", "items": { "type": "string", "title": "参数" } },
+          "cliEnv": {
+            "type": "object",
+            "title": "CLI 环境变量",
+            "additionalProperties": { "type": "string", "title": "值" }
+          }
+        }
+      }
+    }
+  }
+}

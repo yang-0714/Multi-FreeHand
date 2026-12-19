@@ -1,0 +1,10 @@
+{
+  "kind": "backend",
+  "backend": "backend.py",
+  "storage": "../../_shared/storage.py",
+  "enabled": false,
+  "description": "ABox deployment launcher and ModelZoo gateway integration.",
+  "cli": ["python3", "cli.py"],
+  "modelAdapter": ["python3", "adapter.py"],
+  "modelCatalog": ["python3", "catalog.py"]
+}

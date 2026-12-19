@@ -1,0 +1,35 @@
+{
+  "storage": "../../_shared/storage.py",
+  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
+  "kind": "external",
+  "description": "Baidu Tieba: list forums and threads, read hot replies and sub-replies, check @ mentions, sign in, follow forums, reply to threads/sub-replies/@ mentions, send private messages, and incrementally receive @ mentions and private messages through the plugin CLI.",
+  "dependencies": [
+    {
+      "type": "command",
+      "command": "curl"
+    },
+    {
+      "type": "command",
+      "command": "openssl"
+    }
+  ],
+  "cli": ["python3", "cli.py"],
+  "system": ["python3", "cli.py", "system"],
+  "account": ["python3", "cli.py", "_account"],
+  "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
+  "agentInit": ["python3", "../../_shared/agent_init.py"],
+  "channel": {
+    "label": "百度贴吧",
+    "login": "qr",
+    "fields": [
+      {
+        "key": "bduss",
+        "label": "BDUSS",
+        "secret": true,
+        "placeholder": "扫码登录，或粘贴 Cookie 中的 BDUSS 值"
+      }
+    ],
+    "credentialKeys": ["bduss"],
+    "hintKey": "uid"
+  }
+}

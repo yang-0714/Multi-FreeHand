@@ -1,0 +1,10 @@
+{
+  "title": "ABox",
+  "type": "object",
+  "default": {"box": "", "app": "", "instanceRoot": "/root/multi-freehand-live"},
+  "properties": {
+    "box": {"type": "string", "title": "Box（环境/名称）"},
+    "app": {"type": "string", "title": "已部署的 Web 应用名"},
+    "instanceRoot": {"type": "string", "title": "远端实例根目录"}
+  }
+}

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "multi-freehand"
+dynamic = ["version", "dependencies"]
+description = "Multi-FreeHand agents on the FreeHand runtime: bash and message tools, Chat binding, and Task trees."
+requires-python = ">=3.10"
+
+[project.scripts]
+multi-freehand = "multi_freehand.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "multi_freehand.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["multi_freehand*"]
+
+[tool.setuptools.package-data]
+multi_freehand = ["runtime/run.sh", "web/*.html", "web/*.css", "web/*.js", "web/*.cjs", "web/pet-media/*.webm", "web/pet-media/*.md"]

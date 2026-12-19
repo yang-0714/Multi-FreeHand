@@ -1,0 +1,40 @@
+{
+  "storage": "../../_shared/storage.py",
+  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
+  "kind": "external",
+  "description": "Bilibili private messages, comments and comment replies across video/dynamic/article and other comment resources, and incremental receiving of private messages, comment replies, and @ mentions through the plugin CLI; videos, users, dynamics, search, favorites, and interactions through `bili` (bilibili-cli); other SDK capabilities through `bili-python` + `bilibili_api`.",
+  "cli": ["python3", "cli.py"],
+  "dependencyEnvironments": ["python3", "auth.py", "--dependency-environments"],
+  "dependencies": [
+    {
+      "type": "python",
+      "package": "bilibili-cli==0.6.2",
+      "module": "bili_cli",
+      "command": "bili"
+    },
+    {
+      "type": "python",
+      "package": "bilibili-api-python==17.4.2",
+      "module": "bilibili_api"
+    },
+    {
+      "type": "python",
+      "package": "qrcode",
+      "module": "qrcode"
+    }
+  ],
+  "system": ["python3", "cli.py", "system"],
+  "account": ["python3", "cli.py", "_account"],
+  "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
+  "agentInit": ["python3", "../../_shared/agent_init.py"],
+  "bin": {
+    "bili": ["python3", "auth.py"],
+    "bili-python": ["python3", "sdk.py"]
+  },
+  "channel": {
+    "label": "哔哩哔哩",
+    "login": "qr",
+    "credentialKeys": ["sessdata", "dedeuserid"],
+    "hintKey": "dedeuserid"
+  }
+}

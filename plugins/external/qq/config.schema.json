@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "title": "QQ",
+  "default": {},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "title": "QQ 账号",
+        "properties": {
+          "title": { "type": "string", "title": "会话标题" },
+          "listen": { "type": "boolean", "title": "自动监听" },
+          "baseURL": { "type": "string", "title": "API 地址" },
+          "tokenURL": { "type": "string", "title": "Token 地址" }
+        }
+      }
+    }
+  }
+}

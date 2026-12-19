@@ -1,0 +1,22 @@
+{
+  "storage": "../../_shared/storage.py",
+  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
+  "kind": "external",
+  "description": "QQ bot private and group chats; gateway receiving, sending, user and group profiles, members, recalls, and media via CLI.",
+  "cli": ["python3", "cli.py"],
+  "system": ["python3", "cli.py", "system"],
+  "account": ["python3", "cli.py", "_account"],
+  "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
+  "agentInit": ["python3", "../../_shared/agent_init.py"],
+  "channel": {
+    "label": "QQ",
+    "create": {
+      "label": "创建 QQ 机器人",
+      "url": "https://q.qq.com/"
+    },
+    "fields": [
+      { "key": "appId", "label": "App ID", "placeholder": "102..." },
+      { "key": "appSecret", "label": "App Secret", "secret": true }
+    ]
+  }
+}

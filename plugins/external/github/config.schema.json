@@ -1,0 +1,72 @@
+{
+  "type": "object",
+  "title": "GitHub",
+  "default": {},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "title": "GitHub 账号",
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "会话标题"
+          },
+          "apiURL": {
+            "type": "string",
+            "title": "GitHub REST API 地址",
+            "description": "默认 https://api.github.com；GitHub Enterprise 可改为对应 API 地址。"
+          },
+          "poll": {
+            "type": "object",
+            "title": "轮询 GitHub 通知",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "title": "启用轮询",
+                "default": true
+              },
+              "intervalMs": {
+                "type": "number",
+                "title": "轮询间隔（毫秒）",
+                "minimum": 1000,
+                "default": 60000
+              },
+              "replayUnread": {
+                "type": "boolean",
+                "title": "首次纳入未读通知",
+                "default": false
+              },
+              "requestTimeoutS": {
+                "type": "number",
+                "title": "单次请求上限（秒）",
+                "minimum": 1,
+                "maximum": 22,
+                "default": 20
+              },
+              "reasons": {
+                "type": "array",
+                "title": "纳入的通知原因（留空表示全部）",
+                "items": { "type": "string" },
+                "default": ["mention", "team_mention", "review_requested", "assign", "comment", "author"]
+              },
+              "repos": {
+                "type": "array",
+                "title": "仓库白名单 owner/name（留空表示全部）",
+                "items": { "type": "string" },
+                "default": []
+              },
+              "ignoreBots": {
+                "type": "boolean",
+                "title": "忽略 Bot 账号的通知",
+                "default": true
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "storage": "../../_shared/storage.py",
+  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
+  "kind": "external",
+  "description": "Lark bot messages, reaction events, group chats, and inbound via lark-cli standard event long connection or native webhook; full capabilities through lark-cli.",
+  "dependencies": [
+    {
+      "type": "npm",
+      "package": "@larksuite/cli@1.0.50",
+      "command": "lark-cli"
+    }
+  ],
+  "cli": [
+    "python3",
+    "cli.py"
+  ],
+  "system": [
+    "python3",
+    "cli.py",
+    "system"
+  ],
+  "account": [
+    "python3",
+    "cli.py",
+    "_account"
+  ],
+  "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
+  "agentInit": ["python3", "../../_shared/agent_init.py"],
+  "bin": {
+    "lark-cli": ["python3", "auth.py"]
+  },
+  "channel": {
+    "label": "飞书",
+    "create": {
+      "label": "创建飞书机器人",
+      "url": "https://open.feishu.cn/app"
+    },
+    "fields": [
+      { "key": "appId", "label": "App ID", "placeholder": "cli_..." },
+      { "key": "appSecret", "label": "App Secret", "secret": true },
+      { "key": "verificationToken", "label": "Verification Token", "secret": true, "optional": true, "placeholder": "可选，Webhook 事件校验" }
+    ]
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "type": "object",
+  "title": "Bilibili",
+  "default": {},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "title": "Bilibili 账号",
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "会话标题"
+          },
+          "cli": {
+            "type": "array",
+            "title": "CLI 命令",
+            "items": { "type": "string", "title": "参数" }
+          },
+          "python": {
+            "type": "string",
+            "title": "Bilibili Python 解释器（qrcode 与 bilibili_api）"
+          },
+          "baseURL": {
+            "type": "string",
+            "title": "私信 API 地址"
+          },
+          "apiURL": {
+            "type": "string",
+            "title": "Web API 地址"
+          },
+          "passportURL": {
+            "type": "string",
+            "title": "Passport 地址"
+          },
+          "navURL": {
+            "type": "string",
+            "title": "账号信息地址"
+          },
+          "poll": {
+            "type": "object",
+            "title": "轮询",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "title": "启用轮询"
+              },
+              "intervalMs": {
+                "type": "number",
+                "title": "轮询间隔（毫秒）"
+              },
+              "replayUnread": {
+                "type": "boolean",
+                "title": "首次纳入未读消息"
+              },
+              "requestTimeoutS": {
+                "type": "number",
+                "title": "单次轮询请求墙钟上限（秒）",
+                "minimum": 1,
+                "maximum": 22,
+                "default": 20
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

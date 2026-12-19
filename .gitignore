@@ -1,0 +1,7 @@
+__pycache__/
+.DS_Store
+*.pyc
+.pytest_cache/
+.multi-freehand/
+.multi-freehand-instance/
+.claude/

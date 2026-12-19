@@ -1,0 +1,80 @@
+{
+  "type": "object",
+  "title": "百度贴吧",
+  "default": {},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "title": "贴吧账号",
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "会话标题"
+          },
+          "baseURL": {
+            "type": "string",
+            "title": "贴吧手机版页面地址"
+          },
+          "appURL": {
+            "type": "string",
+            "title": "贴吧 App 接口地址"
+          },
+          "passportURL": {
+            "type": "string",
+            "title": "百度 Passport 地址"
+          },
+          "imURL": {
+            "type": "string",
+            "title": "贴吧私信 WebSocket 地址",
+            "default": "ws://im.tieba.baidu.com:8000"
+          },
+          "requestGapMs": {
+            "type": "number",
+            "title": "请求最小间隔（毫秒）",
+            "minimum": 0,
+            "maximum": 5000,
+            "default": 1200
+          },
+          "breakerMinutes": {
+            "type": "number",
+            "title": "安全验证熔断时长（分钟）",
+            "minimum": 0,
+            "maximum": 720,
+            "default": 30
+          },
+          "poll": {
+            "type": "object",
+            "title": "轮询 @ 通知与私信",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "title": "启用轮询",
+                "default": true
+              },
+              "intervalMs": {
+                "type": "number",
+                "title": "轮询间隔（毫秒）",
+                "default": 60000
+              },
+              "replayUnread": {
+                "type": "boolean",
+                "title": "首次纳入未读 @ 通知与私信",
+                "default": false
+              },
+              "requestTimeoutS": {
+                "type": "number",
+                "title": "单次请求上限（秒）",
+                "minimum": 1,
+                "maximum": 22,
+                "default": 20
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
