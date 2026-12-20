@@ -414,7 +414,7 @@ class GrowthLoopTests(unittest.TestCase):
         self.shared_path.write_text(json.dumps(self.shared))
         self.assertEqual(self.tool('adoption_status')['status'],'practice_unavailable')
 
-    def candidate_evidence(self, watch, *, revision=None, store=True, before_close=None, reply_text='PRIVATE_REPLY'):
+    def candidate_evidence(self, watch, *, revision=None, store=True, before_close=None, reply_text='PRIVATE_REPLY', first_variant='complete', reply_variant=None):
         self.end(8)
         time.sleep(.015)
         born = time.time()
@@ -429,15 +429,29 @@ class GrowthLoopTests(unittest.TestCase):
         archive = {'scope':'user','account':'default','peer':'viewer','raw':body,'at':int(born*1000)}
         cfg.append_jsonl(state/'local/messages.jsonl', archive)
         trace = Trace(state/'trace')
-        prompt = ('[harness] turn prefix (rebuilt at the start of each turn\n\n'
-                  '## 跨渠道工作检查（只在匹配场景使用，当前请求优先）\n'
-                  f'经验编号：{self.mid}。版本：{revision or watch["revision"]}。')
+        def prompt(variant):
+            header = '[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)'
+            section = ('## 跨渠道工作检查（只在匹配场景使用，当前请求优先）\n'
+                       f'经验编号：{self.mid}。版本：{revision or watch["revision"]}。')
+            if variant == 'complete':
+                section = next(part for part in prompts.turn_prefix(self.home, self.record).split('\n\n')
+                               if part.startswith('## 跨渠道工作检查'))
+                if revision is not None:
+                    section = section.replace(f'版本：{watch["revision"]}。',
+                                              f'版本：{revision}。', 1)
+            return header + '\n\nYou are Chat `chat-local-default`.\n\n' + section
         user = {'role':'user','content':f'[message] source: {source}\ntarget: {SELF}\nmessage:\n'
                                          +json.dumps(body,ensure_ascii=False,indent=2)}
-        q = trace.request({'input':[{'role':'developer','content':prompt},user]}, 'input', 54, step=54, inputs=[user])
+        first = trace.request({'input':[{'role':'developer','content':prompt(first_variant)},user]},
+                              'input', 54, step=54, inputs=[user])
+        q = first
+        if reply_variant is not None:
+            trace.response(first,True,status='completed',output=[])
+            q = trace.request({'input':[{'role':'developer','content':prompt(reply_variant)},user]},
+                              'input', 55, step=55, inputs=[])
         args = {'target':source,'source':SELF,'message':{'text':reply_text,'conversation_id':'CONV_FIXTURE'}}
-        trace.response(q,True,output=[{'type':'function_call','name':'message','call_id':'send-1','arguments':json.dumps(args)}])
-        trace.tool_result(54,'send-1',json.dumps({'ok':True,'accepted':True,'id':'reply-1','target':source}))
+        trace.response(q,True,status='completed',output=[{'type':'function_call','name':'message','call_id':'send-1','arguments':json.dumps(args)}])
+        trace.tool_result(55 if q != first else 54,'send-1',json.dumps({'ok':True,'accepted':True,'id':'reply-1','target':source}))
         if store:
             deliver(self.home, {'id':'reply-1','channel':'local','account':'default','peer':'viewer',**args})
         if before_close:
@@ -447,6 +461,112 @@ class GrowthLoopTests(unittest.TestCase):
         self.event('turn_end', turn=9, status='replied', ts=time.time())
         self.start(10, 'audit-wake')
         return location
+
+    def test_adoption_rejects_marker_only_first_request_with_real_reply_evidence(self):
+        watch = self.install_shared()
+        loc = self.candidate_evidence(watch, first_variant='marker-only', reply_variant='complete')
+        audited = self.tool('audit_adoption', loc)
+        self.assertEqual(audited['input'], 'archived_local_user')
+        self.assertEqual(audited['reply'], 'persisted_in_original_conversation')
+        self.assertEqual(audited['context'], 'absent_in_first_request')
+        self.assertNotEqual(audited['application'], 'needs_review_of_actual_change')
+
+    def test_adoption_rejects_marker_only_reply_request_with_real_first_request(self):
+        watch = self.install_shared()
+        loc = self.candidate_evidence(watch, first_variant='complete', reply_variant='marker-only')
+        audited = self.tool('audit_adoption', loc)
+        self.assertEqual(audited['input'], 'archived_local_user')
+        self.assertEqual(audited['reply'], 'persisted_in_original_conversation')
+        self.assertEqual(audited['context'], 'verified_in_first_request')
+        self.assertEqual(len(audited['outputs']), 1)
+        self.assertFalse(audited['outputs'][0]['checkInReplyRequest'])
+        self.assertNotEqual(audited['application'], 'needs_review_of_actual_change')
+
+    def test_adoption_keeps_complete_first_and_reply_requests_reviewable(self):
+        watch = self.install_shared()
+        loc = self.candidate_evidence(watch, first_variant='complete', reply_variant='complete')
+        audited = self.tool('audit_adoption', loc)
+        self.assertEqual(audited['input'], 'archived_local_user')
+        self.assertEqual(audited['reply'], 'persisted_in_original_conversation')
+        self.assertEqual(audited['context'], 'verified_in_first_request')
+        self.assertEqual(len(audited['outputs']), 1)
+        self.assertTrue(audited['outputs'][0]['checkInReplyRequest'])
+        self.assertEqual(audited['application'], 'needs_review_of_actual_change')
+
+    def test_adoption_requires_one_formal_prefix_and_one_complete_section(self):
+        watch = self.install_shared()
+        import hashlib
+        import importlib
+        import sys
+        sys.path.insert(0, str(PROJECT/'plugins/internal/growth'))
+        check_reply = importlib.import_module('check_reply')
+        section = next(part for part in prompts.turn_prefix(self.home, self.record).split('\n\n')
+                       if part.startswith('## 跨渠道工作检查')).strip('\n')
+        heading = '[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)'
+        formal = heading + '\n\nYou are Chat `chat-local-default`.\n\n' + section
+        exact = '[message] exact local input'
+        class ReaderStub:
+            def __init__(self, blobs):
+                self.blobs = blobs
+        reader = ReaderStub({
+            'a': {'role':'developer','content':formal},
+            'b': {'role':'developer','content':formal.replace('下一句/步：ACTION', '下一句/步：CONFLICT')},
+            'u': {'role':'user','content':exact},
+            'e': {'role':'developer','content':heading + '\n\nYou are Chat `chat-local-other`.\n\n' + section},
+        })
+        expected = hashlib.sha256(section.encode()).hexdigest()
+        self.assertTrue(check_reply.has_rule(reader, {'list':['a']}, self.mid,
+                                            watch['revision'], expected_sha=expected))
+        self.assertTrue(check_reply.has_rule(reader, {'list':['a','u']}, self.mid,
+                                            watch['revision'], expected_sha=expected, exact=exact))
+        self.assertFalse(check_reply.has_rule(reader, {'list':['u','a']}, self.mid,
+                                             watch['revision'], expected_sha=expected, exact=exact))
+        self.assertFalse(check_reply.has_rule(reader, {'list':['a','u','u']}, self.mid,
+                                             watch['revision'], expected_sha=expected, exact=exact))
+        self.assertFalse(check_reply.has_rule(reader, {'list':['e','u']}, self.mid,
+                                             watch['revision'], expected_sha=expected, exact=exact))
+        self.assertFalse(check_reply.has_rule(reader, {'list':['a','b']}, self.mid,
+                                             watch['revision'], expected_sha=expected))
+        self.assertFalse(check_reply.has_rule(reader, {'list':['a','a']}, self.mid,
+                                             watch['revision'], expected_sha=expected))
+
+        detached = {'role':'developer','content':section}
+        no_section = {'role':'developer','content':heading + '\n\nnot a practice section'}
+        reader.blobs.update({'c':no_section, 'd':detached})
+        self.assertFalse(check_reply.has_rule(reader, {'list':['c','d']}, self.mid,
+                                             watch['revision'], expected_sha=expected))
+        def text_block(text):
+            return {'type':'input_text','text':text}
+        blocks = [text_block(formal), text_block(section)]
+        reader.blobs.update({
+            'h': {'role':'developer','content':blocks},
+            'j': {'role':'user','content':[text_block(exact)]},
+            'k': {'role':'system','content':heading + '\n\nYou are Chat `chat-local-other`.'},
+            'l': {'role':'user','content':formal},
+        })
+        for name, keys, inputs, first, verified in (
+            ('historical envelope duplicate',['j','a','u'],['u'],True,False),
+            ('detached second content block',['h','u'],['u'],True,False),
+            ('wrong line without a practice section',['k','a','u'],['u'],True,False),
+            ('prefix is not a current input',['a','u'],['a','u'],True,False),
+            ('native user-role note',['l','u'],['u'],True,True),
+            ('native user-role historical note',['l','u'],[],False,True),
+        ):
+            with self.subTest(name=name):
+                self.assertIs(check_reply.has_rule(reader, {'list':keys,'inputs':inputs}, self.mid,
+                                                   watch['revision'], expected_sha=expected,
+                                                   exact=exact, current_only=first), verified)
+
+    def test_versioned_adoption_rejects_when_current_memory_proof_is_unavailable(self):
+        watch = self.install_shared()
+        loc = self.candidate_evidence(watch, first_variant='complete', reply_variant='complete')
+        memory = self.home/'plugins/internal/memory/cli.py'
+        memory.write_text(memory.read_text().replace('if argv == [\"shared_current_proof\"]:', 'if False and argv == [\"shared_current_proof\"]:'))
+        audited = self.tool('audit_adoption', loc)
+        self.assertEqual(audited['context'], 'absent_in_first_request')
+        self.assertEqual(audited['reply'], 'persisted_in_original_conversation')
+        self.assertFalse(audited['outputs'][0]['checkInReplyRequest'])
+        self.assertNotEqual(audited['application'], 'needs_review_of_actual_change')
 
     def test_adoption_review_persists_concrete_change_not_feedback(self):
         watch = self.install_shared()

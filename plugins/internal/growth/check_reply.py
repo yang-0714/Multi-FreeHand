@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import sys
 
 from multi_freehand.runtime.calltrace import Reader
 
@@ -17,6 +21,8 @@ RULE = re.compile(r'memory-[0-9a-f]{32}\Z')
 REV = re.compile(r'[0-9a-f]{64}\Z')
 KEY = re.compile(r'[A-Za-z0-9_-]{1,96}\Z')
 HEADING = '## 跨渠道工作检查（只在匹配场景使用，当前请求优先）'
+HARNESS = '[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)'
+AGENT_HEAD = 'You are Chat `chat-local-default`.'
 
 
 def lines(path):
@@ -54,17 +60,85 @@ def content(item, roles):
     return [b['text'] for b in blocks or [] if isinstance(b, dict) and isinstance(b.get('text'), str)]
 
 
-def has_rule(reader, request, mid, revision=None):
-    for key in request['list']:
-        for text in content(reader.blobs.get(key), {'developer', 'system'}):
-            if not text.startswith('[harness] turn prefix (rebuilt at the start of each turn'):
-                continue
-            for section in text.split('\n\n'):
-                if section.startswith(HEADING + '\n') and any(
-                        line.startswith(f'经验编号：{mid}。') and (revision is None or line.startswith(
-                            f'经验编号：{mid}。版本：{revision}。')) for line in section.splitlines()):
-                    return True
-    return False
+def _current_section_sha(home, mid, revision):
+    """Get the exact current Memory-rendered section without exposing or writing it."""
+    if revision is None:
+        return None
+    memory = home/'plugins/internal/memory/cli.py'
+    record_path = home/'states/chat-local-default/record.json'
+    try:
+        if memory.resolve()!=memory or not memory.is_file() or record_path.resolve()!=record_path:
+            return None
+        record = json.loads(record_path.read_text(encoding='utf-8'))
+        if not isinstance(record, dict) or record.get('id') != 'chat-local-default':
+            return None
+        proc = subprocess.run(
+            [sys.executable, str(memory), 'shared_current_proof'],
+            input=json.dumps({'agent': record}), text=True, capture_output=True,
+            env={**os.environ, 'MULTI_FREEHAND_HOME': str(home), 'PYTHONDONTWRITEBYTECODE': '1'},
+            timeout=2, check=True)
+        result = json.loads(proc.stdout)
+        if (not isinstance(result, dict) or result.get('memoryId') != mid
+                or result.get('revision') != revision
+                or not re.fullmatch(r'[0-9a-f]{64}', str(result.get('sectionSha256', '')))):
+            return None
+        return result['sectionSha256']
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        return None
+
+
+def _section_is_complete(section, expected_sha=None, mid=None, revision=None):
+    if not section.startswith(HEADING + '\n'):
+        return False
+    lines = section.splitlines()
+    marker = f'经验编号：{mid}。版本：{revision}。' if revision is not None else f'经验编号：{mid}。'
+    if not any(line.startswith(marker) for line in lines):
+        return False
+    # A versioned audit must use the same current Memory proof; never downgrade
+    # an unavailable, withdrawn, expired, or changed proof to shape-only matching.
+    if revision is not None and expected_sha is None:
+        return False
+    if expected_sha is not None:
+        return hashlib.sha256(section.strip('\n').encode('utf-8')).hexdigest() == expected_sha
+    # Versionless historical diagnostics retain a structural check, never marker-only.
+    return (any(line.startswith('遇到：') for line in lines)
+            and any('下一句/步：' in line for line in lines)
+            and any(line.startswith('自查：') for line in lines)
+            and any(line.startswith('经验编号：') for line in lines))
+
+
+def has_rule(reader, request, mid, revision=None, *, expected_sha=None, exact=None,
+             current_only=False):
+    # Check the entire request. The original envelope must be unique even
+    # when only a current-step input can establish the first-request binding.
+    banners = []
+    exact_positions = []
+    items = request.get('list', [])
+    current = set(request.get('inputs', []) or [])
+    for index, key in enumerate(items):
+        blob = reader.blobs.get(key)
+        for text in content(blob, {'developer', 'system', 'user'}):
+            if text.startswith(HARNESS + '\n\n'):
+                banners.append((index, text))
+            elif isinstance(blob, dict) and blob.get('role') != 'user' and any(
+                    block.lstrip('\n').startswith(HEADING + '\n') for block in text.split('\n\n')):
+                # Reject a detached practice, including a different block of the same item.
+                return False
+        if exact is not None:
+            exact_positions.extend(index for text in content(blob, {'user'}) if text == exact)
+    if len(banners) != 1:
+        return False
+    prefix_index, prefix = banners[0]
+    if not prefix.startswith(HARNESS + '\n\n' + AGENT_HEAD) or items[prefix_index] in current:
+        return False
+    if exact is not None:
+        if exact_positions != [prefix_index + 1]:
+            return False
+        if current_only and items[exact_positions[0]] not in current:
+            return False
+    sections = [part.strip('\n') for part in prefix.split('\n\n')
+                if part.lstrip('\n').startswith(HEADING + '\n')]
+    return len(sections) == 1 and _section_is_complete(sections[0], expected_sha, mid, revision)
 
 
 def calls(reader, request):
@@ -115,7 +189,9 @@ def audit(home, delivery, mid, revision=None):
     first = reqs[0]
     out['firstRequest'] = first['n']
     out['firstRequestSha256'] = first['sha']
-    out['context'] = 'verified_in_first_request' if has_rule(reader, first, mid, revision) else 'absent_in_first_request'
+    expected_sha = _current_section_sha(home, mid, revision)
+    first_check = has_rule(reader, first, mid, revision, expected_sha=expected_sha, exact=exact, current_only=True)
+    out['context'] = 'verified_in_first_request' if first_check else 'absent_in_first_request'
     sent = []
     queued = 0
     dbpath = home/'runtime/local.sqlite3'
@@ -150,8 +226,9 @@ def audit(home, delivery, mid, revision=None):
                     if (rec.get('source')==AGENT and rec.get('target')==source and rec.get('channel')=='local'
                             and persisted==expected and type(rec.get('at')) is int
                             and q['ts']-.001 <= rec['at']/1000 <= end['ts']+.001):
+                        reply_check = has_rule(reader, q, mid, revision, expected_sha=expected_sha, exact=exact)
                         sent.append({'request':q['n'], 'requestSha256':q['sha'], 'replyId':ret['id'],
-                                     'checkInReplyRequest':has_rule(reader,q,mid,revision)})
+                                     'checkInReplyRequest':reply_check})
     out['reply'] = 'persisted_in_original_conversation' if sent else 'queued_not_verified' if queued else 'not_verified'
     out['outputs'] = sent
     if out['context'] == 'verified_in_first_request' and any(o['checkInReplyRequest'] for o in sent):
