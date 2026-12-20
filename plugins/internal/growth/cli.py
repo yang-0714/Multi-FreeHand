@@ -22,6 +22,7 @@ import work
 import transfer
 import channel_reply
 import channel_feedback
+import work_item
 
 PDIR = Path(__file__).resolve().parent
 # The real pilot is local only. Other conversations do not inherit the pilot or its records.
@@ -1125,7 +1126,9 @@ def main() -> int:
             queued = work_ready(ctx,state,start)
             text = projection(state, ctx) or own_projection(ctx)
             if queued:
-                text = '\n\n'.join(x for x in (work.cue(queued[0]),text) if x)
+                item = work_item.from_endings(queued[0])
+                if item is not None:
+                    text = '\n\n'.join(x for x in (work_item.render(item), text) if x)
         else:
             text = own_projection(ctx)
         verdict = ending_projection(ctx)

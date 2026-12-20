@@ -9,6 +9,7 @@ import time
 
 import ending
 import shared_read
+import work_item
 
 DESCRIPTION = '完成已登记的渠道收尾对照'
 HEADING = '## 成长链路：可立即执行的工作'
@@ -105,7 +106,11 @@ def cue(item):
 
 
 def prefix_proof(base, start, deliveries, item):
-    return section_proof(base,start,deliveries,cue(item))
+    # Bind completion to the exact structured work-item section in the first
+    # request, rather than accepting an old cue or a tool echo.
+    projected = work_item.from_endings(item)
+    section = work_item.render(projected) if projected is not None else cue(item)
+    return section_proof(base, start, deliveries, section)
 
 
 def section_proof(base, start, deliveries, section, *, selected=None):
