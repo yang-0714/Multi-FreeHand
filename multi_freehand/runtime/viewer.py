@@ -869,6 +869,7 @@ def _collect_messages(
             result.append(
                 {
                     "id": f"{turn['id']}:user:{input_index}",
+                    "delivery_id": delivery.get("id"),
                     "role": "user",
                     "text": text,
                     "at": _iso(created_ms) if created_ms else at,
@@ -1156,7 +1157,8 @@ def pet_messages(home: Path, account: str, conversation: str) -> dict:
         c["id"] == cid for c in conversations) else []
     return {"line": chat["id"] if chat else None, "conversationId": cid,
             "working": any(r["status"] == "running" and r["role"] == "user" for r in visible),
-            "messages": [{k: r[k] for k in ("id", "role", "text")} for r in visible[-100:]]}
+            "messages": [{k: r[k] for k in ("id", "role", "text", "delivery_id") if k in r}
+                         for r in visible[-100:]]}
 
 
 def start_viewer(

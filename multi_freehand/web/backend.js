@@ -42,3 +42,28 @@ async function instanceFetch(path, options = {}) {
 window.addEventListener('storage', event => {
   if (backendTarget && event.key === 'multi-freehand.target' && event.newValue !== backendTarget) switchTarget();
 });
+
+// Keep outgoing rows visible while accepted deliveries wait for a turn_start.
+// Page-local, like the history cache: a backend switch discards this state.
+window.chatOutbox = (() => {
+  let sequence = 0, pending = [];
+  return {
+    begin(conversation, text) {
+      const row = {id:'outgoing:' + ++sequence, conversation_id:conversation,
+        role:'user', text, at:new Date().toISOString(), status:'sending'};
+      pending.push(row);
+      return row;
+    },
+    accept(row, result) {
+      row.delivery_id = result.id;
+      row.conversation_id = result.conversationId;
+      row.status = 'accepted';
+    },
+    fail(row, error) { row.status = 'failed'; row.error = error.message; },
+    merge(conversation, history) {
+      const ids = new Set(history.filter(row => row.role === 'user').map(row => row.delivery_id).filter(Boolean));
+      pending = pending.filter(row => row.conversation_id !== conversation || !row.delivery_id || !ids.has(row.delivery_id));
+      return history.concat(pending.filter(row => row.conversation_id === conversation));
+    }
+  };
+})();

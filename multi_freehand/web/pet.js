@@ -209,7 +209,22 @@ function petMessage(row){
   message.setAttribute('aria-label',row.role==='user'?'You':'Dafeiyu');
   if(row.role==='assistant')message.innerHTML=window.freehandMd.markdown(row.text||'');
   else message.textContent=row.text;
+  const status={sending:'Sending',accepted:'Accepted',failed:'Failed'}[row.status];
+  if(status){
+    const label=document.createElement('small');label.textContent=' · '+status;
+    label.title=row.error || '';message.append(label);
+  }
   return message;
+}
+let petHistory=[];
+function renderPetMessages(rows=petHistory){
+  petHistory=rows;
+  const merged=window.chatOutbox.merge(draft?'__draft__':cid,rows), next=JSON.stringify(merged);
+  if(signature===next)return;
+  const list=$('log'),follow=list.scrollHeight-list.clientHeight-list.scrollTop<12;
+  list.replaceChildren(...merged.map(petMessage));
+  if(follow)list.scrollTop=list.scrollHeight;
+  signature=next;
 }
 async function poll(){
   if(polling || changing || document.hidden) return;
@@ -237,17 +252,13 @@ async function poll(){
     }
     $('notice').textContent='';
     energy(s);
-    if(!draft){
+    if(!draft && !(sending && !cid)){
       const id=cid;
       const d=await api('api/pet/messages?'+new URLSearchParams({account,conversation:id}));
-      if(id!==cid)return;
+      if(id!==cid || (sending && !cid))return;
       if(!cid && d.conversationId){cid=d.conversationId;links()}
-      const rows=d.messages;const next=JSON.stringify(rows);
-      if(signature!==next){
-        const list=$('log'),follow=list.scrollHeight-list.clientHeight-list.scrollTop<12;
-        list.replaceChildren(...rows.map(petMessage));
-        if(follow)list.scrollTop=list.scrollHeight;signature=next;
-      }
+      const rows=d.messages;
+      renderPetMessages(rows);
       const reply=rows.filter(x=>x.role==='assistant').at(-1);
       const working=s.active.includes(d.line) && d.working;
       if(working && !busy)play(think,2);
@@ -318,11 +329,19 @@ $('power').onclick=async()=>{
 document.querySelector('form').onsubmit=async e=>{
   e.preventDefault();const text=$('text').value.trim();if(!text || $('send').disabled)return;
   sending=true;controls();
+  const outgoing=window.chatOutbox.begin(draft?'__draft__':cid,text);
+  $('text').value='';renderPetMessages();
+  $('log').scrollTop=$('log').scrollHeight;
   try{
     const data=await api('api/chat',{text,account,conversationId:cid || undefined,newConversation:draft});
+    window.chatOutbox.accept(outgoing,data);
+    if(draft || cid!==data.conversationId)petHistory=[];
     cid=data.conversationId;draft=false;q.delete('draft');q.set('conversation',cid);history.replaceState(null,'','?'+q);
-    links();$('text').value='';play(think,2);
-  }catch(e){alert(e.message)}finally{sending=false;controls();poll()}
+    links();play(think,2);
+  }catch(e){
+    window.chatOutbox.fail(outgoing,e);
+    if(!$('text').value)$('text').value=text;
+  }finally{renderPetMessages();sending=false;controls();poll()}
 };
 function hideBubble(){
   clearTimeout(bubbleTimer);$('bubble').hidden=true;syncHitArea();

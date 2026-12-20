@@ -531,7 +531,6 @@ var state = {
   expanded: false,
   height: 340,
   loading: false,
-  reload: false,
   dragging: false,
   error: null
 };
@@ -741,6 +740,9 @@ function requestJSON(url, options) {
   });
 }
 function messageStatus(message) {
+  if (message.status === 'sending') return '发送中';
+  if (message.status === 'accepted') return '已接收';
+  if (message.status === 'failed') return '发送失败';
   if (message.status === 'pending') return '排队中';
   if (message.status === 'running') return '处理中';
   if (message.status === 'error') return '失败';
@@ -848,6 +850,7 @@ function renameConversation() {
 }
 function startNewConversation() {
   app.draft = true;
+  app.draftKey = '__draft__' + Date.now();
   app.conversationId = '';
   app.conversationSignature = null;
   $('more').disabled = true;
@@ -863,14 +866,15 @@ function startNewConversation() {
 function renderChat() {
   if (!app.workbench) return;
   var container = $('log');
-  var conversationKey = app.draft ? '__draft__' : (app.workbench.chat.conversationId || '');
+  var conversationKey = app.draft ? (app.draftKey || '__draft__') : app.conversationId;
   if (container.dataset.conversation !== conversationKey) {
     container.dataset.conversation = conversationKey;
     container.dataset.rendered = '';
   }
   var nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
-  var messages = app.draft ? [] : (app.workbench.chat.messages || []);
-  if (!app.draft && app.workbench.chat.loading) {
+  var history = !app.draft && app.workbench.chat.conversationId === conversationKey ? (app.workbench.chat.messages || []) : [];
+  var messages = window.chatOutbox.merge(conversationKey, history);
+  if (!messages.length && !app.draft && app.workbench.chat.loading) {
     container.innerHTML = '<div class="welcome"><p role="status">正在加载会话…</p></div>';
     return;
   } else if (!messages.length) {
@@ -879,7 +883,7 @@ function renderChat() {
     container.innerHTML = messages.map(function (message) {
       var status = messageStatus(message);
       if (message.role === 'user') {
-        return '<article class="you">' + (status ? '<span class="tag">' + status + '</span>' : '') + esc(message.text) + '</article>';
+        return '<article class="you">' + (status ? '<span class="tag" title="' + esc(message.error || '') + '">' + status + '</span>' : '') + esc(message.text) + '</article>';
       }
       return '<article class="say' + (message.status === 'error' ? ' failed' : '') + '">' +
         (status ? '<div class="note' + (message.status === 'error' ? ' warn' : '') + '">' + status + '</div>' : '') +
@@ -2512,10 +2516,10 @@ function repairSelection() {
   if (!state.selection) return;
   var lines = state.snapshot.state.lines;
   if (!lines[state.selection.laneId]) { state.selection = null; return; }
-  if (state.selection.kind === 'turn' && !state.snapshot.state.turns[state.selection.id]) state.selection = null;
-  if (state.selection.kind === 'message' && !state.snapshot.state.messages[state.selection.id]) state.selection = null;
-  if (state.selection.kind === 'step' && findStep(state.selection.id) === null) state.selection = null;
-  if (state.selection.kind === 'loop' && findLoop(state.selection.id) === null) state.selection = null;
+  if (state.selection.kind === 'turn' && !state.snapshot.state.turns[state.selection.id]) { state.selection = null; return; }
+  if (state.selection.kind === 'message' && !state.snapshot.state.messages[state.selection.id]) { state.selection = null; return; }
+  if (!state.stepsLoading && state.selection.kind === 'step' && findStep(state.selection.id) === null) { state.selection = null; return; }
+  if (!state.stepsLoading && state.selection.kind === 'loop' && findLoop(state.selection.id) === null) { state.selection = null; return; }
   if (state.selection.kind === 'info' && findInfo(state.selection.id, state.selection.laneId) === null) state.selection = null;
 }
 var DETAIL_FOLDS_STORAGE = 'mfh.detail-folds.' + (function () {
@@ -3262,6 +3266,7 @@ function ensureStepContext(lineId, stepId, done) {
   });
 }
 function select(kind, id, laneId) {
+  state.restorePending = false;
   state.selection = { kind: kind, id: id, laneId: laneId };
   if (kind === 'step') ensureStepContext(laneId, id);
   saveHash();
@@ -3303,7 +3308,7 @@ function ingest(snapshot, generatedAt) {
   if (!state.range) {
     state.domain = dataDomain;
     state.range = { start: state.domain.end - state.minutes * 60 * 1000, end: state.domain.end };
-    restoreSelection();
+    state.restorePending = true;
   } else if (state.follow) {
     state.domain = dataDomain;
     state.range = { start: state.domain.end - state.minutes * 60 * 1000, end: state.domain.end };
@@ -3316,20 +3321,32 @@ function ingest(snapshot, generatedAt) {
       end: Math.max(base.end, state.range.end)
     };
   }
+  if (state.restorePending && !state.stepsLoading) {
+    state.restorePending = false;
+    restoreSelection();
+  }
   repairSelection();
 }
 function renderAll(manual) {
   renderTrace();
   // Auto refresh only updates the trace; never rebuild the detail panel.
-  if (manual || !state.selection) renderDetails();
+  if (!state.stepsLoading && (manual || !state.selection)) renderDetails();
   $('updateToggle').textContent = state.updating ? '关闭更新' : '开启更新';
   $('updateToggle').setAttribute('aria-pressed', String(state.updating));
   var running = linesOf().some(function (line) { return line.runtimeStatus === 'running'; });
   $('sampleTime').textContent = '已取数 ' + clock(state.generatedAt) + ' · ' + (running ? '实例运行中' : '实例空闲');
-  $('fetchStatus').textContent = !state.updating ? '更新已暂停' : (state.follow ? '自动更新 · 滑动窗口' : '自动取数 · 手动查看') + (state.error ? ' · ' + state.error : '') + (state.stepsError ? ' · ' + state.stepsError : '');
+  renderFetchStatus();
 }
 var gestureFrame = 0;
 var gestureSettle = 0;
+var traceRequest = null;
+function renderFetchStatus() {
+  $('fetchStatus').textContent = [
+    !state.updating ? '更新已暂停' : (state.follow ? '自动更新 · 滑动窗口' : '自动取数 · 手动查看'),
+    state.loading ? (traceRequest && traceRequest.snapshotReady ? '正在加载步骤…' : '正在加载时间窗口…') : '',
+    state.error, state.stepsError
+  ].filter(Boolean).join(' · ');
+}
 function scheduleGestureRender() {
   if (!gestureFrame) {
     gestureFrame = requestAnimationFrame(function () {
@@ -3365,48 +3382,65 @@ function traceQuery() {
   return '?start=' + Math.floor(state.domain.start) + '&end=' + Math.ceil(state.domain.end);
 }
 function load(manual) {
-  if (state.loading) {
-    if (manual) state.reload = true;
-    return;
-  }
   if (!state.updating && !manual) return;
-  state.loading = true;
   var query = traceQuery();
-  var snapshotRequest = instanceFetch('api/snapshot' + query, { cache: 'no-store' }).then(function (response) {
+  if (traceRequest && state.loading && traceRequest.query === query) return traceRequest.promise;
+  if (traceRequest) traceRequest.controller.abort();
+  var request = {query:query, controller:new AbortController(), snapshotReady:false};
+  traceRequest = request;
+  state.loading = true;
+  state.stepsLoading = true;
+  state.error = state.stepsError = null;
+  renderFetchStatus();
+  function current() { return traceRequest === request && query === traceQuery(); }
+  var options = {cache:'no-store', signal:request.controller.signal};
+  var snapshotRequest = instanceFetch('api/snapshot' + query, options).then(function (response) {
     if (!response.ok) throw new Error('HTTP ' + response.status);
     return response.json();
-  });
-  var stepsRequest = instanceFetch('api/steps' + query, { cache: 'no-store' }).then(function (response) {
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    return response.json();
-  }).catch(function () {
-    return null;
-  });
-  Promise.all([snapshotRequest, stepsRequest]).then(function (results) {
-    if (query !== traceQuery()) return;
-    var payload = results[0];
-    var steps = results[1];
-    state.error = null;
-    if (steps && steps.lines) {
-      state.steps = steps.lines;
-      state.stepsError = steps.errors && Object.keys(steps.errors).length ? '模型日志读取失败' : null;
-    } else {
-      state.steps = {};
-      state.stepsError = '步骤读取失败';
-    }
+  }).then(function (payload) {
+    if (!current()) return;
+    request.snapshotReady = true;
+    state.steps = request.steps || {};
     ingest(payload.snapshot, payload.generatedAt);
     renderAll(manual);
+    renderFetchStatus();
   }).catch(function (error) {
-    if (query !== traceQuery()) return;
-    state.error = error && error.message ? error.message : String(error);
-    $('fetchStatus').textContent = '读取失败：' + state.error + ' · 5 秒后重试';
-  }).finally(function () {
-    state.loading = false;
-    if (state.reload) {
-      state.reload = false;
-      load(true);
-    }
+    if (!current()) return;
+    state.error = '读取失败：' + (error.message || String(error));
+    renderFetchStatus();
   });
+  function applySteps() {
+    if (!current()) return;
+    state.stepsLoading = false;
+    if (request.snapshotReady) {
+      state.steps = request.steps || {};
+      var restoring = state.restorePending;
+      if (restoring) { state.restorePending = false; restoreSelection(); }
+      repairSelection();
+      renderAll(manual || restoring);
+    }
+  }
+  var stepsRequest = instanceFetch('api/steps' + query, options).then(function (response) {
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return response.json();
+  }).then(function (steps) {
+    if (!current()) return;
+    if (steps && steps.lines) {
+      request.steps = steps.lines;
+      state.stepsError = steps.errors && Object.keys(steps.errors).length ? '模型日志读取失败' : null;
+    } else {
+      request.steps = {};
+      state.stepsError = '步骤读取失败';
+    }
+  }).catch(function () {
+    if (current()) state.stepsError = '步骤读取失败';
+  }).then(applySteps);
+  request.promise = Promise.all([snapshotRequest, stepsRequest]).finally(function () {
+    if (traceRequest !== request) return;
+    state.loading = false;
+    if (current()) renderFetchStatus();
+  });
+  return request.promise;
 }
 $('newConversation').addEventListener('click', startNewConversation);
 $('conversation-list').addEventListener('click', function (event) {
@@ -3547,6 +3581,15 @@ $('composer').addEventListener('submit', function (event) {
   app.sending = true;
   $('send').disabled = true;
   $('appStatus').textContent = '正在发送…';
+  var conversation = app.conversationId, wasDraft = app.draft, draftKey = app.draftKey;
+  var outgoing = window.chatOutbox.begin(wasDraft ? (draftKey || '__draft__') : conversation, value);
+  function stillSelected() {
+    return app.conversationId === conversation && app.draft === wasDraft && app.draftKey === draftKey;
+  }
+  input.value = '';
+  input.style.height = '';
+  renderChat();
+  $('log').scrollTop = $('log').scrollHeight;
   var payload = { text: value };
   if (app.draft) payload.newConversation = true;
   else if (app.conversationId) payload.conversationId = app.conversationId;
@@ -3555,17 +3598,23 @@ $('composer').addEventListener('submit', function (event) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload)
   }).then(function (result) {
+    window.chatOutbox.accept(outgoing, result);
+    if (!stillSelected()) return;
     app.draft = false;
     if (result && result.conversationId && result.conversationId !== app.conversationId) {
       app.conversationId = result.conversationId;
       app.conversationSignature = null;
       saveHash();
     }
-    input.value = '';
-    input.style.height = '';
-    return loadWorkbench();
+    renderChat();
+    loadWorkbench(true);
   }).catch(function (error) {
-    $('appStatus').textContent = '发送失败 · ' + error.message;
+    window.chatOutbox.fail(outgoing, error);
+    if (stillSelected()) {
+      $('appStatus').textContent = '发送失败 · ' + error.message;
+      if (!input.value) input.value = value;
+    }
+    renderChat();
   }).finally(function () {
     app.sending = false;
     $('send').disabled = app.instance.available && app.instance.state === 'stopped';

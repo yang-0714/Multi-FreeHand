@@ -9,6 +9,8 @@ from pathlib import Path
 
 from . import config as cfg
 
+DEFAULT_DELIVERY = "remind"
+
 
 def archive(home, chat_id, account, peer, delivery, body):
     path = cfg.state_dir(home, chat_id) / "local/messages.jsonl"

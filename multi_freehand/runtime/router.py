@@ -1813,7 +1813,9 @@ class Router:
         account = str(account or "").strip()
         if not channel or not account:
             raise ValueError("channel and account are required")
-        delivery = str(delivery or "remind")
+        if delivery is None:
+            delivery = local_channel.DEFAULT_DELIVERY if channel == "local" else "queue"
+        delivery = str(delivery)
         if delivery not in messages.DELIVERIES:
             raise ValueError(f"delivery must be one of {', '.join(messages.DELIVERIES)}")
         if message is not None:

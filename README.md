@@ -94,6 +94,8 @@ Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、�
 | `steer` | 目标正在运行时在下一个模型 step 插入；目标空闲时启动 turn |
 | `remind` | 与 `queue` 一样排队，并标记为待提醒消息，在状态行/上下文中汇总提示 |
 
+通用渠道入站未指定 `delivery` 时默认使用 `queue`；内置 Local 渠道（含 Workbench 与桌宠）默认使用 `remind`。显式指定的 `delivery` 优先。
+
 `expect` 未满足时，目标不能直接结束 turn：运行时会把未满足数量作为 harness note 提示模型继续处理。通知类和仅确认类消息不应设置 `expect`。
 
 ### Turn 上下文与压缩
