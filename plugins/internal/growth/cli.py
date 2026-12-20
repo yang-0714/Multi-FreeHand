@@ -21,6 +21,7 @@ import shared_read
 import work
 import transfer
 import channel_reply
+import channel_feedback
 
 PDIR = Path(__file__).resolve().parent
 # The real pilot is local only. Other conversations do not inherit the pilot or its records.
@@ -48,6 +49,8 @@ OPS = {
     'audit_channel_reply': '本渠道工作轮只读核对真实直聊、当前共享版本及同渠道回复入队；不判断平台收件或采用。',
     'record_channel_reply_change': '原回复触发的同线复核中，经实际对照后登记具体改动：separated_action_from_receipt / withheld_unverified_result / withheld_unverified_feedback。',
     'channel_reply_change_report': '仅本线内部工作轮按 deliveryKey 取历史登记；没有登记或记录缺失不能推断没有应用。',
+    'channel_feedback_candidate': '仅飞书本渠道调度工作轮，找与已登记回复有关的后续原生引用；只提供定位，不判断评价。',
+    'review_channel_feedback': '在飞书本渠道调度工作轮读原话后，只登记明确正负评语；引用后追问可用 skip。',
     'verify_shared_read': '在本渠道明确工作轮核对当前共享实践是否进入真实首请求，只返回版本和定位。',
     'arm_endings_comparison': '在本地调度工作轮取新截面，登记一项可执行、限时的收尾对照。',
     'finish_endings_comparison': '用实际工作前缀中的编号验证并完成两份截面的对照。',
@@ -831,7 +834,68 @@ def audit_channel_reply(ctx, args):
                                configured=adoption.configured_practice(ctx.config))
 
 
+def own_channel_feedback(ctx, state):
+    if ctx.agent_kind!='chat' or not ADDRESS_ID.fullmatch(ctx.agent_id):
+        raise ValueError('Feedback review requires an own-channel Router work turn')
+    base,channel,account,life,start = own_review_rows(ctx)
+    if channel != 'lark' or not is_router(start):
+        raise ValueError('Feedback review requires a Feishu Router work turn')
+    catalog = state.get('channelReplyChanges',{}).get(f'{ctx.agent_id}:{channel}:{account}',{})
+    return catalog, (lambda: channel_feedback.discover(ctx.home,base,life,account,catalog,start['ts']))
+
+
+def channel_feedback_work(op, ctx, args, state):
+    catalog, find = own_channel_feedback(ctx, state)
+    if op == 'channel_feedback_candidate':
+        if args:
+            raise ValueError('Channel feedback candidate takes no selectors')
+        result = find()
+        return {'status':'review_ready',**result} if result else {'status':'no_reference_verified_in_retained_window'}
+    if (set(args)!={'deliveryKey','feedbackDeliveryKey','outcome'} or any(not isinstance(v,str) for v in args.values())
+            or not all(adoption.KEY.fullmatch(args[k]) for k in ('deliveryKey','feedbackDeliveryKey'))
+            or args['outcome'] not in ('positive','negative','skip')):
+        raise ValueError('Provide exact deliveryKey, feedbackDeliveryKey, and positive, negative or skip')
+    key, loc, outcome = (args[k] for k in ('deliveryKey','feedbackDeliveryKey','outcome'))
+    for source, record in catalog.items():
+        prior = next((item for item in record.get('feedbackSources',[]) if item['deliveryKey']==loc),None)
+        if prior or loc in record.get('feedbackSkipped',[]):
+            if source != key or (prior['outcome'] if prior else 'skip') != outcome:
+                raise ValueError('This feedback delivery already has a different review')
+            return {**args,'status':'reviewed' if prior else 'skipped','feedback':record.get('feedback','unknown')}
+    candidate = find()
+    if not candidate or candidate['deliveryKey'] != key or candidate['feedbackDeliveryKey'] != loc:
+        raise ValueError('Feedback requires the currently identified same-channel native reference')
+    record = catalog[key]
+    if outcome == 'skip':
+        record.setdefault('feedbackSkipped',[]).append(loc)
+        return {**args,'status':'skipped','feedback':record.get('feedback','unknown')}
+    signals = record.setdefault('feedbackSources',[])
+    signals.append({**{k:v for k,v in candidate.items() if k not in ('deliveryKey','feedbackDeliveryKey')},
+                    'deliveryKey':loc,'outcome':outcome})
+    record['feedback'] = feedback.classification(signals)
+    return {**args,'status':'reviewed','feedback':record['feedback']}
+
+
+def channel_feedback_note(ctx):
+    try:
+        # Do not open the state file in ordinary user, mixed or other channel turns.
+        own_channel_feedback(ctx, {})
+        with c.state_lock(PDIR):
+            state = c.load_state(PDIR, SEED)
+        candidate = channel_feedback_work('channel_feedback_candidate',ctx,{},state)
+        if candidate['status'] == 'review_ready':
+            identifiers = {k:candidate[k] for k in ('deliveryKey','feedbackDeliveryKey','archiveAt')}
+            return ('## 成长链路：待复核的一条飞书原生引用\n'
+                    f'{json.dumps(identifiers)}。按本线归档时间和投递核对原话，不把引用自动当评语。'
+                    '只在确是明确评价时用 `growth review_channel_feedback` 交回两个投递编号及 positive/negative；'
+                    '只是引用追问时用 skip。记录不修改共享实践或人设。')
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,RecursionError):
+        pass
+    return ''
+
 def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
+    if op in ('channel_feedback_candidate','review_channel_feedback'):
+        return channel_feedback_work(op,ctx,args,state)
     if op in ('record_channel_reply_change','channel_reply_change_report'):
         return channel_reply_change(op,ctx,args,state)
     if op=='audit_channel_reply':
@@ -1065,14 +1129,14 @@ def main() -> int:
         else:
             text = own_projection(ctx)
         verdict = ending_projection(ctx)
-        text = '\n\n'.join(x for x in (text,verdict,channel_reply_projection(ctx)) if x)
+        text = '\n\n'.join(x for x in (text,verdict,channel_reply_projection(ctx),channel_feedback_note(ctx)) if x)
         if text:
             print(text)
         return 0
     persist = (lambda _: None) if argv and argv[0] in ('inspect', 'receipt', 'verify_observation', 'adoption_status',
                                                               'audit_adoption', 'adoption_report', 'verify_ending',
                                                               'adoption_feedback_candidate', 'verify_shared_read',
-                                                              'audit_channel_endings', 'audit_channel_tool_offers', 'audit_channel_reply', 'channel_reply_change_report') else None
+                                                              'audit_channel_endings', 'audit_channel_tool_offers', 'audit_channel_reply', 'channel_reply_change_report', 'channel_feedback_candidate') else None
     help_extra = ('consume takes checkpointId, sourceTurn, outcome, toolResults, artifactSha256 from the next prefix. '
                   'cancel takes checkpointId. A checkpoint verifies one context handoff, not delivery or growth quality.')
     return c.run_domain('growth', PDIR, SEED, OPS, execute, persist=persist, extra_help=help_extra)

@@ -747,7 +747,8 @@ def run_channel_worker(
                 error = "plugin has no send implementation"
             else:
                 try:
-                    status, message_id, error, exit_code = receipt_status(send(job))
+                    receipt = send(job)
+                    status, message_id, error, exit_code = receipt_status(receipt)
                 except ValueError as exc:
                     status = "failed"
                     error = str(exc)
@@ -756,6 +757,12 @@ def run_channel_worker(
                     status = "unknown"
                     error = f"{exc.__class__.__name__}: {exc}"
                     print(f"{plugin} worker send error: {error}", file=sys.stderr, flush=True)
+            if status == "ok" and message_id:
+                try:
+                    from _shared import worker_receipts
+                    worker_receipts.observe(home(), plugin, account, job, receipt)
+                except Exception:  # evidence must not change send outcome or trigger a replay
+                    print(f"{plugin} worker: acceptance evidence unavailable", file=sys.stderr, flush=True)
             payload: dict[str, Any] = {
                 "action": "channel_send_result",
                 "job_id": job.get("id"),

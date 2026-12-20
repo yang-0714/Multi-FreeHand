@@ -136,6 +136,8 @@ class QQChannelTests(unittest.TestCase):
         self.assertEqual(result['account'], 'bound')
         self.assertEqual(result['target'], 'group_test')
         self.assertEqual(result['replyTo'], 'incoming')
+        self.assertEqual(result['scope'], 'group')
+        self.assertNotIn('scope', state['outbox'][-1])
 
     def test_send_rich_media_uploads_then_sends_with_type_mapping(self):
         bound = {'baseURL': 'https://bound.invalid'}

@@ -8,6 +8,7 @@ import time
 
 from multi_freehand.runtime import messages
 from multi_freehand.runtime.calltrace import Reader
+from _shared import worker_receipts
 
 import ending
 from adoption import SHA
@@ -19,12 +20,8 @@ REVIEW = '核验本渠道真实回复'
 ARCHIVE_TTL = 24*3600
 PENDING_CAP = 256*1024
 REVIEW_LIMIT = 32
-
-
 def review_supported(selected, configured):
     return selected is not None and selected == configured
-
-
 # One published practice distinguishes receipts, current results, and feedback.
 # These choices describe a concrete difference without saving any chat text.
 CHANGE = {
@@ -165,7 +162,7 @@ def source_window(base, windows_list, starts, channel, account, delivery):
     return status,(start,end,item) if status=='archived_direct_channel_input' else None
 
 
-def archive_status(base, channel, account, item, peer, starts):
+def archive_snapshot(base, channel):
     path = base/channel/'messages.jsonl'
     try:
         def stamp():
@@ -173,18 +170,24 @@ def archive_status(base, channel, account, item, peer, starts):
             return (stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns)
         before = stamp()
         if before[2]>256*1024:
-            return 'archive_unverified'
+            return None
         archive = list(ending.tail(path,256*1024))
         if stamp()!=before:
-            return 'archive_unverified'
+            return None
     except (OSError,ValueError,RuntimeError):
-        return 'archive_unverified'
+        return None
+    return archive
+
+
+def archive_match(archive, channel, account, item, peer, starts):
+    if archive is None:
+        return 'archive_unverified', None
     refs = [r for r in archive if r.get('account')==account and r.get('peer')==peer
             and r.get('scope')==SCOPES[channel] and r.get('delivery') in ('queue','remind','steer')
             and isinstance(r.get('id'),str) and r['id'] and type(r.get('at')) is int
             and abs(r['at']/1000-item['created_at'])<=5 and r.get('raw')==item['message']]
     if len(refs)!=1:
-        return 'direct_archive_unverified'
+        return 'direct_archive_unverified', None
     matching_event = refs[0]
     possible_owners = 0
     for other in starts:
@@ -194,9 +197,13 @@ def archive_status(base, channel, account, item, peer, starts):
                     and abs(entry['created_at']-matching_event['at']/1000)<=5):
                 possible_owners+=1
     if possible_owners!=1:
-        return 'archive_matches_multiple_worker_inputs'
-    return 'archived_direct_channel_input'
+        return 'archive_matches_multiple_worker_inputs', None
+    return 'archived_direct_channel_input', matching_event
 
+
+
+def archive_status(base, channel, account, item, peer, starts):
+    return archive_match(archive_snapshot(base, channel), channel, account, item, peer, starts)[0]
 
 
 def arrival_cue(base, start, rows, channel, account):
@@ -391,6 +398,9 @@ def audit(base, rows, channel, account, delivery, selected, *, review=None, conf
                                                  source=start['agent'],target=item['source'],
                                                  peer=item['source'].split(':',3)[3],args=call_args,
                                                  asked=asked,returned=returned)
+                # This is separately bound to the exact Router UUID. It is not
+                # platform delivery, and lack of an observation is not failure.
+                rec['platformAcceptance'] = worker_receipts.lookup(base.parents[1],channel,rec['jobId'],asked)
                 outputs.append(rec)
             out.update(reply='router_queue_accepted', outputs=outputs)
         if review is not None:

@@ -264,6 +264,9 @@ def _send(
             break
     aggregate = c.aggregate_receipts(parts, len(provided))
     aggregate["replyTo"] = value.get("replyTo")
+    # Include the route actually used on the returned receipt without altering
+    # the part receipts already stored in the outbox.
+    aggregate["scope"] = value.get("scope") or "user"
     if c.receipt_status(aggregate)[0] == "ok":
         _record_outbound(account, str(value["target"]), state)
     return aggregate

@@ -78,6 +78,20 @@ Growth 将运行证据和共享实践的核验带入模型调用。作为内置�
 
 对照本线原意和实际发出的句子，确认确实改变了哪一处后，原自检轮才可 `record_channel_reply_change {deliveryKey,revision,jobId,change}`。`change` 选 `separated_action_from_receipt`（把实际动作和回执分开说）、`withheld_unverified_result`（没有把回执说成当前结果）或 `withheld_unverified_feedback`（没有把回执说成反馈）；不传私聊摘录或新正文。只留编号、请求摘要、时间和枚举。同一自检的完全相同重试返回原记录，冲突不覆盖；按原 Chat、渠道账号分别留最近32条。`channel_reply_change_report {deliveryKey}` 限同线工作轮查历史；版本变化不抹记录，也不允许按旧版新增。结果 `reviewed_reply_change` 只表示已对照的一次表达或判断变化，证据仍是 Router 入队，`platform=not_verified`、`feedback=unknown`。不向用户重复发送，不发布经验或晋升人设；真的用户评价应由对应的独立来源另核。
 
+### 平台受理观察仍不是送达
+
+飞书、B站、QQ、贴吧的 worker 处理 Router 发来的普通单段文本时，只有允许的 adapter 回执形状确实包含同一个原生消息号、与 job 的账号和原目标一致、且不是重放或群路由，才可留下同一 Router UUID 的受理观察。精确核原回复后，`audit_channel_reply` 的每项 `outputs[].platformAcceptance` 可以返回 `adapter_reported_platform_acceptance`；这与当下 Router 快照是否仍留有该 job 是两件事。这个值是对 worker 当时看到的 adapter 回执的观察，不是重新访问平台，也不是送达、已读、公开可见、应用或评价；现有 `platform=not_verified` 仍表示送达未核。没有证据就返回 `not_verified`，不反推发送失败。
+
+观察在 adapter 返回后、Router 回报前以原子替换写入各外部插件自己的 `state/worker-acceptance-v1.json`。只存 UUID → 观察时间，每插件最多 128 条，读取限 24 小时，下一次写入清理过期记录。不写正文、平台消息号、账号、对端地址或原始响应。落盘竞争、损坏或失败不改变正常发送回报，不重发；旧 worker 未载入、缺回执、进程在落盘前退出以及超期/挤出都不可补配。更新插件文件不会让已经运行的发送进程重新读取其代码。没有回填历史，也没有为了取证改变服务或等待回复行为。
+
+### 飞书原生私聊引用：定位反馈，不从引用本身判正负
+
+限飞书已有登记的实际改动。发送 worker 在同一个 Router job 的普通纯文本适配回执带飞书原生消息号时，可另存 `worker-lark-reply-link-v1.json` 的短期关联指纹。它和普通受理记录分开：最多 128 项、24 小时、0600，只存 job、时间、绑定账号、原会话和原生消息号的 SHA-256，不写这些字段的原文；同一 job 出现冲突号码时，该指纹不能再用。不能用它推断送达或已读。
+
+下一次飞书纯 Router 工作轮可用 `channel_feedback_candidate {}`，前缀也可看到一个尚未处理的候选，只返回投递和归档时间。候选必须是原生飞书 `im.message.receive_v1` 嵌套事件中同人、同 p2p 会话的文字回复，`event.message.parent_id` 唯一对上该 job；还要求原与后续入站各有唯一归档、原回复之后的独立已结束 Worker 轮，且后续消息晚于实际适配回执。飞书已安装 `lark-cli event schema im.message.receive_v1` 的平铺输出不声明父消息号，本入口不支持该形状，不改监听或发送行为，不拼接历史或近似文本。
+
+复核先按定位读本线原话，确认是对原回复的明确评价，用 `review_channel_feedback {deliveryKey,feedbackDeliveryKey,outcome}` 交回 `positive` 或 `negative`；只是引用后追问用 `skip`。工具校验引用和来源，不代替语义判断；跳过不分类，重复完全相同则幂等，冲突拒绝，正负各有则 `mixed`。不写评语、地址或原生号，不发评语请求，不更改实践版本、人设、可见范围、送达状态。收据或事件没覆盖到则保持未知；不影响正在对话的普通用户轮。只有实际收到的原生事件符合条件才有运行证据，隔离用例并非真实反馈。
+
 ### 工具是否交给了模型，与模型是否调用分开核对
 
 仅本地纯 Router 调度工作轮可显式运行 `growth audit_channel_tool_offers {}`。与 `audit_channel_endings` 使用同一截面规则；额外按同轮时间窗口、先前锚点和已核末请求位置核对原生请求的第一次尝试和最后一次尝试。第一次尝试可能是一次失败的 API 请求，不能与第一个完成的逻辑模型步互换。只检查原生 trace 请求索引和复算摘要后的 frame（工具声明不在对话项目列表）；不重建或返回会话正文。索引最多 512 KiB 尾，frame 默认复用原生 blob 的 1/32 MiB 窗口。如果已绑定请求但去重 frame 超出默认窗口，可显式重查 `growth audit_channel_tool_offers {"olderFrames":true}`，仅将已选 frame 的 blob 尾窗扩大到 64 MiB；请求索引、渠道范围、末步分类和普通前缀不变，窗口之外仍未知。缺档、重复、不认可的声明形状或结束冲突保守标未知。每步只返回请求定位、原生成功与否、工具声明数和选择方式；不返回定义、名字、参数、错误正文、模型名称或推理。`unspecified` 只表示传出 JSON 中没有显式 `tool_choice`，不推断供应商的默认策略或模型为何未选工具。`none`、零声明、限流拒绝、纯文本和实际执行是不同证据。这个诊断不进用户或其他渠道前缀、不写状态、不触发重试，也不改变工具权限。
