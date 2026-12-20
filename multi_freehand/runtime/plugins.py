@@ -233,6 +233,11 @@ def _agent_hook_outputs(
         raw = proc.stdout.strip()
         if raw:
             outputs[plugin["id"]] = raw
+        else:
+            # An enabled prefix hook that exits successfully without a value is
+            # still an unavailable contribution.  Keep the detail internal and
+            # let the caller expose only a fixed, safe category.
+            errors.append((plugin["id"], f"{field} returned empty output"))
     return outputs, errors
 
 
@@ -252,10 +257,37 @@ def collect_facts(home: Path, record: dict[str, Any], *, url: str | None = None)
 TURN_PREFIX_HOOKS = {"chat": "chatTurnPrefix", "task": "taskTurnPrefix"}
 
 
+def _hook_error_category(detail: str) -> str:
+    """Reduce hook failures to a model-safe, non-sensitive category."""
+    text = str(detail).lower()
+    if "timeout" in text:
+        return "timeout"
+    if "empty output" in text:
+        return "empty_output"
+    if "failed (exit" in text:
+        return "nonzero_exit"
+    return "unavailable"
+
+
+def _hook_error_notice(field: str, errors: list[tuple[str, str]]) -> str:
+    categories = sorted({(plugin_id, _hook_error_category(detail)) for plugin_id, detail in errors})
+    lines = [
+        "## growth_context_unavailable",
+        f"{field} 插件上下文未完整提供；不要把缺失内容当作已知事实。",
+        "仅记录安全分类，原始错误不会进入模型上下文：",
+    ]
+    lines.extend(f"- {plugin_id}: {category}" for plugin_id, category in categories)
+    return "\n".join(lines)
+
+
 def turn_prefix_contributions(home: Path, record: dict[str, Any], kind: str) -> list[str]:
-    """Run enabled plugins' chat/task turn prefix hooks and return non-empty text contributions."""
-    outputs, _ = _agent_hook_outputs(home, record, TURN_PREFIX_HOOKS[kind])
-    return list(outputs.values())
+    """Run prefix hooks and expose only a safe notice when a contribution fails."""
+    field = TURN_PREFIX_HOOKS[kind]
+    outputs, errors = _agent_hook_outputs(home, record, field)
+    contributions = list(outputs.values())
+    if errors:
+        contributions.append(_hook_error_notice(field, errors))
+    return contributions
 
 
 def _copy_plugin_tree(source: Path, target: Path) -> None:

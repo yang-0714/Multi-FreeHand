@@ -924,6 +924,35 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("chat_hook:", task_prefix)
         self.assertGreater(task_prefix.index("## Your AGENT.md"), task_prefix.index(expected_task))
 
+    def test_plugin_turn_prefix_hook_failures_are_safe_and_visible(self) -> None:
+        chat = self.create_chat("local", "alice", title="Hook error chat")
+        for name, mode in (("hook-fail", "fail"), ("hook-empty", "empty")):
+            plugin_dir = self.home / "plugins" / "internal" / name
+            plugin_dir.mkdir(parents=True)
+            (plugin_dir / "plugin.json").write_text(
+                json.dumps({
+                    "kind": "internal",
+                    "description": "Hook error probe.",
+                    "cli": ["python3", "cli.py"],
+                    "chatTurnPrefix": ["python3", "cli.py", mode],
+                }),
+                encoding="utf-8",
+            )
+            (plugin_dir / "cli.py").write_text(
+                "import sys\n"
+                "if sys.argv[1] == 'fail':\n"
+                "    print('SECRET_PLUGIN_ERROR', file=sys.stderr); raise SystemExit(7)\n"
+                "# The empty hook exits successfully without a contribution.\n",
+                encoding="utf-8",
+            )
+
+        prefix = prompts.turn_prefix(self.home, chat)
+        self.assertIn("## growth_context_unavailable", prefix)
+        self.assertIn("chatTurnPrefix 插件上下文未完整提供", prefix)
+        self.assertIn("hook-fail: nonzero_exit", prefix)
+        self.assertIn("hook-empty: empty_output", prefix)
+        self.assertNotIn("SECRET_PLUGIN_ERROR", prefix)
+
     def test_long_agent_md_adds_tidy_reminder_to_status_line(self) -> None:
         alice = self.create_chat("local", "alice")
         seen: list[str] = []
