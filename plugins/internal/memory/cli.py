@@ -248,6 +248,10 @@ def checked_shared_lesson(lesson: dict[str, Any], sources: dict[str, dict[str, A
     return shared_text(lesson.get("boundary"), "boundary", FACTS_EXPERIENCE_BOUNDARY_LIMIT)
 
 
+def valid_publication_id(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"publication-[0-9a-f]{32}", value) is not None
+
+
 def current_shared_practice(state: dict[str, Any], ctx: c.Ctx) -> tuple[str, str, dict[str, str], str] | None:
     if ctx.agent_kind != "chat":
         return None
@@ -270,6 +274,12 @@ def current_shared_practice(state: dict[str, Any], ctx: c.Ctx) -> tuple[str, str
         return None
     identity = {"memoryId": mid, "reviewedAt": lesson["reviewedAt"], "boundary": boundary,
                 "evidence": lesson["evidence"], "practice": practice}
+    # Preserve pre-generation revisions until a genuine new publication.
+    # Do not silently treat a malformed new-format record as legacy.
+    if "publicationId" in shared:
+        if not valid_publication_id(shared["publicationId"]):
+            return None
+        identity["publicationId"] = shared["publicationId"]
     revision = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return mid, revision, practice, boundary
 
@@ -405,9 +415,18 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
             return {"memoryId": record["memoryId"], "withdrawn": clear_shared()}
         checked_shared_lesson(record, review_sources(records))
         practice = checked_practice(args.get("practice"))
-        state["sharedPractice"] = {"memoryId": record["memoryId"], "reviewedAt": record["reviewedAt"],
-                                   "practice": practice}
-        return state["sharedPractice"]
+        publication = {"memoryId": record["memoryId"], "reviewedAt": record["reviewedAt"],
+                       "practice": practice}
+        current = state.get("sharedPractice")
+        if (isinstance(current, dict) and all(current.get(k) == v for k, v in publication.items())
+                and ("publicationId" not in current or valid_publication_id(current["publicationId"]))):
+            # An identical retry of the active publication does not break its watches.
+            return current
+        # Explicit withdrawal, re-review or replacement breaks continuity,
+        # even if the editor subsequently publishes the same checked text.
+        publication["publicationId"] = c.uid("publication")
+        state["sharedPractice"] = publication
+        return publication
     if op == "review":
         if record.get("kind") != "experience":
             raise ValueError("Only experiences can be reviewed")
