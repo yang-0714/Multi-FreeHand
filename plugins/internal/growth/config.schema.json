@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "title": "成长链路",
+  "default": {},
+  "properties": {
+    "resultEvidencePractice": {
+      "type": "object",
+      "title": "区分动作、回执、结果与反馈的已评审经验",
+      "required": ["memoryId", "revision"],
+      "additionalProperties": false,
+      "properties": {
+        "memoryId": { "type": "string", "pattern": "^memory-[0-9a-f]{32}$" },
+        "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

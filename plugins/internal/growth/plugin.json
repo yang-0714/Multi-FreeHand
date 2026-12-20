@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "description": "Project bounded runtime evidence into proactive model context and track one verifiable checkpoint.",
+  "cli": ["python3", "cli.py"],
+  "chatTurnPrefix": ["python3", "cli.py", "chat_turn_prefix"]
+}

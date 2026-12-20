@@ -121,7 +121,7 @@ runtime 启动时会对所有已启用插件执行与手动启用相同的依赖
 | --- | --- |
 | 内置渠道 | Local 随 runtime 启用，供工作台和桌宠共用 |
 | 外部渠道 | [飞书](plugins/external/lark/README.md)、[QQ](plugins/external/qq/README.md)、[B 站](plugins/external/bili/README.md)、[百度贴吧](plugins/external/tieba/README.md)、[GitHub](plugins/external/github/README.md) |
-| 内部插件 | [记忆](plugins/internal/memory/README.md)、[人设](plugins/internal/persona/README.md)、[人物关系](plugins/internal/social/README.md) |
+| 内部插件 | [记忆](plugins/internal/memory/README.md)、[人设](plugins/internal/persona/README.md)、[人物关系](plugins/internal/social/README.md)、[成长](plugins/internal/growth/README.md) |
 | 运行后端 | [ABox 连接与部署](plugins/backend/abox/README.md) |
 
 MCP Server 配置在 `<home>/config.json` 的 `mcp_servers` 中；它们不增加模型工具，而是通过 `multi-freehand mcp` 从 `bash` 调用：
