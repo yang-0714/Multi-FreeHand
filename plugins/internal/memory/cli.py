@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 import sys
+import unicodedata
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ OPS = {
     "get": "按编号读取可见记忆；只取当前有依据的经验时指定 currentOnly=true。",
     "resolve": "完成或取消未结承诺；同结果重试返回原结案，冲突拒绝。",
     "review": "评审经验：promote 需要评审标准和证据，reject 需要拒绝原因。",
+    "share_practice": "显式发布或撤回一条有当前全局来源的工作检查（不是人设试行）。",
     "forget": "删除一条可见记忆。",
 }
 HELP_EXTRA = """Operation details:
@@ -67,11 +70,18 @@ HELP_EXTRA = """Operation details:
       全局经验只引用全局证据；本线经验可引用本线或全局证据。reject 需要 rejectReason 非空 string。
     returns: 更新后的记录（status 为 verified/invalidated，含 reviewedAt）。
 
+  share_practice
+    args: memoryId 必填；发布需 action="publish", practice={when,action,check}；撤回用 action="withdraw"。
+    本地编辑入口只发布有当期评审、全局范围来源及短适用条件的全局经验；一次最多展示一条。
+    发布者应只填可跨渠道的检查抽象，不把具体人、对话或私有路径写入。
+    仅分享这三个检查字段与完整的适用条件；不会将源记录、经验正文或私线内容注入对话。
+    重新评审、撤回、删除或来源到期即停用，不自动回退到旧检查。
+
   forget
     args: memoryId 必填
     returns: {"forgotten": memoryId}
 
-运行时内部操作（非 agent 命令）: facts（提供事实）、system。"""
+运行时内部操作（非 agent 命令）: facts（提供事实）、chat_turn_prefix（已发布工作检查）、system。"""
 
 TOKEN_RE = re.compile(r"[a-z0-9]+|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+")
 MAX_TEXT = 8000
@@ -79,6 +89,7 @@ MAX_ITEM = 256
 MAX_LIST = 50
 MAX_REVIEW_EVIDENCE = 10
 FACTS_EXPERIENCE_BOUNDARY_LIMIT = 240
+SHARED_PRACTICE_EDITOR = "chat-local-default"
 REVIEW_EVIDENCE_KINDS = ("event", "world_fact")
 
 
@@ -215,6 +226,65 @@ def has_current_review(lesson: dict[str, Any], sources: dict[str, dict[str, Any]
     return True
 
 
+def shared_text(value: Any, name: str, limit: int) -> str:
+    # Short, whole fields, not arbitrary source excerpts or multiline prompt blocks.
+    value = bounded_string(value, name, limit=limit)
+    if any(unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"} for ch in value):
+        raise ValueError(f"{name} must be a single line without control characters")
+    return value
+
+
+def checked_practice(value: Any) -> dict[str, str]:
+    limits = {"when": 100, "action": 180, "check": 120}
+    if not isinstance(value, dict) or value.keys() != limits.keys():
+        raise ValueError("practice must contain exactly when, action and check")
+    return {key: shared_text(value[key], f"practice.{key}", limit) for key, limit in limits.items()}
+
+
+def checked_shared_lesson(lesson: dict[str, Any], sources: dict[str, dict[str, Any]]) -> str:
+    if (lesson.get("kind") != "experience" or "lineId" not in lesson or lesson["lineId"] is not None
+            or not has_current_review(lesson, sources)):
+        raise ValueError("Shared practice requires a current global experience and global sources")
+    return shared_text(lesson.get("boundary"), "boundary", FACTS_EXPERIENCE_BOUNDARY_LIMIT)
+
+
+def current_shared_practice(state: dict[str, Any], ctx: c.Ctx) -> tuple[str, str, dict[str, str], str] | None:
+    if ctx.agent_kind != "chat":
+        return None
+    prune(state, ctx.config)
+    shared = state.get("sharedPractice")
+    if not isinstance(shared, dict):
+        return None
+    mid = shared.get("memoryId")
+    if not isinstance(mid, str) or not re.fullmatch(r"memory-[0-9a-f]{32}", mid):
+        return None
+    global_records = [record for record in state.get("memories", [])
+                      if "lineId" in record and record["lineId"] is None]
+    lesson = next((r for r in global_records if r.get("memoryId") == mid), None)
+    if not lesson or shared.get("reviewedAt") != lesson.get("reviewedAt"):
+        return None
+    try:
+        boundary = checked_shared_lesson(lesson, review_sources(global_records))
+        practice = checked_practice(shared.get("practice"))
+    except ValueError:
+        return None
+    identity = {"memoryId": mid, "reviewedAt": lesson["reviewedAt"], "boundary": boundary,
+                "evidence": lesson["evidence"], "practice": practice}
+    revision = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return mid, revision, practice, boundary
+
+
+def shared_practice_text(state: dict[str, Any], ctx: c.Ctx) -> str:
+    selected = current_shared_practice(state, ctx)
+    if selected is None:
+        return ""
+    mid, revision, practice, boundary = selected
+    return ("## 跨渠道工作检查（只在匹配场景使用，当前请求优先）\n"
+            f"遇到：{practice['when']} → 下一句/步：{practice['action']}\n"
+            f"自查：{practice['check']}；适用边界：{boundary}\n"
+            f"经验编号：{mid}。版本：{revision}。看到提醒不代表已应用或获认可；不要把本节当成用户的偏好。")
+
+
 def parse_due(args: dict[str, Any]) -> int | None:
     if "dueAt" in args and args["dueAt"] is not None:
         value = args["dueAt"]
@@ -320,6 +390,24 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
                                       or not has_current_review(record, review_sources(records))):
             raise ValueError("Memory is not a current experience with available evidence")
         return record
+    def clear_shared() -> bool:
+        current = state.get("sharedPractice")
+        if isinstance(current, dict) and current.get("memoryId") == record["memoryId"]:
+            state.pop("sharedPractice")
+            return True
+        return False
+
+    if op == "share_practice":
+        if ctx.agent_kind != "chat" or ctx.agent_id != SHARED_PRACTICE_EDITOR:
+            raise ValueError("Only the local editor Chat can manage shared practice")
+        action = c.one_of(args.get("action"), ["publish", "withdraw"], "action")
+        if action == "withdraw":
+            return {"memoryId": record["memoryId"], "withdrawn": clear_shared()}
+        checked_shared_lesson(record, review_sources(records))
+        practice = checked_practice(args.get("practice"))
+        state["sharedPractice"] = {"memoryId": record["memoryId"], "reviewedAt": record["reviewedAt"],
+                                   "practice": practice}
+        return state["sharedPractice"]
     if op == "review":
         if record.get("kind") != "experience":
             raise ValueError("Only experiences can be reviewed")
@@ -335,6 +423,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
             record["status"] = "invalidated"
             record["rejectReason"] = c.need(args.get("rejectReason"), "rejectReason")
         record["reviewedAt"] = c.now_ms()
+        clear_shared()
         return record
     if op == "resolve":
         if record.get("kind") != "promise":
@@ -351,6 +440,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         record["resolvedAt"] = c.now_ms()
         return record
     if op == "forget":
+        clear_shared()
         state["memories"] = [item for item in state.get("memories", []) if item is not record]
         return {"forgotten": record["memoryId"]}
     raise ValueError(f"Unknown memory operation: {op}")
@@ -450,6 +540,23 @@ def facts_payload(state: dict[str, Any], ctx: c.Ctx) -> dict[str, Any] | None:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["shared_current"]:
+        ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
+        state = c.load_state(PDIR, SEED)
+        selected = current_shared_practice(state, ctx) if isinstance(state, dict) else None
+        if selected:
+            print(json.dumps({"memoryId": selected[0], "revision": selected[1]}))
+        else:
+            print("null")
+        return 0
+    if argv == ["chat_turn_prefix"]:
+        ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
+        state = c.load_state(PDIR, SEED)
+        if isinstance(state, dict):
+            text = shared_practice_text(state, ctx)
+            if text:
+                print(text)
+        return 0
     if argv and argv[0] == "facts":
         ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
         state = c.load_state(PDIR, SEED)
