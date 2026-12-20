@@ -1,8 +1,19 @@
 {
   "storage": "../../_shared/storage.py",
-  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
+  "pluginInit": [
+    "python3",
+    "../../_shared/storage.py",
+    "init"
+  ],
   "kind": "internal",
-  "description": "Persona profile, sourced revision history, and mood records.",
-  "cli": ["python3", "cli.py"],
-  "chatTurnPrefix": ["python3", "cli.py", "chat_turn_prefix"]
+  "description": "Persona profile, sourced revisions, mood records, and explicitly promoted expression-learning rules.",
+  "cli": [
+    "python3",
+    "cli.py"
+  ],
+  "chatTurnPrefix": [
+    "python3",
+    "cli.py",
+    "chat_turn_prefix"
+  ]
 }

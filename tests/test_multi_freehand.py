@@ -1144,7 +1144,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("calm", chat_prefix)
         self.assertNotIn("careful helper", prompt)
         for description in (
-            "Persona profile, sourced revision history, and mood records.",
+            "Persona profile, sourced revisions, mood records, and explicitly promoted expression-learning rules.",
             "On-demand long-term memory for events, promises, world facts, and experiences; bilingual keyword search and expiry cleanup.",
             "Person identities, relationships, notes, and follow-ups; explicit cross-channel identity merging.",
         ):
