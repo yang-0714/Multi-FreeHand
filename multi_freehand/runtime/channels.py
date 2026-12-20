@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
 import re
-import threading
 import time
 import uuid
 from pathlib import Path
@@ -14,8 +14,6 @@ from . import config as cfg, plugin_settings, plugin_registry, plugins
 
 ACCOUNT_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 LOGIN_TTL_S = 180.0
-_LOGIN_LOCK = threading.Lock()
-_LOGIN_SESSIONS: dict[str, dict[str, Any]] = {}
 
 
 def _identifier(value: Any) -> str:
@@ -414,13 +412,14 @@ def refresh_channel_account(home: Path, plugin_id: str, account: str) -> dict[st
     return {"plugin": plugin_id, "account": account, "title": title}
 
 
-def _prune_login_sessions(now: float) -> None:
-    for session_id in [
-        session_id
-        for session_id, session in _LOGIN_SESSIONS.items()
-        if now - float(session.get("created") or 0) > LOGIN_TTL_S
-    ]:
-        _LOGIN_SESSIONS.pop(session_id, None)
+def _prune_login_sessions(directory: Path, now: float) -> None:
+    for path in directory.glob("*.json"):
+        try:
+            expired = now - path.stat().st_mtime > LOGIN_TTL_S
+        except FileNotFoundError:
+            continue
+        if expired:
+            path.unlink(missing_ok=True)
 
 
 def start_channel_login(home: Path, plugin_id: str, account: str) -> dict[str, Any]:
@@ -440,15 +439,19 @@ def start_channel_login(home: Path, plugin_id: str, account: str) -> dict[str, A
     if not isinstance(key, str) or not key or not isinstance(image, str) or not image:
         raise ValueError(f"Plugin {plugin_id} returned an invalid QR login response")
     session_id = uuid.uuid4().hex
-    with _LOGIN_LOCK:
-        _prune_login_sessions(time.monotonic())
-        _LOGIN_SESSIONS[session_id] = {
+    directory = home / "runtime" / "channel-logins"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _prune_login_sessions(directory, time.time())
+    # Unique, private files preserve login keys across one-shot clients and runtime restarts.
+    path = directory / f"{session_id}.json"
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as handle:
+        json.dump({
             "home": str(home.resolve()),
             "plugin": plugin_id,
             "account": account,
             "key": key,
-            "created": time.monotonic(),
-        }
+            "created": time.time(),
+        }, handle)
     return {"session": session_id, "image": image}
 
 
@@ -456,18 +459,17 @@ def poll_channel_login(home: Path, session_id: str) -> dict[str, Any]:
     home = Path(home)
     if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
         raise ValueError("Invalid channel login session")
-    with _LOGIN_LOCK:
-        session = _LOGIN_SESSIONS.get(session_id)
-        if session is None or session.get("home") != str(home.resolve()):
-            raise ValueError("Unknown channel login session")
-        if time.monotonic() - float(session.get("created") or 0) > LOGIN_TTL_S:
-            _LOGIN_SESSIONS.pop(session_id, None)
-            return {"status": "expired"}
-        plugin_id = str(session["plugin"])
-        account = str(session["account"])
-        key = str(session["key"])
+    path = home / "runtime" / "channel-logins" / f"{session_id}.json"
+    session = cfg.read_json(path, {})
+    if not session or session.get("home") != str(home.resolve()):
+        raise ValueError("Unknown channel login session")
+    if time.time() - float(session.get("created") or 0) > LOGIN_TTL_S:
+        path.unlink(missing_ok=True)
+        return {"status": "expired"}
+    plugin_id = str(session["plugin"])
+    account = str(session["account"])
+    key = str(session["key"])
     result = run_channel_cli(home, plugin_id, "login-poll", {"account": account, "key": key})
     if result.get("status") in ("done", "expired"):
-        with _LOGIN_LOCK:
-            _LOGIN_SESSIONS.pop(session_id, None)
+        path.unlink(missing_ok=True)
     return result

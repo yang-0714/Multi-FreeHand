@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from multi_freehand.runtime import calltrace, config as cfg, retention, viewer
+from multi_freehand.runtime import calltrace, config as cfg, retention, instance_api as viewer
 
 
 class RetentionTests(unittest.TestCase):

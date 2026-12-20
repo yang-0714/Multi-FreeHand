@@ -6,7 +6,7 @@ from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-from multi_freehand.runtime import local_channel, plugin_registry, viewer
+from multi_freehand.runtime import local_channel, plugin_registry, instance_api as viewer
 from multi_freehand.runtime.router import Router
 
 

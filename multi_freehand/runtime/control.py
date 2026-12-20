@@ -4,11 +4,12 @@ from __future__ import annotations
 import json
 import os
 import sys
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
 from .router import Router
+from . import instance_api
 
 
 def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
@@ -97,6 +98,17 @@ def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def control_server(router: Router, host: str, port: int, log_name: str, *, stop: Callable[[], None] | None = None) -> ThreadingHTTPServer:
+    class Lifecycle:
+        def status(self):
+            return "running"
+
+        def start(self):
+            return "running"
+
+        def stop(self):
+            # Run after the response has been sent.
+            return "stopping"
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *values: Any) -> None:
             sys.stderr.write(f"[{log_name}] " + (fmt % values) + "\n")
@@ -113,7 +125,37 @@ def control_server(router: Router, host: str, port: int, log_name: str, *, stop:
             if self.path.rstrip("/") == "/health":
                 self._send(200, {"ok": True, "home": str(router.home), "url": router.url, "pid": os.getpid()})
             else:
-                self._send(404, {"error": "not found"})
+                self._api("GET")
+
+        def _api(self, method: str) -> None:
+            path = urlsplit(self.path).path
+            if self.headers.get("X-Runtime-Home") and unquote(self.headers["X-Runtime-Home"]) != str(router.home):
+                self._send(409, {"error": "Instance directory mismatch"})
+                return
+            if path == "/api/instance/stop" and (
+                    stop is None or self.client_address[0] != "127.0.0.1"
+                    or self.headers.get("X-Runtime-Home") != quote(str(router.home))):
+                self._send(403, {"error": "Instance stop requires the local controller"})
+                return
+            try:
+                body = instance_api.read_body(self) if method in ("POST", "PUT") else None
+                result = instance_api.request(router.home, method, self.path, body,
+                                              router=router, instance=Lifecycle())
+            except instance_api.RouteNotFound as exc:
+                self._send(404, {"error": str(exc)})
+                return
+            except Exception as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            self._send(200, result)
+            if method == "POST" and path == "/api/instance/stop":
+                stop()
+
+        def do_PUT(self) -> None:  # noqa: N802
+            self._api("PUT")
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            self._api("DELETE")
 
         def do_POST(self) -> None:  # noqa: N802
             if (self.path == "/stop" and stop is not None and self.client_address[0] == "127.0.0.1"
@@ -122,7 +164,7 @@ def control_server(router: Router, host: str, port: int, log_name: str, *, stop:
                 stop()
                 return
             if self.path.rstrip("/") != "/command":
-                self._send(404, {"error": "not found"})
+                self._api("POST")
                 return
             try:
                 length = int(self.headers.get("content-length") or "0")

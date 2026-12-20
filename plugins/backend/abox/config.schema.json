@@ -1,10 +1,11 @@
 {
   "title": "ABox",
   "type": "object",
-  "default": {"box": "", "app": "", "instanceRoot": "/root/multi-freehand-live"},
+  "default": {"box": "", "repoPath": "/root/Desktop/xiaoyu/Multi-FreeHand", "runtimePort": 4318, "instanceRoot": "/root/multi-freehand-live"},
   "properties": {
     "box": {"type": "string", "title": "Box（环境/名称）"},
-    "app": {"type": "string", "title": "已部署的 Web 应用名"},
+    "repoPath": {"type": "string", "title": "远端源码目录", "default": "/root/Desktop/xiaoyu/Multi-FreeHand"},
+    "runtimePort": {"type": "number", "title": "远端 Runtime 端口", "minimum": 1, "maximum": 65535, "multipleOf": 1, "default": 4318},
     "instanceRoot": {"type": "string", "title": "远端实例根目录"}
   }
 }

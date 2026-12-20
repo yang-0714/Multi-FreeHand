@@ -1088,10 +1088,11 @@ class ServiceLifecycleTests(unittest.TestCase):
         def run(action, environ):
             return json.loads(subprocess.check_output([*cmd, action, str(self.root)],
                                                       env=environ, cwd=REPO, timeout=75))
-        launched = run("manager", env)
+        launched = run("start", env)
+        worker = pid = None
         try:
-            self.assertEqual(launched["runtimeState"], "stopped")
-            self.assertIsNone(self._runtime_pid(core))
+            self.assertEqual(launched["runtimeState"], "running")
+            self.assertFalse(self._web_ready(port))
             self.assertEqual(run("start", env)["pid"], launched["pid"])
             status = run("status", os.environ)
             self.assertEqual((status["pid"], status["runtimeState"]), (launched["pid"], "running"))
@@ -1100,7 +1101,7 @@ class ServiceLifecycleTests(unittest.TestCase):
             pid = self._runtime_pid(core)
         finally:
             run("stop", os.environ)
-        self._wait(lambda: all(not self._alive(p) for p in (launched["pid"], worker, pid)))
+        self._wait(lambda: all(not self._alive(p) for p in (launched["pid"], worker, pid) if p))
         self.assertEqual(run("status", env)["runtimeState"], "stopped")
         self.assertEqual(run("stop", env)["state"], "stopped")
 

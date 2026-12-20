@@ -386,7 +386,15 @@ class ChannelVerifyTests(unittest.TestCase):
         self.assertEqual(started["image"], "data:image/png;base64,FAKEQR")
         self.assertTrue(started["session"])
         session = started["session"]
-        self.assertEqual(channels.poll_channel_login(self.home, session), {"status": "pending"})
+        session_file = self.home / "runtime/channel-logins" / f"{session}.json"
+        self.assertEqual(session_file.stat().st_mode & 0o777, 0o600)
+        # A stopped ABox instance handles each request in a fresh bridge process.
+        code = ("import json,sys; from pathlib import Path; "
+                "from multi_freehand.runtime.channels import poll_channel_login; "
+                "print(json.dumps(poll_channel_login(Path(sys.argv[1]), sys.argv[2])))")
+        result = subprocess.check_output([sys.executable, "-c", code, str(self.home), session],
+                                         cwd=REPO, text=True)
+        self.assertEqual(json.loads(result), {"status": "pending"})
         self.assertEqual(channels.poll_channel_login(self.home, session), {"status": "scanned"})
         self.assertEqual(
             channels.poll_channel_login(self.home, session),

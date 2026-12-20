@@ -1,10 +1,12 @@
 import json
 import socket
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from unittest.mock import patch
 
 from multi_freehand.runtime import viewer, plugins, plugin_registry
 from multi_freehand.runtime.instance import RuntimeController
@@ -22,20 +24,23 @@ class BackendRoutingTests(unittest.TestCase):
         self.server = self.serve(local)
         with socket.socket() as port:
             port.bind(('127.0.0.1', 0))
-            self.runtime = RuntimeController(remote, port.getsockname()[1])
-        self.addCleanup(self.runtime.close)
-        self.upstream = self.serve(remote, router=self.runtime, instance=self.runtime, management_only=True)
+            self.runtime = RuntimeController(remote / "home", port.getsockname()[1])
+        self.addCleanup(self.runtime.stop)
         self.fixture = local / 'plugins/backend/fixture'
         self.fixture.mkdir(parents=True)
         (self.fixture / 'plugin.json').write_text(json.dumps(dict(kind='backend', cli=['true'],
             enabled=False, backend='transport.py', storage='../../_shared/storage.py')))
         (self.fixture / 'transport.py').write_text(
-            'import json, urllib.request\n'
+            'import json, subprocess\n'
             'def request(config, method, path, body):\n'
-            '    r=urllib.request.Request(config["url"]+path, method=method, '
-            'data=json.dumps(body).encode() if body is not None else None)\n'
-            '    with urllib.request.urlopen(r) as f: return json.load(f)\n')
-        plugin_registry.set_plugin_config(local, 'fixture', {'url': self.upstream})
+            '    p=subprocess.run([config["python"], "plugins/backend/abox/bridge.py"], '
+            'cwd=config["repo"], input=json.dumps(dict(root=config["root"], port=config["port"], '
+            'method=method, path=path, body=body)), text=True, capture_output=True)\n'
+            '    if p.returncode: raise RuntimeError(p.stderr)\n'
+            '    return json.loads(p.stdout)\n')
+        self.connection = {'python': sys.executable, 'repo': str(Path(__file__).resolve().parents[1]),
+                           'root': str(remote), 'port': self.runtime.port}
+        plugin_registry.set_plugin_config(local, 'fixture', self.connection)
 
     def serve(self, home, **kwargs):
         server = viewer.start_viewer(home, 0, **kwargs)
@@ -97,5 +102,19 @@ class BackendRoutingTests(unittest.TestCase):
         self.api('/api/instance/stop', 'POST', {}, target)
         self.assertEqual(self.runtime.status(), 'stopped')
 
+    def test_pet_history_trace_and_native_window_follow_selected_instance(self):
+        self.api('/api/backends/fixture/enabled', 'PUT', {'enabled': True},
+                 self.api('/api/backends')['target'])
+        target = self.api('/api/backends')['target']
+        conv = self.api('/api/conversations', 'POST', {'title': 'pet'}, target)['conversation']
+        self.assertEqual(self.api('/api/pet/messages')['conversationId'], conv['id'])
+        self.assertIn('snapshot', self.api('/api/snapshot?minutes=5'))
+        self.api('/api/steps?minutes=5')
+        with patch.object(viewer.pet_window, 'launch', return_value={'opened': True}) as launch:
+            self.api('/api/pet/open', 'POST', {'conversation': conv['id']}, target)
+            self.assertEqual(launch.call_args.args[0], self.local)
+        self.assertEqual(self.api('/api/pet/status')['state'], 'stopped')
+        self.assertFalse((self.local / 'runtime/conversations.json').exists())
+
     def upstream_offline(self):
-        plugin_registry.set_plugin_config(self.local, 'fixture', {'url': 'http://127.0.0.1:0'})
+        plugin_registry.set_plugin_config(self.local, 'fixture', {**self.connection, 'repo': '/nonexistent-mfh'})

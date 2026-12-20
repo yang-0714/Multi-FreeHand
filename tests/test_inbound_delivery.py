@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from multi_freehand.runtime import config as cfg, viewer
+from multi_freehand.runtime import config as cfg, instance_api as viewer
 from multi_freehand.runtime.router import Router
 
 

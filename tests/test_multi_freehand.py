@@ -36,11 +36,12 @@ from multi_freehand.runtime import (  # noqa: E402
     plugins,
     prompts,
     providers,
-    viewer,
+    instance_api as viewer,
     viewertrace,
     worker as runtime_worker,
 )
 from multi_freehand.runtime.router import ModelUsageTracker, Router  # noqa: E402
+from multi_freehand.runtime.viewer import start_viewer
 
 SCRIPTS: dict[str, deque] = defaultdict(deque)
 SCRIPTS_LOCK = threading.Lock()
@@ -4651,7 +4652,7 @@ class MultiFreehandTests(unittest.TestCase):
                 return self.state
 
         instance = FakeInstance()
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router, instance=instance)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router, instance=instance)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -4689,7 +4690,7 @@ class MultiFreehandTests(unittest.TestCase):
             },
         )
         chat = self.create_chat("local", "default", title="Local viewer")
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -5422,7 +5423,7 @@ class MultiFreehandTests(unittest.TestCase):
 
     def test_web_viewer_conversations_reuse_local_chat(self) -> None:
         chat = self.create_chat("local", "default", title="Local viewer")
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -5486,7 +5487,7 @@ class MultiFreehandTests(unittest.TestCase):
 
     def test_web_viewer_conversation_delete(self) -> None:
         chat = self.create_chat("local", "default", title="Local viewer")
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -5884,7 +5885,7 @@ class MultiFreehandTests(unittest.TestCase):
             },
         )
         chat = self.create_chat("local", "default", title="Local viewer")
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -6036,7 +6037,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "deliver_at": now_s + 3600,
             }
         )
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -6166,7 +6167,7 @@ class MultiFreehandTests(unittest.TestCase):
             cfg.events_path(self.home, open_task["id"]),
             {"ts": now, "agent": f"agent:{open_task['id']}", "kind": "turn_start", "turn": 1},
         )
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -6474,7 +6475,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "max_output_tokens": 4096,
             },
         )
-        server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
+        server = start_viewer(self.home, 0, host="127.0.0.1", router=self.router)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}"
