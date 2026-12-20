@@ -864,7 +864,8 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
             journal = list(ending.tail(base/'session/log/journal.jsonl',ending.LIMIT))
         except (ValueError,OSError,RuntimeError):
             journal = []
-        return shared_read.proof(journal,base/'trace',start,rows,adoption.shared_revision(ctx))
+        selected = adoption.shared_revision(ctx,complete_section=True)
+        return shared_read.proof(journal,base/'trace',start,rows,selected,complete_section=True)
     if op == 'verify_ending':
         return verify_ending(ctx,args)
     if op == 'receipt':

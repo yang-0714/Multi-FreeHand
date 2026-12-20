@@ -71,7 +71,7 @@ class SharedLifecycleTests(unittest.TestCase):
         self.assertNotIn('RAW_LESSON_CANARY', text)
         return text
 
-    def request(self, record, turn, *, stale_attachment=None):
+    def request(self, record, turn, *, stale_attachment=None, edit_prefix=None):
         """Record a synthetic model call with a prefix from the real contribution hook."""
         agent = record['id']
         address = 'agent:' + agent
@@ -87,6 +87,8 @@ class SharedLifecycleTests(unittest.TestCase):
                                      'ts': time.time() - .001, 'inputs': [row]})
         cfg.running_path(self.home, agent).write_text(json.dumps({'turn': turn}))
         body = self.rendered(record)
+        if edit_prefix is not None:
+            body = edit_prefix(body)
         prefix = {'role': 'developer', 'content': HEADER + '\n\n' + body}
         inbound = {'role': 'user', 'content': messages.render_delivery_text({**row, 'target': address})}
         n = trace.request({'input': [prefix, inbound]}, 'input', turn, step=turn, inputs=[inbound])
@@ -105,6 +107,33 @@ class SharedLifecycleTests(unittest.TestCase):
         result = self.cli('growth', 'verify_shared_read', {}, record['id'])
         self.assertNotIn('CANARY', json.dumps(result))
         return result
+
+    def test_prefix_must_carry_complete_current_practice_not_just_its_version(self):
+        def marker_only(text):
+            return '\n\n'.join('\n'.join((section.splitlines()[0], section.splitlines()[-1]))
+                              if section.startswith(HEADING + '\n') else section
+                              for section in text.split('\n\n'))
+
+        peer = self.records[-1]
+        cases = (
+            (marker_only, 'current_version_not_verified_in_prefix'),
+            (lambda text: text.replace('FIRST_ACTION_CANARY', 'WRONG_ACTION_CANARY'),
+             'current_version_not_verified_in_prefix'),
+            (lambda text: text.replace('FIXTURE_BOUNDARY', 'WRONG_BOUNDARY_CANARY'),
+             'current_version_not_verified_in_prefix'),
+            (lambda text: text+'\n\n'+next(s for s in text.split('\n\n')
+                                           if s.startswith(HEADING+'\n')),
+             'current_version_not_verified_in_prefix'),
+            (lambda text: text, 'verified_in_first_request'),
+        )
+        for n, (edit, expected) in enumerate(cases, 40):
+            with self.subTest(n=n):
+                self.request(peer, n, edit_prefix=edit)
+                res = self.verify(peer)
+                self.end(peer, n)
+                self.assertEqual(res['status'], expected)
+                self.assertEqual(res['revision'], self.first_revision)
+                self.assertNotIn('sectionSha256', res)
 
     def test_publish_replace_and_withdraw_on_six_new_prefixes(self):
         old = {r['id']: next(p for p in self.rendered(r).split('\n\n') if p.startswith(HEADING + '\n'))

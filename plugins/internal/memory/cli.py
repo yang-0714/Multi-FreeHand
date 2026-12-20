@@ -284,10 +284,7 @@ def current_shared_practice(state: dict[str, Any], ctx: c.Ctx) -> tuple[str, str
     return mid, revision, practice, boundary
 
 
-def shared_practice_text(state: dict[str, Any], ctx: c.Ctx) -> str:
-    selected = current_shared_practice(state, ctx)
-    if selected is None:
-        return ""
+def render_shared_practice(selected: tuple[str, str, dict[str, str], str]) -> str:
     mid, revision, practice, boundary = selected
     return ("## 跨渠道工作检查（只在匹配场景使用，当前请求优先）\n"
             f"遇到：{practice['when']} → 下一句/步：{practice['action']}\n"
@@ -559,22 +556,20 @@ def facts_payload(state: dict[str, Any], ctx: c.Ctx) -> dict[str, Any] | None:
 
 
 def main(argv: list[str]) -> int:
-    if argv == ["shared_current"]:
+    if argv in (["shared_current"], ["shared_current_proof"], ["chat_turn_prefix"]):
         ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
         state = c.load_state(PDIR, SEED)
         selected = current_shared_practice(state, ctx) if isinstance(state, dict) else None
-        if selected:
-            print(json.dumps({"memoryId": selected[0], "revision": selected[1]}))
+        if argv == ["chat_turn_prefix"]:
+            if selected:
+                print(render_shared_practice(selected))
         else:
-            print("null")
-        return 0
-    if argv == ["chat_turn_prefix"]:
-        ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
-        state = c.load_state(PDIR, SEED)
-        if isinstance(state, dict):
-            text = shared_practice_text(state, ctx)
-            if text:
-                print(text)
+            view = None
+            if selected:
+                view = {"memoryId": selected[0], "revision": selected[1]}
+                if argv == ["shared_current_proof"]:
+                    view["sectionSha256"] = hashlib.sha256(render_shared_practice(selected).encode("utf-8")).hexdigest()
+            print(json.dumps(view))
         return 0
     if argv and argv[0] == "facts":
         ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))

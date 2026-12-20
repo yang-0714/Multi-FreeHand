@@ -1,6 +1,8 @@
 """Verify the current Chat's formal shared practice in an actual first request."""
 from __future__ import annotations
 
+import hashlib
+
 from multi_freehand.runtime import messages
 from multi_freehand.runtime.calltrace import Reader
 
@@ -58,10 +60,12 @@ def first_prefix(journal_rows, trace, start, deliveries, *, reader=None):
         return None
 
 
-def proof(journal_rows, trace, start, deliveries, selected, *, reader=None):
+def proof(journal_rows, trace, start, deliveries, selected, *, reader=None, complete_section=False):
     """Return locations only; no prefix contents, user text or behavior claims."""
     if (not isinstance(selected,dict) or not RULE.fullmatch(str(selected.get('memoryId','')))
             or not REV.fullmatch(str(selected.get('revision','')))):
+        return {'status':'current_practice_unavailable'}
+    if complete_section and not REV.fullmatch(str(selected.get('sectionSha256',''))):
         return {'status':'current_practice_unavailable'}
     view = {'memoryId':selected['memoryId'], 'revision':selected['revision'],
             'workerTurn':start['turn'], 'status':'request_unverified'}
@@ -69,9 +73,16 @@ def proof(journal_rows, trace, start, deliveries, selected, *, reader=None):
     if loaded is None:
         return view
     location,prefix = loaded
+    matches = (practice_section_matches(prefix, selected['sectionSha256']) if complete_section
+               else practice_marker(prefix, selected))
     return {**view, **location,
-            'status':('verified_in_first_request' if practice_marker(prefix,selected)
-                      else 'current_version_not_verified_in_prefix')}
+            'status':('verified_in_first_request' if matches else 'current_version_not_verified_in_prefix')}
+
+
+def practice_section_matches(prefix, expected):
+    blocks = (b.strip('\n') for b in prefix.split('\n\n'))
+    sections = [b for b in blocks if b.startswith(HEADING+'\n')]
+    return len(sections)==1 and hashlib.sha256(sections[0].encode('utf-8')).hexdigest()==expected
 
 
 def practice_marker(prefix, selected):

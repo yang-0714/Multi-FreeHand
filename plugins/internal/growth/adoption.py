@@ -27,16 +27,18 @@ def configured_practice(config) -> dict | None:
     return None
 
 
-def shared_revision(ctx) -> dict | None:
+def shared_revision(ctx, *, complete_section=False) -> dict | None:
     path = ctx.home/'plugins/internal/memory/cli.py'
     try:
         if path.resolve(strict=True) != path or not path.is_file():
             return None
-        proc = subprocess.run([sys.executable, str(path), 'shared_current'], input=json.dumps({'agent':ctx.agent}),
+        op = 'shared_current_proof' if complete_section else 'shared_current'
+        proc = subprocess.run([sys.executable, str(path), op], input=json.dumps({'agent':ctx.agent}),
                               text=True, capture_output=True, timeout=2, check=True)
         result = json.loads(proc.stdout)
         if (isinstance(result,dict) and MID.fullmatch(str(result.get('memoryId', '')))
-                and SHA.fullmatch(str(result.get('revision', '')))):
+                and SHA.fullmatch(str(result.get('revision', '')))
+                and (not complete_section or SHA.fullmatch(str(result.get('sectionSha256', ''))))):
             return result
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         pass

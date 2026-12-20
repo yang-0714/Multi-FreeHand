@@ -1114,8 +1114,9 @@ class GrowthLoopTests(unittest.TestCase):
         router_text = 'PRIVATE_WORK_INPUT'
         inbound = {'source':'plugin:router','id':'real-work','message':{'text':router_text}}
         header = '[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)\n\nYou are Chat `'+LOCAL+'`.\n\n'
-        rule = ('## 跨渠道工作检查（只在匹配场景使用，当前请求优先）\nPRIVATE_RULE\n'
-                f'经验编号：{self.mid}。版本：{watch["revision"]}。')
+        rule = next(s for s in prompts.turn_prefix(self.home,self.record).split('\n\n')
+                    if s.startswith('## 跨渠道工作检查'))
+        self.assertIn(watch['revision'],rule)
 
         def start_work(turn, prefix, echo=False):
             from multi_freehand.runtime import messages
