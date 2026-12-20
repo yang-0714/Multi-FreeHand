@@ -52,7 +52,7 @@ OPS = {
     'arm_endings_comparison': '在本地调度工作轮取新截面，登记一项可执行、限时的收尾对照。',
     'finish_endings_comparison': '用实际工作前缀中的编号验证并完成两份截面的对照。',
     'audit_channel_endings': '限本地调度工作轮；对照六渠道在本轮开始前最近完整轮与最近调度轮的可核终止分类，仅返回运行元数据。',
-    'audit_channel_tool_offers': '仅本地调度轮；对照各线可核原生首末请求是否声明工具及选择方式，只读。',
+    'audit_channel_tool_offers': '仅本地调度轮；核对原生首末请求的工具声明，只读；olderFrames:true 显式扩大 frame 尾窗。',
     'verify_ending': '用模型前缀提供的当前观测对照上一完整轮的终止证据。',
     'inspect': '查看本地最近一个已结束 Router 轮的运行证据和当前核验点。',
     'verify_observation': '在工作或自检轮，用输入上下文给出的三个字段重新核对本渠道的完整运行记录。',
@@ -334,7 +334,7 @@ def verify_ending(ctx, args):
     raise ValueError('Does not match the ending observation of this work turn')
 
 
-def channel_endings(ctx, start, *, include_offers=False):
+def channel_endings(ctx, start, *, include_offers=False, older_frames=False):
     """Explicit diagnostic: no peer/account IDs or message content leave the reader."""
     cutoff = start.get('ts')
     if type(cutoff) not in (int,float) or not math.isfinite(cutoff):
@@ -382,7 +382,7 @@ def channel_endings(ctx, start, *, include_offers=False):
             if include_offers:
                 key = (old_start['ts'],old_end['ts'])
                 if key not in offers:
-                    offers[key] = tool_offer.read(trace,old_start,old_end,row)
+                    offers[key] = tool_offer.read(trace,old_start,old_end,row,older_frames=older_frames)
                 targets[label]['toolOffer'] = offers[key]
         output[name] = targets
     return {'cutoffWorkerTurn':start['turn'],'cutoffAt':cutoff,'channels':output}
@@ -841,12 +841,16 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
     if op in ('arm_endings_comparison','finish_endings_comparison'):
         return endings_work(op,args,state,ctx)
     if op in ('audit_channel_endings','audit_channel_tool_offers'):
-        if args or ctx.agent_id!=PILOT or ctx.agent_kind!='chat':
-            raise ValueError('Audit is scoped to the local Router-only work turn and takes no arguments')
+        if ctx.agent_id!=PILOT or ctx.agent_kind!='chat':
+            raise ValueError('Audit is scoped to the local Router-only work turn')
+        include_offers = op=='audit_channel_tool_offers'
+        older_frames = include_offers and set(args)=={'olderFrames'} and args['olderFrames'] is True
+        if args and not older_frames:
+            raise ValueError('Audit takes no arguments except olderFrames:true for tool offers')
         _, start = own_turns(ctx)
         if not is_router(start):
             raise ValueError('Audit is scoped to the local Router-only work turn')
-        return channel_endings(ctx,start,include_offers=op=='audit_channel_tool_offers')
+        return channel_endings(ctx,start,include_offers=include_offers,older_frames=older_frames)
     if op == 'verify_shared_read':
         if args:
             raise ValueError('No arguments: verify only the current work turn in this Chat')

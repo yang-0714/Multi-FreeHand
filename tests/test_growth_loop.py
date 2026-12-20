@@ -972,6 +972,75 @@ class GrowthLoopTests(unittest.TestCase):
         self.start(13,'mixed',extra=[{'source':'channel:local:default:viewer','id':'private'}])
         self.tool('audit_channel_tool_offers',error='local Router-only')
 
+    def test_explicit_older_tool_frames_do_not_widen_ordinary_audit(self):
+        from unittest.mock import patch
+
+        base = self.event_file.parent
+        journal = base/'session/log/journal.jsonl'
+        journal.parent.mkdir(parents=True)
+        trace = Trace(base/'trace')
+        self.event('turn_start',turn=12,ts=100.,inputs=[{'id':'wake-old','source':'plugin:router'}])
+        frame = {'tools':[{'type':'function','name':'PRIVATE_tool'}],'input':[]}
+        with patch('multi_freehand.runtime.calltrace.time.time', side_effect=[101.,102.,103.,104.]):
+            first = trace.request(frame,'input',6,step=32)
+            trace.response(first,True,status='completed',output=[])
+            last = trace.request(frame,'input',7,step=33)
+            trace.response(last,True,status='completed',output=[])
+        cfg.append_jsonl(journal,{'kind':'model_call','turn':33,'request':last,'status':'completed','ts':104.})
+        cfg.append_jsonl(journal,{'kind':'assistant','turn':33,'text':'PRIVATE_REPLY','ts':104.01})
+        self.event('turn_end',turn=12,ts=105.,status='replied',summary='PRIVATE_REPLY')
+        self.event('turn_start',turn=13,ts=106.,inputs=[{'id':'wake-now','source':'plugin:router'}])
+        cfg.running_path(self.home,LOCAL).write_text(json.dumps({'turn':13}))
+        original = trace.blobs.read_bytes()
+        MiB = 1024*1024
+        def shift(window_mib, *, duplicate=False):
+            with trace.blobs.open('wb') as f:
+                f.write(original)
+                f.seek(window_mib*MiB,1)  # Sparse bytes, not parsed: diagnostics select exact digest rows.
+                f.write(b'\n')
+                if duplicate:
+                    f.write(original)
+        def audit(options=None):
+            return self.tool('audit_channel_tool_offers',options)['channels']['local']['latestCompleted']
+        def statuses(view):
+            return [view['toolOffer'][k]['status'] for k in ('firstAttempt','lastAttempt')]
+
+        shift(33)
+        normal, older = audit(), audit({'olderFrames':True})
+        self.assertEqual(statuses(normal), ['unverified']*2)
+        self.assertEqual(statuses(older), ['verified_frame']*2)
+        for field, n in [('firstAttempt',first),('lastAttempt',last)]:
+            actual = older['toolOffer'][field]
+            self.assertEqual((actual['declaredTools'],actual['toolChoice'],actual['modelRequest']),
+                             (1,'unspecified',n))
+        def without_offer(view):
+            return {k:v for k,v in view.items() if k!='toolOffer'}
+        self.assertEqual(without_offer(normal), without_offer(older))
+        self.assertEqual(without_offer(normal),self.tool('audit_channel_endings')['channels']['local']['latestCompleted'])
+        self.assertNotIn('PRIVATE_',json.dumps(older))
+        self.assertNotIn('declaredTools',prompts.turn_prefix(self.home,self.record))
+        self.assertFalse(list(self.plugin.glob('state/*.json')))
+        for options in ({'olderFrames':False},{'olderFrames':1},{'olderFrames':True,'channel':'local'}):
+            self.tool('audit_channel_tool_offers',options,error='takes no arguments')
+        self.tool('audit_channel_endings',{'olderFrames':True},error='takes no arguments')
+        self.tool('audit_channel_tool_offers',{'olderFrames':True},agent='agent:chat-other',error='local Router-only')
+
+        shift(65)
+        self.assertEqual(statuses(audit({'olderFrames':True})), ['unverified']*2)
+        shift(33,duplicate=True)
+        self.assertEqual(audit({'olderFrames':True})['toolOffer']['status'],'request_binding_unverified')
+        shift(33)
+        with trace.blobs.open('r+b') as f:
+            f.write(original.replace(b'PRIVATE_tool',b'PRIVATE_fake'))
+        self.assertEqual(audit({'olderFrames':True})['toolOffer']['status'],'request_binding_unverified')
+        shift(33)
+        with trace.requests.open('ab') as f:
+            # Keep a valid shifted JSONL window but remove the original request binding from it.
+            f.write((b'{"kind":"tool_result"}'+b' '*1024+b'\n')*513)
+        self.assertEqual(audit({'olderFrames':True})['toolOffer']['status'],'request_binding_unverified')
+        self.start(14,'mixed',extra=[{'source':'channel:local:default:viewer','id':'private'}])
+        self.tool('audit_channel_tool_offers',{'olderFrames':True},error='local Router-only')
+
     def test_one_concrete_pending_comparison_needs_the_actual_formal_prefix(self):
         from multi_freehand.runtime import messages
 

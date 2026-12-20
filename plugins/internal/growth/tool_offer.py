@@ -7,6 +7,7 @@ import ending
 
 
 UNKNOWN = {'status': 'unverified'}
+OLDER_FRAME_WINDOW = 64 * 1024 * 1024
 
 
 def declaration(frame, key):
@@ -56,7 +57,7 @@ def declaration(frame, key):
     return {'status':'verified_frame','declaredTools':len(tools),'toolChoice':mode}
 
 
-def read(trace, start, end, ending_view):
+def read(trace, start, end, ending_view, *, older_frames=False):
     """First native attempt vs last bounded request, never export a definition or item."""
     unverified = {'status':'request_binding_unverified'}
     if type(ending_view.get('modelRequest')) is not int or type(ending_view.get('modelStep')) is not int:
@@ -97,7 +98,8 @@ def read(trace, start, end, ending_view):
         failed = ending_view['finalOutput']=='provider_rate_limit_no_output'
         if last['ok'] == failed or (not failed and last.get('status')!='completed'):
             return unverified
-        frames = ending.trace_blobs(trace/'blobs.jsonl',{h for _,h,_ in checks.values()})
+        frames = ending.trace_blobs(trace/'blobs.jsonl',{h for _,h,_ in checks.values()},
+                                    scan_window=OLDER_FRAME_WINDOW if older_frames else None)
         result = {}
         for label,(q,h,ret) in checks.items():
             metadata = declaration(frames.get(h,{}),q.get('key')) or UNKNOWN

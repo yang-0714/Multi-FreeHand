@@ -39,7 +39,7 @@ def tail(path, limit):
             yield row
 
 
-def trace_blobs(path, hashes):
+def trace_blobs(path, hashes, *, scan_window=None):
     # Native Trace.put deduplicates by digest. The response is recent, but the
     # exact blob it references may be older. Inspect only referenced rows.
     def selected(raw, wanted):
@@ -76,9 +76,14 @@ def trace_blobs(path, hashes):
                 raise ValueError('Truncated runtime log')
             return data if offset else b'\n'+data
 
-        values = selected(read(TRACE_BLOBS_TAIL),hashes)
-        if len(values)!=len(hashes) and size>TRACE_BLOBS_TAIL:
-            values = selected(read(TRACE_BLOBS_LIMIT),hashes)
+        if scan_window is not None:
+            # An explicit wider diagnostic checks uniqueness across its selected
+            # window, including when a matching row already exists in the tail.
+            values = selected(read(scan_window),hashes)
+        else:
+            values = selected(read(TRACE_BLOBS_TAIL),hashes)
+            if len(values)!=len(hashes) and size>TRACE_BLOBS_TAIL:
+                values = selected(read(TRACE_BLOBS_LIMIT),hashes)
         if signature(before)!=signature(os.fstat(stream.fileno())) or signature(before)!=signature(path.stat()):
             raise ValueError('Runtime log changed during inspection')
     return values
