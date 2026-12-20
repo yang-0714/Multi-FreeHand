@@ -29,6 +29,8 @@ class PrefixReceiptTests(unittest.TestCase):
         self.assertEqual(verify({**base, "included": False}, True), "prefix_not_in_request")
         self.assertEqual(verify(base, False), "request_failed")
         self.assertEqual(verify({**base, "prefixSha256": "b" * 64}, True), "verified_in_first_request")
+        for malformed in (None, "", "a" * 63, "a" * 65, "g" * 64, 123):
+            self.assertEqual(verify({**base, "prefixSha256": malformed}, True), "prefix_receipt_invalid")
         self.assertEqual(verify({"requestOrdinal": 0, "included": True}, True), "prefix_receipt_invalid")
 
     def make_agent(self):

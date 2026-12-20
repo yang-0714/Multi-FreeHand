@@ -91,9 +91,15 @@ USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
 
 def verify_prefix_receipt(receipt: dict[str, Any], request_ok: bool) -> str:
     """Classify a hash-only prefix/request binding without reading prompt content."""
+    prefix_sha = receipt.get("prefixSha256") if isinstance(receipt, dict) else None
     ordinal = receipt.get("requestOrdinal") if isinstance(receipt, dict) else None
     included = receipt.get("included") if isinstance(receipt, dict) else None
-    if type(ordinal) is not int or ordinal < 1 or type(included) is not bool:
+    valid_hash = (
+        isinstance(prefix_sha, str)
+        and len(prefix_sha) == 64
+        and all(char in "0123456789abcdef" for char in prefix_sha)
+    )
+    if not valid_hash or type(ordinal) is not int or ordinal < 1 or type(included) is not bool:
         return "prefix_receipt_invalid"
     if not request_ok:
         return "request_failed"
@@ -1919,6 +1925,7 @@ class Agent:
                 "request": self._req,
                 "modelStep": self._trace_step,
                 "requestOrdinal": self._turn_prefix_request_count,
+                "prefixSha256": self._turn_prefix_sha256,
                 "included": included,
             }
             self._turn_prefix_pending_request = pending
