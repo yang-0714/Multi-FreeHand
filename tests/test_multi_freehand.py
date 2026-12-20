@@ -40,7 +40,9 @@ from multi_freehand.runtime import (  # noqa: E402
     viewertrace,
     worker as runtime_worker,
 )
-from multi_freehand.runtime.router import ModelUsageTracker, Router  # noqa: E402
+from multi_freehand.runtime.router import (  # noqa: E402
+    ModelUsageTracker, Router, _last_budget_wake_stalled,
+)
 from multi_freehand.runtime.viewer import start_viewer
 
 SCRIPTS: dict[str, deque] = defaultdict(deque)
@@ -151,6 +153,43 @@ def events_of(home: Path, agent_id: str) -> list[dict]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+class BudgetWakeDedupeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.events = Path(self.tmp.name) / "events.jsonl"
+
+    def write(self, *rows):
+        self.events.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+    def wake(self, turn=1, text="repeat"):
+        return {"kind": "turn_start", "turn": turn, "inputs": [{
+            "source": "plugin:router", "description": "budget high wake",
+            "message": {"text": text},
+        }]}
+
+    def test_only_repeated_completed_text_only_budget_wake_is_stalled(self):
+        self.write(self.wake(1), {"kind": "turn_end", "turn": 1, "status": "replied"},
+                   self.wake(2), {"kind": "turn_end", "turn": 2, "status": "replied"})
+        self.assertTrue(_last_budget_wake_stalled(self.events, "repeat"))
+
+        self.write(self.wake(1), {"kind": "turn_end", "turn": 1, "status": "replied"},
+                   self.wake(2), {"kind": "tool_end", "turn": 2},
+                   {"kind": "turn_end", "turn": 1, "status": "replied"})
+        self.assertFalse(_last_budget_wake_stalled(self.events, "repeat"))
+
+        self.write(self.wake(), {"kind": "turn_end", "turn": 1, "status": "replied"},
+                   {"kind": "turn_start", "turn": 2, "inputs": [{
+                       "source": "channel:local:default:viewer", "description": "inbound",
+                       "message": {"text": "new user input"},
+                   }]},
+                   {"kind": "turn_end", "turn": 2, "status": "replied"})
+        self.assertFalse(_last_budget_wake_stalled(self.events, "repeat"))
+
+        self.assertFalse(_last_budget_wake_stalled(self.events, "changed"))
+
 
 
 class MultiFreehandTests(unittest.TestCase):

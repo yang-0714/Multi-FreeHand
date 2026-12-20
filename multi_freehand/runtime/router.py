@@ -89,6 +89,71 @@ def _budget_wake_priority(agent: dict[str, Any], last_wake_at: dict[str, float])
     return (float(last_wake_at.get(address, 0.0)), created, address)
 
 
+def _last_budget_wake_stalled(path: Path, prompt: str, *, limit: int = 256 * 1024) -> bool:
+    """Whether the latest completed budget wake repeated *prompt* without a tool result.
+
+    A custom wake is a work hint, not a timer obligation. If the same hint has produced
+    multiple consecutive normal text-only turns, repeatedly enqueueing it only burns turns
+    and can starve other chats. A later user delivery, a changed prompt, or any tool result
+    clears this condition. One text-only turn is allowed so a model can resume a multi-step
+    task on the next wake.
+    The bounded read is deliberately conservative: missing or malformed history returns False.
+    """
+    try:
+        resolved = path.resolve()
+        if resolved != path or not path.is_file():
+            return False
+        with path.open("rb") as handle:
+            size = handle.seek(0, 2)
+            offset = max(0, size - limit)
+            handle.seek(max(0, offset - 1))
+            raw = handle.read(size - max(0, offset - 1))
+        if offset:
+            raw = raw.partition(b"\n")[2]
+        rows = []
+        for line in raw.splitlines():
+            try:
+                value = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(value, dict):
+                rows.append(value)
+    except (OSError, RuntimeError):
+        return False
+
+    active: dict[str, Any] | None = None
+    tool_results = 0
+    consecutive_stalled = 0
+    for row in rows:
+        kind = row.get("kind")
+        if kind == "turn_start":
+            active = row
+            tool_results = 0
+            continue
+        if active is None:
+            continue
+        if kind == "tool_end":
+            tool_results += 1
+            continue
+        if kind != "turn_end" or row.get("turn") != active.get("turn"):
+            continue
+        inputs = active.get("inputs")
+        match = (
+            row.get("status") in ("done", "replied")
+            and tool_results == 0
+            and isinstance(inputs, list)
+            and len(inputs) == 1
+            and isinstance(inputs[0], dict)
+            and inputs[0].get("source") == BUDGET_WAKE_SOURCE
+            and inputs[0].get("description") == "budget high wake"
+            and isinstance(inputs[0].get("message"), dict)
+            and inputs[0]["message"].get("text") == prompt
+        )
+        active = None
+        consecutive_stalled = consecutive_stalled + 1 if match else 0
+    return consecutive_stalled >= 2
+
+
 class ModelUsageTracker:
     """Incrementally sums journal `model_call` costs across every agent session.
 
@@ -683,6 +748,23 @@ class Router:
                 )
                 if last_active_ms is None or now_ms - last_active_ms >= interval_ms:
                     eligible_targets.append(target_agent)
+            if not eligible_targets:
+                self._save_budget_state(state)
+                return []
+
+            # Do not keep replaying an unchanged custom wake after a normal text-only
+            # completion. It is still eligible again after a user delivery, a changed
+            # prompt, or a turn that actually produced a tool result.
+            eligible_targets = [
+                agent for agent in eligible_targets
+                if not (
+                    str(agent.get("wake_prompt") or "").strip()
+                    and _last_budget_wake_stalled(
+                        cfg.events_path(self.home, str(agent["id"])),
+                        str(agent.get("wake_prompt") or "").strip(),
+                    )
+                )
+            ]
             if not eligible_targets:
                 self._save_budget_state(state)
                 return []
