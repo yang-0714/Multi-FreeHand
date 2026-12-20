@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import threading
 import subprocess
 import tempfile
 import time
@@ -15,6 +16,7 @@ from multi_freehand.runtime.router import Router
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'plugins'))
+from _shared import common  # noqa: E402
 CID = 'chat-qq-synthetic'
 AGENT = 'agent:'+CID
 PEER = 'channel:qq:fixture:PRIVATE_PEER'
@@ -168,6 +170,42 @@ class ChannelReplyEvidence(unittest.TestCase):
             with self.subTest(value=value):
                 (self.plugin/'state/config.json').write_text(json.dumps({'resultEvidencePractice':value}))
                 self.assertNotIn('本渠道回复复核入口', prompts.turn_prefix(self.home,self.record))
+
+    def test_durable_native_acceptance_is_not_delivery_or_feedback(self):
+        self.run_case(real_router=True)
+        ext = self.home/'plugins/external/qq/state'
+        ext.mkdir()
+        path = ext/'worker-acceptance-v1.json'
+        now = time.time()
+        def observation(key, stamp):
+            path.write_text(json.dumps({key:int(stamp*1000)}))
+            path.chmod(0o600)
+        for key, stamp in ((self.job,now-600),('0'*32,now),(self.job,now+600)):
+            observation(key,stamp)
+            self.assertEqual(self.tool()['outputs'][0]['platformAcceptance'],'not_verified')
+        path.unlink()
+        callback_done = threading.Event()
+        reports = []
+        def protocol(args, **_):
+            if args['action']=='channel_take_ready':
+                return {'job':self.router.channel_take_ready('qq','fixture')}
+            reports.append(self.router.channel_send_result(args['job_id'],args['status'],message_id=args['message_id']))
+            callback_done.set()
+            return {'ok':True}
+        def adapter_fixture(job):
+            return {'account':job['account'],'target':job['peer'],'text':job['message']['text'],
+                    'operation':'send','sent':True,'scope':'user','messageId':'PRIVATE_PLATFORM_OUTPUT',
+                    'result':{'id':'PRIVATE_PLATFORM_OUTPUT'}}
+        with patch.object(common,'runtime_command',side_effect=protocol), patch.object(common,'home',return_value=self.home):
+            common.run_channel_worker('qq','fixture',lambda:callback_done.wait(1),adapter_fixture)
+        self.assertTrue(callback_done.is_set())
+        self.assertEqual(reports[0]['stage'],'removed')
+        self.assertEqual(set(json.loads(path.read_text())),{self.job})
+        result = self.tool()
+        self.assertEqual(result['outputs'][0]['platformAcceptance'],'adapter_reported_platform_acceptance')
+        self.assertEqual(result['outputs'][0]['routerState'],'not_in_snapshot_outcome_unknown')
+        self.assertEqual((result['platform'],result['application'],result['feedback']),
+                         ('not_verified','unverified','unknown'))
 
     def change_args(self):
         return {'deliveryKey':KEY,'revision':REV,'jobId':self.job,'change':CHANGE}
