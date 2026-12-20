@@ -104,7 +104,7 @@ class PrefixReceiptTests(unittest.TestCase):
                     {"id": "persona", "enabled": True, "chatTurnPrefix": ["x"], "path": root},
                 ]):
                     _, receipts = plugins.turn_prefix_contribution_receipts(Path(root), {"id": "chat-x", "kind": "chat"}, "chat")
-        self.assertEqual(_, [])
+        self.assertEqual(_, ["## growth_context_unavailable\nchatTurnPrefix 插件上下文未完整提供；不要把缺失内容当作已知事实。\n仅记录安全分类，原始错误不会进入模型上下文：\n- persona: unavailable"])
         self.assertEqual([item["status"] for item in receipts], ["empty", "error"])
 
 

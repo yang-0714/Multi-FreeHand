@@ -309,7 +309,7 @@ def turn_prefix_contribution_receipts(home: Path, record: dict[str, Any], kind: 
         if raw:
             item.update({"contributionSha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "chars": len(raw)})
         receipts.append(item)
-    contributions = list(outputs.values())
+    contributions = [value for value in outputs.values() if value]
     if errors:
         contributions.append(_hook_error_notice(hook, errors))
     return contributions, receipts
