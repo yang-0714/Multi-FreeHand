@@ -20,6 +20,17 @@ PENDING_MESSAGE_NOTE = (
     "for execution, then end this turn so the waiting messages can be picked up."
 )
 
+# Router wakes are work requests, not user-facing questions.  A model can otherwise
+# acknowledge one with a paragraph and end the turn before it has left any runtime
+# evidence behind.  Give it one bounded continuation; normal channel conversations
+# and turns that already used a tool are never nudged.
+ROUTER_ACTION_NUDGE = (
+    "[harness] This is an internal Router work turn. The previous response ended with text but produced no "
+    "tool result. Continue once before ending: call at least one available tool to create or verify a concrete, "
+    "inspectable artifact. Do not send another status paragraph. If the requested work is already complete, use a "
+    "read-only check of its artifact or runtime state and report what that check found."
+)
+
 
 def default_agent_factory(root: Path, agent_id: str) -> Any:
     return FreeHandAgent(root)
@@ -42,6 +53,9 @@ class Worker:
         self._turn_delivery_ids: list[str] = []
         self._local_conversations: dict[str, set[str]] = {}
         self._pending_notes: list[str] = []
+        self._turn_router_work = False
+        self._turn_action_nudge_used = False
+        self._turn_tool_calls_start = 0
 
     # ---- lifecycle / deliveries ------------------------------------------------------------------------------------ #
     def start(self) -> None:
@@ -189,6 +203,13 @@ class Worker:
 
     def _run_turn(self, batch: list[dict[str, Any]]) -> None:
         self._turn_id += 1
+        # Keep this decision tied to the actual batch.  Looking at the transcript
+        # or at a free-form prompt would also catch ordinary user messages.
+        self._turn_router_work = bool(batch) and all(
+            isinstance(delivery, dict) and delivery.get("source") == "plugin:router"
+            for delivery in batch
+        )
+        self._turn_action_nudge_used = False
         inputs = []
         for delivery in batch:
             if not isinstance(delivery, dict):
@@ -248,6 +269,7 @@ class Worker:
                         lambda request, name=adapter_name: plugins.adapt_model_request(self.home, name, request)
                     )
                 agent.start()
+                self._turn_tool_calls_start = int(agent.meta.get("tool_calls", 0) or 0)
                 self._agent = agent
                 self._drop_stale_ephemeral_items(agent)
                 prefix = prompts.turn_prefix(self.home, self.record)
@@ -461,6 +483,16 @@ class Worker:
     def _before_turn_end(self, agent: Any, reply: str) -> str | None:
         count = self.router.turn_expect_count(self.id, self._turn_delivery_ids)
         if count <= 0:
+            # A Router wake is an internal work request.  If the model only
+            # narrated progress, grant one continuation so runtime evidence can
+            # enter the loop.  The cap prevents a stalled model from spinning.
+            tool_calls = int(getattr(agent, "meta", {}).get("tool_calls", 0) or 0)
+            if (self._turn_router_work and not self._turn_action_nudge_used
+                    and isinstance(reply, str) and reply.strip()
+                    and tool_calls == self._turn_tool_calls_start):
+                self._turn_action_nudge_used = True
+                self._event("work_action_nudge", reason="router_text_without_tool_result")
+                return ROUTER_ACTION_NUDGE
             return None
         self._event("expect_gate", deliveries=len(self._turn_delivery_ids))
         return messages.expect_reminder(count)
