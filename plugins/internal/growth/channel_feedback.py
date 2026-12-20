@@ -13,6 +13,11 @@ MAX_SKIPS = 32
 
 
 def native_reference(row):
+    if not isinstance(row, dict):
+        return None
+    row_sender, row_peer, row_id = (row.get(key) for key in ('sender', 'peer', 'id'))
+    if not all(isinstance(value, str) for value in (row_sender, row_peer, row_id)):
+        return None
     raw = row.get('raw')
     if not isinstance(raw, dict):
         return None
@@ -25,8 +30,8 @@ def native_reference(row):
     sender = actor.get('sender_id')
     mid, parent = msg.get('message_id'), msg.get('parent_id')
     if (actor.get('sender_type') != 'user' or not isinstance(sender, dict)
-            or sender.get('open_id') != row['sender'] or msg.get('message_type') != 'text'
-            or msg.get('chat_type') != 'p2p' or msg.get('chat_id') != row['peer'] or mid != row['id']
+            or sender.get('open_id') != row_sender or msg.get('message_type') != 'text'
+            or msg.get('chat_type') != 'p2p' or msg.get('chat_id') != row_peer or mid != row_id
             or any(not isinstance(x, str) or not worker_receipts.LARK_MESSAGE_ID.fullmatch(x) for x in (mid,parent))
             or mid == parent or not isinstance(msg.get('content'), str) or len(msg['content']) > 16384):
         return None

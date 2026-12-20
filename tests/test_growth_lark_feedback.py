@@ -15,7 +15,9 @@ from multi_freehand.runtime.router import Router
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'plugins'))
+sys.path.insert(0, str(PROJECT / 'plugins/internal/growth'))
 from _shared import common, worker_receipts  # noqa: E402
+import channel_feedback  # noqa: E402
 
 CID, ACCOUNT, PEER = 'chat-lark-synthetic', 'fixture', 'oc_PRIVATE_CHAT'
 AGENT, SOURCE = 'agent:' + CID, f'channel:lark:{ACCOUNT}:{PEER}'
@@ -123,6 +125,22 @@ class LarkFeedbackProtocol(unittest.TestCase):
     def classify(self, loc, outcome, **kwargs):
         return self.tool('review_channel_feedback', {'deliveryKey': ORIG, 'feedbackDeliveryKey': loc,
                                                      'outcome': outcome}, **kwargs)
+
+    def test_native_reference_ignores_malformed_archive_rows(self):
+        raw = {'header': {'event_type': 'im.message.receive_v1'}, 'event': {
+            'message': {'chat_id': PEER, 'chat_type': 'p2p', 'message_id': NATIVE,
+                        'parent_id': 'om_PRIVATE_PARENT', 'message_type': 'text',
+                        'content': json.dumps({'text': 'PRIVATE_REMARK'})},
+            'sender': {'sender_id': {'open_id': SENDER}, 'sender_type': 'user'}}}
+        valid = {'raw': raw, 'sender': SENDER, 'peer': PEER, 'id': NATIVE}
+        self.assertEqual(channel_feedback.native_reference(valid), 'om_PRIVATE_PARENT')
+        malformed = [None, [], {}, {'raw': raw},
+                      {'raw': raw, 'sender': SENDER, 'peer': PEER},
+                      {'raw': raw, 'sender': SENDER, 'peer': PEER, 'id': None},
+                      {'raw': raw, 'sender': [], 'peer': PEER, 'id': NATIVE}]
+        for row in malformed:
+            with self.subTest(row=row):
+                self.assertIsNone(channel_feedback.native_reference(row))
 
     def test_real_worker_parent_links_to_candidate_then_classification(self):
         self.feedback('positive', parent=NATIVE)
