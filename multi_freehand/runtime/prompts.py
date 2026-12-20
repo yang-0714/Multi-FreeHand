@@ -89,8 +89,8 @@ def agent_notes(home: Path, agent_id: str) -> str:
         return ""
 
 
-def turn_prefix(home: Path, record: dict[str, Any]) -> str:
-    """Per-agent context inserted at the start of each turn and folded when the turn ends."""
+def turn_prefix_details(home: Path, record: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    """Build the formal prefix once and return hash-only plugin contribution receipts."""
     home = Path(home)
     agent_id = str(record["id"])
     kind = record.get("kind")
@@ -106,8 +106,14 @@ def turn_prefix(home: Path, record: dict[str, Any]) -> str:
         raise ValueError(f"unknown agent kind: {kind!r}")
     if kind == "chat":
         parts.append(chats_section(home))
-    parts.extend(plugins.turn_prefix_contributions(home, record, str(kind)))
+    contributions, receipts = plugins.turn_prefix_contribution_receipts(home, record, str(kind))
+    parts.extend(contributions)
     notes = agent_notes(home, str(record["id"]))
     if notes:
         parts.append("## Your AGENT.md\n\n" + notes)
-    return "\n\n".join(part for part in parts if part).rstrip() + "\n"
+    return "\n\n".join(part for part in parts if part).rstrip() + "\n", receipts
+
+
+def turn_prefix(home: Path, record: dict[str, Any]) -> str:
+    """Per-agent context inserted at the start of each turn and folded when the turn ends."""
+    return turn_prefix_details(home, record)[0]

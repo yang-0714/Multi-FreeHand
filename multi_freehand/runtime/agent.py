@@ -88,6 +88,19 @@ NON_RETRYABLE_CODES = {
 }
 USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
 
+
+def verify_prefix_receipt(receipt: dict[str, Any], request_ok: bool) -> str:
+    """Classify a hash-only prefix/request binding without reading prompt content."""
+    ordinal = receipt.get("requestOrdinal") if isinstance(receipt, dict) else None
+    included = receipt.get("included") if isinstance(receipt, dict) else None
+    if type(ordinal) is not int or ordinal < 1 or type(included) is not bool:
+        return "prefix_receipt_invalid"
+    if not request_ok:
+        return "request_failed"
+    if not included:
+        return "prefix_not_in_request"
+    return "verified_in_first_request" if ordinal == 1 else "verified_in_request"
+
 def _per_million(inp: float, cached: float, write: float, out: float) -> dict[str, float]:
     return {"input": inp / 1e6, "cached_input": cached / 1e6, "cache_write": write / 1e6, "output": out / 1e6}
 
@@ -985,6 +998,10 @@ class Agent:
         self.model_adapter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         self._turn_prefix_text: str | None = None
         self._turn_prefix_item: dict[str, Any] | None = None
+        self._turn_prefix_receipts: list[dict[str, Any]] = []
+        self._turn_prefix_sha256: str | None = None
+        self._turn_prefix_request_count = 0
+        self._turn_prefix_pending_request: dict[str, Any] | None = None
         self.turn_blocks: list[dict[str, Any]] = []
         self.turn_expect_pending: Callable[[str], bool] | None = None
         self.empty_reply_after_tool_ends = False
@@ -1208,8 +1225,18 @@ class Agent:
         if self._trace_step is not None and isinstance(call_id, str) and call_id:
             self.trace.tool_result(self._trace_step, call_id, result)
 
-    def append_turn_prefix(self, text: str) -> None:
-        """Insert the per-agent turn prefix as an ephemeral developer note at the start of this turn."""
+    @staticmethod
+    def _value_contains_text(value: Any, needle: str) -> bool:
+        if isinstance(value, str):
+            return needle in value
+        if isinstance(value, dict):
+            return any(Agent._value_contains_text(item, needle) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(Agent._value_contains_text(item, needle) for item in value)
+        return False
+
+    def append_turn_prefix(self, text: str, *, receipts: list[dict[str, Any]] | None = None) -> None:
+        """Insert the per-agent prefix and retain only hash-based provenance for this turn."""
         if not text:
             return
         item = self.provider.note(text)
@@ -1217,8 +1244,13 @@ class Agent:
         self._ephemeral_note_items.append(item)
         self._turn_prefix_text = text
         self._turn_prefix_item = item
+        self._turn_prefix_receipts = [dict(item) for item in (receipts or [])]
+        self._turn_prefix_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        self._turn_prefix_request_count = 0
+        self._turn_prefix_pending_request = None
         self.turn_blocks = []
-        self.journal("turn_prefix", chars=len(text))
+        self.journal("turn_prefix", chars=len(text), prefixSha256=self._turn_prefix_sha256,
+                     contributions=self._turn_prefix_receipts)
 
     def append_turn_block(self, item: dict[str, Any], kind: str, delivery_id: str = "") -> None:
         self.items.append(item)
@@ -1868,8 +1900,7 @@ class Agent:
         raise self._gave_up(last)
 
     def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> None:
-        """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
-        `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
+        """Record the outgoing request and bind a hash-only prefix receipt to its request number."""
         model = body.get("model")
         self._sent_model = model.strip() if isinstance(model, str) and model.strip() else None
         self._req = self.trace.request(
@@ -1881,6 +1912,22 @@ class Agent:
             hints=self._step_hints,
             inputs=self._step_inputs,
         )
+        if self._turn_prefix_text is not None and self._turn_prefix_sha256 is not None:
+            self._turn_prefix_request_count += 1
+            included = self._value_contains_text(body, self._turn_prefix_text)
+            pending = {
+                "request": self._req,
+                "modelStep": self._trace_step,
+                "requestOrdinal": self._turn_prefix_request_count,
+                "included": included,
+            }
+            self._turn_prefix_pending_request = pending
+            self.journal("turn_prefix_receipt", status="request_bound",
+                         request=self._req, modelStep=self._trace_step,
+                         requestOrdinal=self._turn_prefix_request_count,
+                         prefixSha256=self._turn_prefix_sha256,
+                         contributions=self._turn_prefix_receipts,
+                         included=included)
 
     def _model_call_for_step(self) -> dict[str, Any]:
         try:
@@ -1892,6 +1939,15 @@ class Agent:
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
             self.trace.response(self._req, ok, **fields)
+        pending = self._turn_prefix_pending_request
+        if pending is not None and pending.get("request") == self._req:
+            status = verify_prefix_receipt(pending, ok)
+            self.journal("turn_prefix_receipt", status=status,
+                         request=pending.get("request"), modelStep=pending.get("modelStep"),
+                         requestOrdinal=pending.get("requestOrdinal"),
+                         prefixSha256=self._turn_prefix_sha256,
+                         contributions=self._turn_prefix_receipts,
+                         included=bool(pending.get("included")))
 
     def configured_context_window(self) -> int | None:
         value = self.cfg.get("context_window")

@@ -272,10 +272,11 @@ class Worker:
                 self._turn_tool_calls_start = int(agent.meta.get("tool_calls", 0) or 0)
                 self._agent = agent
                 self._drop_stale_ephemeral_items(agent)
-                prefix = prompts.turn_prefix(self.home, self.record)
+                prefix, prefix_receipts = prompts.turn_prefix_details(self.home, self.record)
                 agent.append_turn_prefix(
                     "[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)\n\n"
-                    + prefix
+                    + prefix,
+                    receipts=prefix_receipts,
                 )
                 for delivery in batch:
                     if isinstance(delivery, dict):

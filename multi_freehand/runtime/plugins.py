@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -280,13 +281,43 @@ def _hook_error_notice(field: str, errors: list[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def turn_prefix_contributions(home: Path, record: dict[str, Any], kind: str) -> list[str]:
-    """Run prefix hooks and expose only a safe notice when a contribution fails."""
-    field = TURN_PREFIX_HOOKS[kind]
-    outputs, errors = _agent_hook_outputs(home, record, field)
+def turn_prefix_contribution_receipts(home: Path, record: dict[str, Any], kind: str) -> tuple[list[str], list[dict[str, Any]]]:
+    """Run prefix hooks once and return contributions plus hash-only provenance."""
+    hook = TURN_PREFIX_HOOKS[kind]
+    outputs, errors = _agent_hook_outputs(home, record, hook)
+    error_ids = {plugin_id for plugin_id, _ in errors}
+    try:
+        registered = plugin_registry.list_plugins(home)
+    except plugin_registry.PluginError:
+        registered = []
+    receipts: list[dict[str, Any]] = []
+    for plugin in registered:
+        if not plugin.get("enabled", True) or not plugin.get(hook):
+            continue
+        plugin_id = str(plugin.get("id") or "")
+        manifest_hash = None
+        try:
+            manifest_hash = hashlib.sha256((Path(plugin["path"]) / "plugin.json").read_bytes()).hexdigest()
+        except (OSError, KeyError, TypeError):
+            pass
+        raw = outputs.get(plugin_id)
+        item: dict[str, Any] = {
+            "hookId": f"{plugin_id}.{hook}",
+            "sourceRevisionSha256": manifest_hash,
+            "status": "error" if plugin_id in error_ids else "selected" if raw else "empty",
+        }
+        if raw:
+            item.update({"contributionSha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "chars": len(raw)})
+        receipts.append(item)
     contributions = list(outputs.values())
     if errors:
-        contributions.append(_hook_error_notice(field, errors))
+        contributions.append(_hook_error_notice(hook, errors))
+    return contributions, receipts
+
+
+def turn_prefix_contributions(home: Path, record: dict[str, Any], kind: str) -> list[str]:
+    """Run prefix hooks and expose only a safe notice when a contribution fails."""
+    contributions, _ = turn_prefix_contribution_receipts(home, record, kind)
     return contributions
 
 
