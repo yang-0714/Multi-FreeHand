@@ -1889,7 +1889,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(delivered[0]["agent"], chat["id"])
         transcript = transcript_text(self.home, session)
         self.assertIn("source: plugin:router", transcript)
-        self.assertIn("请结合当前状态，做点什么。", transcript)
+        self.assertIn("You are awake.", transcript)
         self.assertNotIn("定期醒来", transcript)
         self.assertNotIn("预算", transcript)
         turn_starts = [event for event in events_of(self.home, chat["id"]) if event.get("kind") == "turn_start"]
@@ -1960,7 +1960,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(edited), 1)
         turn_starts = [event for event in events_of(self.home, chat["id"]) if event.get("kind") == "turn_start"]
         edited_input = turn_starts[-1]["inputs"][0]
-        self.assertIn("请结合当前状态，做点什么。", edited_input["message"]["text"])
+        self.assertEqual(edited_input["message"], {"text": "You are awake."})
         self.assertNotIn("定期醒来", edited_input["message"]["text"])
         self.assertIn("budget", edited_input["attachment"])
         self.assertEqual(
@@ -6451,19 +6451,21 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(delivered), 1)
         self.assertEqual(delivered[0]["agent"], custom["id"])
         transcript = transcript_text(self.home, cfg.session_dir(self.home, custom["id"]))
-        self.assertIn("只检查飞书频道的未读消息，没有就结束。", transcript)
-        self.assertNotIn("定期醒来", transcript)
-        self.assertNotIn("请结合当前状态，做点什么。", transcript)
+        wake = [e for e in events_of(self.home, custom["id"]) if e["kind"] == "turn_start"][-1]["inputs"][0]
+        self.assertEqual(wake["message"], {"text": "You are awake."})
+        self.assertEqual(wake["attachment"]["recomand"], record["wake_prompt"])
+        self.assertIn("You are awake.", transcript)
+        self.assertNotIn(record["wake_prompt"], transcript)
 
-        # An agent without a custom prompt still receives the default instruction.
         config["budget"]["target"] = f"agent:{plain['id']}"
         cfg.write_config(self.home, config)
         delivered = self.router.poll_once(now_ms=2_400_000)
         self.wait(plain["id"])
         self.assertEqual(len(delivered), 1)
         self.assertEqual(delivered[0]["agent"], plain["id"])
-        plain_transcript = transcript_text(self.home, cfg.session_dir(self.home, plain["id"]))
-        self.assertIn("请结合当前状态，做点什么。", plain_transcript)
+        wake = [e for e in events_of(self.home, plain["id"]) if e["kind"] == "turn_start"][-1]["inputs"][0]
+        self.assertEqual(wake["message"], {"text": "You are awake."})
+        self.assertEqual(wake["attachment"]["recomand"], "")
 
     def test_web_viewer_runtime_wake_and_compaction_settings(self) -> None:
         chat = self.create_chat("local", "viewer", title="Local viewer")

@@ -25,7 +25,6 @@ from .worker import Worker, default_agent_factory
 CHANNEL_SEND_EXECUTION_CAP = 120.0
 RUNTIME_CLOCK_INTERVAL_S = 1.0
 BUDGET_WAKE_SOURCE = "plugin:router"
-DEFAULT_WAKE_INSTRUCTION = "请结合当前状态，做点什么。"
 DEFAULT_BUDGET_STATE = {
     "lastPollAt": 0,
     "lastSentAt": 0,
@@ -692,7 +691,6 @@ class Router:
             selected = min(eligible_targets, key=lambda agent: _budget_wake_priority(agent, last_wake_at))
             selected_address = str(selected["address"])
             custom_prompt = str(selected.get("wake_prompt") or "").strip()
-            text = custom_prompt or DEFAULT_WAKE_INSTRUCTION
             budget_payload = {
                 "balanceYuan": round(balance, 6),
                 "capYuan": cap,
@@ -706,8 +704,8 @@ class Router:
                 "target": selected_address,
                 "description": "budget high wake",
                 "delivery": "queue",
-                "message": {"text": text},
-                "attachment": {"budget": budget_payload},
+                "message": {"text": "You are awake."},
+                "attachment": {"budget": budget_payload, "recomand": custom_prompt},
             }
             state["lastSentAt"] = now_ms
             state["lastNoticeKind"] = "high"
