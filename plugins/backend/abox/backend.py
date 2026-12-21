@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import re
 import secrets
+import select
 import shlex
 import shutil
 import subprocess
@@ -16,6 +17,9 @@ from urllib.request import getproxies, proxy_bypass
 
 class BridgeUnavailable(RuntimeError):
     pass
+
+
+IDLE_CONNECTION_TTL = 30.0
 
 
 class Session:
@@ -44,14 +48,40 @@ class Session:
     def close(self):
         with self.lock:
             self.closed = True
-            for conn in self.idle:
+            for _, conn in self.idle:
                 conn.close()
             self.idle.clear()
 
+    @staticmethod
+    def _usable_idle_connection(conn, since, now):
+        if now - since > IDLE_CONNECTION_TTL or getattr(conn, "close_connection", False):
+            return False
+        sock = getattr(conn, "sock", None)
+        if sock is None:
+            return False
+        try:
+            if hasattr(sock, "pending") and sock.pending():
+                return False
+            # An idle keep-alive socket must have nothing to read and no error.
+            # Readability means EOF from the gateway or unexpected protocol data.
+            readable, _, errored = select.select([sock], [], [sock], 0)
+            return not readable and not errored
+        except (OSError, ValueError):
+            return False
+
+    def _take_connection(self, timeout):
+        while True:
+            with self.lock:
+                if not self.idle:
+                    return http.client.HTTPSConnection(
+                        self.gateway.hostname, self.gateway.port, timeout=timeout)
+                since, conn = self.idle.pop()
+            if self._usable_idle_connection(conn, since, time.monotonic()):
+                return conn
+            conn.close()
+
     def call(self, endpoint, payload, timeout, *, allow_redirect=True):
-        with self.lock:
-            conn = self.idle.pop() if self.idle else http.client.HTTPSConnection(
-                self.gateway.hostname, self.gateway.port, timeout=timeout)
+        conn = self._take_connection(timeout)
         try:
             conn.timeout = timeout
             if conn.sock:
@@ -75,8 +105,9 @@ class Session:
             if response.status != 200:
                 raise ValueError(result.get("error", "ABox instance request failed"))
             with self.lock:
-                if not self.closed and conn.sock and len(self.idle) < 4:
-                    self.idle.append(conn)
+                if (not self.closed and conn.sock and not getattr(conn, "close_connection", False)
+                        and len(self.idle) < 4):
+                    self.idle.append((time.monotonic(), conn))
                     conn = None
             return result
         except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
