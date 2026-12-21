@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import queue
@@ -18,6 +17,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from external.lark.store import ensure_lark_cli_store
 from _shared import common as c  # noqa: E402
+from _shared import platform_compat as fcntl
 from _shared import delivery
 
 PLUGIN = "lark"
@@ -198,7 +198,9 @@ def _cli_command_env(account: str, config: dict[str, Any]) -> tuple[list[str], d
     }
     for key in ("LARK_CHANNEL_CONFIG", "LARKSUITE_CLI_APP_ID", "LARKSUITE_CLI_APP_SECRET"):
         env.pop(key, None)
-    return command, env
+    if os.name == "nt":
+        env["USERPROFILE"] = str(home_dir)
+    return fcntl.command_argv(command, env), env
 
 
 def lark_api(config: dict[str, Any], credential: dict[str, Any], path: str, method: str = "GET", body: Any = None) -> Any:
@@ -259,7 +261,7 @@ def _send_one(
         "sent": "unknown",
     }
     try:
-        proc = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30)
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
     except Exception as exc:  # noqa: BLE001
         receipt["error"] = str(exc)
         return receipt
@@ -325,7 +327,7 @@ def resolve_message_chat(account: str, config: dict[str, Any], message_id: str) 
         [*command, "api", "GET", f"/open-apis/im/v1/messages/{message_id}", "--as", "bot"],
         env=env,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=10,
     )
     if proc.returncode != 0:
@@ -461,7 +463,7 @@ def listen_events(account: str, config: dict[str, Any]) -> None:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8",
                 bufsize=1,
             )
             ready = threading.Event()
@@ -625,7 +627,7 @@ def account_profile(account: str, config: dict[str, Any]) -> dict[str, Any]:
         [*command, "api", "GET", "/open-apis/bot/v3/info", "--as", "bot"],
         env=env,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=10,
     )
     if proc.returncode != 0:

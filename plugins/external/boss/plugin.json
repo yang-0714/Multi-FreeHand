@@ -2,21 +2,15 @@
   "storage": "../../_shared/storage.py",
   "pluginInit": ["python3", "../../_shared/storage.py", "init"],
   "kind": "external",
-  "description": "Boss Job inbox snapshots through an explicitly configured local read-only provider; no direct browser, login, or outbound sending.",
+  "description": "Boss直聘：独立浏览器扫码登录、账号验证、会话列表与消息读取、文本发送、增量收件及消息归档；兼容快照导入。",
   "cli": ["python3", "cli.py"],
   "system": ["python3", "cli.py", "system"],
   "account": ["python3", "cli.py", "_account"],
   "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
   "agentInit": ["python3", "../../_shared/agent_init.py"],
   "channel": {
-    "label": "Boss直聘（本地只读 provider）",
-    "fields": [
-      {
-        "key": "provider",
-        "label": "只读 provider 类型",
-        "placeholder": "local-json-v1"
-      }
-    ],
+    "label": "Boss直聘",
+    "login": "qr",
     "credentialKeys": ["provider"],
     "hintKey": "provider"
   }

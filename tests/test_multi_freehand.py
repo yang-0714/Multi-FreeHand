@@ -670,15 +670,13 @@ class MultiFreehandTests(unittest.TestCase):
         tools_pos = system.index("Your tools and their fields and usage are described in the tool definitions.")
         turn_pos = system.index("At the start of every turn a developer message is inserted")
         turn_end_pos = system.index("A turn ends when you reply without calling any tool")
-        ack_pos = system.index("Do not send acknowledgement-only messages.")
+        self.assertNotIn("Do not send acknowledgement-only messages.", system)
+        self.assertNotIn("Message another agent only when you have a concrete result", system)
         home_pos = system.index(f"Your home is `{self.home}`.")
-        self.assertTrue(tools_pos < turn_pos < turn_end_pos < ack_pos < home_pos)
-        self.assertIn(
-            "- Runtime and plugin state: `states/<agent-id>/`. For a Chat, raw inbound messages "
-            "(including `delivery=none`) are archived for 24 hours at "
-            "`states/<agent-id>/<channel>/messages.jsonl`.",
-            system,
-        )
+        self.assertTrue(tools_pos < turn_pos < turn_end_pos < home_pos)
+        self.assertIn("- Runtime and plugin state: `states/<agent-id>/`.", system)
+        self.assertNotIn("For a Chat, raw inbound messages", system)
+        self.assertNotIn("states/<agent-id>/<channel>/messages.jsonl", system)
         self.assertIn("- Editable files: `agents/<agent-id>/`:", system)
         self.assertIn(
             "  - `transcript.json`: editable context, rewritten each turn; your edits are sent next",
@@ -707,13 +705,10 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("You are Chat bound", prompts.CHAT_ROLE)
         self.assertNotIn("task root", system)
         self.assertNotIn("task root", prompts.CHAT_ROLE)
-        self.assertNotIn("## Chats", system)
+        self.assertNotIn("## Other Chats", system)
         plugins_part = system.split("## Plugins", 1)[1].split("## MCP servers", 1)[0]
-        self.assertTrue(
-            plugins_part.startswith(
-                "\n\nPlugins can be modified at runtime; changes take effect without restarting."
-            )
-        )
+        self.assertTrue(plugins_part.startswith("\n\n### "))
+        self.assertNotIn("Plugins can be modified at runtime; changes take effect without restarting.", system)
         self.assertNotIn("### local", plugins_part)
         self.assertNotIn("### qq", plugins_part)
         self.assertNotIn("### lark", plugins_part)
@@ -750,14 +745,16 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("`lark-cli --help`", system)
         self.assertNotIn("message.command", system)
         self.assertNotIn("expect.command", system)
-        self.assertNotIn("## Chats", system)
+        self.assertNotIn("## Other Chats", system)
         self.assertNotIn(f"agent:{lark['id']}", system)
 
         chat_prefix = prompts.turn_prefix(self.home, alice)
         self.assertNotIn("## Plugins", chat_prefix)
-        self.assertIn("## Chats", chat_prefix)
-        self.assertIn(f"agent:{alice['id']}", chat_prefix)
-        self.assertIn("Local assistant", chat_prefix)
+        self.assertIn("## Other Chats", chat_prefix)
+        roster = chat_prefix.split("## Other Chats\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(roster, f"- QQ sales → agent:{qq['id']}\n- Lark chat → agent:{lark['id']}")
+        self.assertNotIn(f"agent:{alice['id']}", roster)
+        self.assertNotIn("Local assistant", roster)
         self.assertIn("agent:chat-qq-1001", chat_prefix)
         self.assertIn("QQ sales", chat_prefix)
         self.assertIn(f"agent:{qq['id']}", chat_prefix)
@@ -808,10 +805,10 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("Your skills directory is", chat_prefix)
         self.assertNotIn("Your AGENT.md is stored in", chat_prefix)
         self.assertNotIn("## Your AGENT.md", chat_prefix)
-        self.assertGreater(chat_prefix.index("## Chats"), chat_prefix.index("You are Chat `"))
+        self.assertGreater(chat_prefix.index("## Other Chats"), chat_prefix.index("You are Chat `"))
         self.assertIn("## 你的人设", chat_prefix)
         self.assertIn("小鱼", chat_prefix)
-        self.assertGreater(chat_prefix.index("## 你的人设"), chat_prefix.index("## Chats"))
+        self.assertGreater(chat_prefix.index("## 你的人设"), chat_prefix.index("## Other Chats"))
         self.assertNotIn("## Your skill", chat_prefix)
         qq_prefix = prompts.turn_prefix(self.home, qq)
         self.assertIn("You are Chat bound to channel `qq`, account `1001`", qq_prefix)
@@ -872,20 +869,20 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("raw inbound messages", task_prefix)
         self.assertNotIn("messages.jsonl", task_prefix)
         self.assertNotIn("### local", task_prefix)
-        self.assertNotIn("## Chats", task_prefix)
+        self.assertNotIn("## Other Chats", task_prefix)
         self.assertNotIn("## 你的人设", task_prefix)
 
         cfg.agent_file(self.home, alice["id"]).write_text("Prefer concise replies.\n", encoding="utf-8")
         dynamic_chat = prompts.turn_prefix(self.home, alice)
         self.assertIn("## Your AGENT.md\n\nPrefer concise replies.", dynamic_chat)
-        self.assertGreater(dynamic_chat.index("## Your AGENT.md"), dynamic_chat.index("## Chats"))
+        self.assertGreater(dynamic_chat.index("## Your AGENT.md"), dynamic_chat.index("## Other Chats"))
         self.assertGreater(dynamic_chat.index("## Your AGENT.md"), dynamic_chat.index("## 你的人设"))
         cfg.agent_file(self.home, task["id"]).write_text("Remember the invoice policy.\n", encoding="utf-8")
         dynamic_task = prompts.turn_prefix(self.home, task)
         self.assertIn("## Your AGENT.md\n\nRemember the invoice policy.", dynamic_task)
         self.assertGreater(dynamic_task.index("## Your AGENT.md"), dynamic_task.index("You are Task `"))
 
-    def test_plugin_turn_prefix_registration_hooks(self) -> None:
+    def test_plugin_turn_prefix_files_replace_registration_hooks(self) -> None:
         chat = self.create_chat("local", "alice", title="Prefix chat")
         task = self.create_task(title="Prefix task")
         plugin_dir = self.home / "plugins" / "internal" / "turn-prefix-probe"
@@ -911,20 +908,24 @@ class MultiFreehandTests(unittest.TestCase):
         )
         cfg.agent_file(self.home, chat["id"]).write_text("Chat note.\n", encoding="utf-8")
         cfg.agent_file(self.home, task["id"]).write_text("Task note.\n", encoding="utf-8")
+        cfg.write_text(self.home / "shared/plugins/turn-prefix-probe/CHAT_PREFIX.md", "Shared Chat state.\n")
+        (plugin_dir / "TASK_PREFIX.md").write_text("Shared Task state.\n", encoding="utf-8")
         chat_prefix = prompts.turn_prefix(self.home, chat)
         task_prefix = prompts.turn_prefix(self.home, task)
-        expected_chat = f"chat_hook:agent:{chat['id']}:{chat['id']}"
-        expected_task = f"task_hook:agent:{task['id']}:{task['id']}"
+        expected_chat = "Shared Chat state."
+        expected_task = "Shared Task state."
         self.assertIn(expected_chat, chat_prefix)
         self.assertNotIn("task_hook:", chat_prefix)
-        self.assertGreater(chat_prefix.index(expected_chat), chat_prefix.index("## Chats"))
+        self.assertGreater(chat_prefix.index(expected_chat), chat_prefix.index("## Other Chats"))
         self.assertGreater(chat_prefix.index("## Your AGENT.md"), chat_prefix.index(expected_chat))
         self.assertNotIn("## 你的人设", task_prefix)
-        self.assertIn(expected_task, task_prefix)
+        self.assertNotIn(expected_task, task_prefix)
+        self.assertNotIn(expected_chat, task_prefix)
         self.assertNotIn("chat_hook:", task_prefix)
-        self.assertGreater(task_prefix.index("## Your AGENT.md"), task_prefix.index(expected_task))
+        self.assertNotIn("task_hook:", task_prefix)
+        self.assertIn("## Your AGENT.md\n\nTask note.", task_prefix)
 
-    def test_plugin_turn_prefix_hook_failures_are_safe_and_visible(self) -> None:
+    def test_legacy_internal_prefix_hooks_are_never_invoked(self) -> None:
         chat = self.create_chat("local", "alice", title="Hook error chat")
         for name, mode in (("hook-fail", "fail"), ("hook-empty", "empty")):
             plugin_dir = self.home / "plugins" / "internal" / name
@@ -947,13 +948,12 @@ class MultiFreehandTests(unittest.TestCase):
             )
 
         prefix = prompts.turn_prefix(self.home, chat)
-        self.assertIn("## growth_context_unavailable", prefix)
-        self.assertIn("chatTurnPrefix 插件上下文未完整提供", prefix)
-        self.assertIn("hook-fail: nonzero_exit", prefix)
-        self.assertIn("hook-empty: empty_output", prefix)
+        self.assertNotIn("## plugin_context_unavailable", prefix)
+        self.assertNotIn("hook-fail:", prefix)
+        self.assertNotIn("hook-empty:", prefix)
         self.assertNotIn("SECRET_PLUGIN_ERROR", prefix)
 
-    def test_long_agent_md_adds_tidy_reminder_to_status_line(self) -> None:
+    def test_long_agent_md_adds_file_length_note(self) -> None:
         alice = self.create_chat("local", "alice")
         seen: list[str] = []
 
@@ -968,21 +968,51 @@ class MultiFreehandTests(unittest.TestCase):
             tool_step("bash", {"command": "printf ok"}),
             capture,
         )
-        cfg.agent_file(self.home, alice["id"]).write_text("a" * 4096, encoding="utf-8")
+        cfg.agent_file(self.home, alice["id"]).write_text("a" * 2048, encoding="utf-8")
         self.router.receive_external("local", "alice", message={"text": "first"})
         self.wait(alice["id"])
-        cfg.agent_file(self.home, alice["id"]).write_text("a" * 4097, encoding="utf-8")
+        cfg.agent_file(self.home, alice["id"]).write_text("a" * 2049, encoding="utf-8")
         self.router.receive_external("local", "alice", message={"text": "second"})
         self.wait(alice["id"])
         self.assertEqual(len(seen), 2)
-        self.assertNotIn("Please tidy it", seen[0])
+        self.assertNotIn("Please tidy", seen[0])
         self.assertIn("[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)", seen[1])
-        self.assertIn("Your AGENT.md is 4097 characters long (over 4,096)", seen[1])
-        self.assertIn(
-            "Your AGENT.md is 4097 characters long (over 4,096). Please tidy it: distill stable, "
-            "mature parts into a skill, remove stale or duplicated content.",
-            seen[1],
-        )
+        self.assertIn("exceed 2,048 characters", seen[1])
+        self.assertIn(f"`{cfg.agent_file(self.home, alice['id'])}`: 2049 characters", seen[1])
+        self.assertIn("remove stale or duplicated content", seen[1])
+
+    def test_prefix_length_notes_use_loaded_snapshot_and_reset_next_turn(self) -> None:
+        alice = self.create_chat("local", "alice")
+        paths = [
+            self.home / "shared/plugins/memory/CHAT_PREFIX.md",
+            self.home / "shared/plugins/social/CHAT_PREFIX.md",
+            cfg.agent_file(self.home, alice["id"]),
+        ]
+        for index, path in enumerate(paths):
+            cfg.write_text(path, "字" * (2049 + index))
+        seen: list[str] = []
+
+        def shorten_after_loading(agent):
+            seen.append(json.dumps(agent.items, ensure_ascii=False))
+            for path in paths:
+                path.write_text("short", encoding="utf-8")
+            return tool_step("bash", {"command": "printf ok"})
+
+        push_script(alice["id"], shorten_after_loading, capture_step(seen, "done"),
+                    capture_step(seen, "next turn"))
+        self.router.receive_external("local", "alice", message={"text": "first"})
+        self.wait(alice["id"])
+        self.assertEqual(len(seen), 2)
+        for text in seen:
+            for index, path in enumerate(paths):
+                self.assertIn(f"`{path}`: {2049 + index} characters", text)
+        # The notes fold away along with the prefix instead of persisting.
+        self.assertNotIn("exceed 2,048 characters",
+                         cfg.transcript_path(self.home, alice["id"]).read_text())
+        self.router.receive_external("local", "alice", message={"text": "second"})
+        self.wait(alice["id"])
+        self.assertEqual(len(seen), 3)
+        self.assertNotIn("exceed 2,048 characters", seen[2])
 
     def test_worker_pending_message_note_fires_once_per_new_batch(self) -> None:
         alice = self.create_chat("local", "alice")
@@ -1169,13 +1199,14 @@ class MultiFreehandTests(unittest.TestCase):
         chat_prefix = prompts.turn_prefix(self.home, chat)
         self.assertIn("Local is built into the runtime", chat_prefix)
         self.assertIn("## 你的人设", chat_prefix)
-        self.assertIn("careful helper", chat_prefix)
-        self.assertIn("calm", chat_prefix)
+        self.assertNotIn("careful helper", chat_prefix)
+        self.assertNotIn("calm", chat_prefix)
+        self.assertEqual(run("persona", "read")["profile"]["brief"], "careful helper")
         self.assertNotIn("careful helper", prompt)
         for description in (
-            "Persona profile, sourced revisions, mood records, and explicitly promoted expression-learning rules.",
-            "On-demand long-term memory for events, promises, world facts, and experiences; bilingual keyword search and expiry cleanup.",
-            "Person identities, relationships, notes, and follow-ups; explicit cross-channel identity merging.",
+            "Identity, expression, and mood records.",
+            "Long-term events, promises, facts, and experiences.",
+            "People, relationships, and follow-ups.",
         ):
             self.assertIn(description, prompt)
         for plugin in ("persona", "memory", "social"):
@@ -1239,15 +1270,20 @@ class MultiFreehandTests(unittest.TestCase):
         with self.assertRaisesRegex(plugin_registry.PluginError, "openLoop is required"):
             run("social", "record", {"personId": person["personId"], "openLoop": "   "})
 
-    def test_memory_and_social_facts_are_registered_and_scoped(self) -> None:
+    def test_memory_and_social_events_do_not_summarize_legacy_state(self) -> None:
         chat = self.create_chat("local", "alice", title="Facts chat")
         other = self.create_chat("local", "bob", title="Other chat")
-        chat_record = cfg.read_agent_record(self.home, chat["id"])
-        facts, errors = plugins.collect_facts(self.home, chat_record)
-        self.assertEqual(errors, [])
-        self.assertNotIn("persona", facts)
-        self.assertNotIn("memory", facts)
-        self.assertNotIn("social", facts)
+
+        def assert_no_events(agent):
+            record = cfg.read_agent_record(self.home, agent["id"])
+            for plugin in ("memory", "social"):
+                result = json.loads(plugins.run_cli(
+                    self.home, plugin, ["events"], agent=f"agent:{agent['id']}",
+                    stdin_text=json.dumps({"agent": record}),
+                ))
+                self.assertEqual(result, {"events": []})
+
+        assert_no_events(chat)
 
         now = int(time.time() * 1000)
         day = 86400000
@@ -1347,32 +1383,8 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             },
         )
-        facts, errors = plugins.collect_facts(self.home, chat_record)
-        self.assertEqual(errors, [])
-        memory_facts = facts["memory"]
-        self.assertEqual([item["memoryId"] for item in memory_facts["memories"]], ["promise", "new"])
-        self.assertEqual(memory_facts["memories"][0]["text"], "今天交报告")
-        self.assertEqual(memory_facts["memories"][1]["scope"], "line")
-        self.assertEqual(memory_facts["openPromises"], 1)
-        self.assertEqual(memory_facts["duePromises"], 1)
-        self.assertEqual(memory_facts["overduePromises"], 1)
-        self.assertEqual(memory_facts["memories"][0]["dueAt"], now - day)
-        self.assertEqual(memory_facts["soonPromises"], 0)
-        social_facts = facts["social"]
-        self.assertEqual([item["loopId"] for item in social_facts["openLoops"]], ["newest", "second", "third"])
-        self.assertEqual(social_facts["openLoops"][0]["personId"], "p1")
-        self.assertEqual(social_facts["openLoops"][0]["displayName"], "Bob")
-        self.assertEqual(social_facts["openLoops"][0]["channel"], "local")
-        self.assertEqual(social_facts["openLoops"][0]["account"], "alice")
-        self.assertEqual(social_facts["openLoops"][0]["externalUserId"], "u1")
-        self.assertEqual(social_facts["openLoops"][0]["relation"], "friend")
-        self.assertEqual(social_facts["openLoops"][0]["text"], "最新未结")
-
-        other_record = cfg.read_agent_record(self.home, other["id"])
-        other_facts, other_errors = plugins.collect_facts(self.home, other_record)
-        self.assertEqual(other_errors, [])
-        self.assertEqual([item["memoryId"] for item in other_facts["memory"]["memories"]], ["other"])
-        self.assertNotIn("social", other_facts)
+        assert_no_events(chat)
+        assert_no_events(other)
 
     # ---- Chat binding ---------------------------------------------------------------------------------------------- #
     def test_empty_home_workbench_and_pet_share_delayed_local_replies(self) -> None:
@@ -1440,12 +1452,12 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("hello back", transcript)
         self.assertIn("plain final reply", transcript)
         prompt = cfg.system_prompt_path(self.home).read_text(encoding="utf-8")
-        self.assertNotIn("## Chats", prompt)
+        self.assertNotIn("## Other Chats", prompt)
         self.assertNotIn(f"agent:{alice['id']}", prompt)
         self.assertIn("not automatically sent to any channel", prompt)
         prefix = prompts.turn_prefix(self.home, alice)
-        self.assertIn("## Chats", prefix)
-        self.assertIn(f"agent:{alice['id']}", prefix)
+        self.assertIn("## Other Chats\n\nNo other Chats are configured.", prefix)
+        self.assertNotIn(f"- agent:{alice['id']}", prefix)
         self.assertNotIn("not automatically sent to any channel", prefix)
 
     def test_explicit_reply_can_end_with_empty_final_response(self) -> None:
@@ -1858,10 +1870,6 @@ class MultiFreehandTests(unittest.TestCase):
             {
                 "balanceYuan": 100.0,
                 "capYuan": 100.0,
-                "spentTodayYuan": 0.0,
-                "remainingRatio": 1.0,
-                "low": False,
-                "costKnown": True,
             },
         )
         config = cfg.read_config(self.home)
@@ -1869,7 +1877,51 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(self.home, config)
         self.assertEqual(self.router.poll_once(now_ms=2_000_000), [])
 
-    def test_router_budget_wake_and_facts_attachment(self) -> None:
+    def test_router_wake_omits_events_and_preserves_manual_event_queries(self) -> None:
+        chat = self.create_chat("local", "event-reader")
+        other = self.create_chat("local", "event-other")
+        config = cfg.read_config(self.home)
+        config["budget"] = {"enabled": True, "target": f"agent:{chat['id']}",
+                            "capYuan": 100, "thresholdYuan": 80, "intervalSeconds": 300}
+        cfg.write_config(self.home, config)
+        result = json.loads(plugins.run_cli(self.home, "memory", [
+            "add", json.dumps({"kind": "event", "scope": "global", "text": "not injected"})],
+            agent=f"agent:{other['id']}"))
+        start = int(time.time() * 1000) + 310_000
+        with patch.object(self.router, "send", side_effect=RuntimeError("delivery failed")):
+            self.assertEqual(self.router.poll_once(now_ms=start), [])
+        seen_path = self.home / "runtime" / "plugin-event-seen.json"
+        self.assertFalse(seen_path.exists())
+        def wake(agent, at):
+            config["budget"]["target"] = f"agent:{agent['id']}"
+            cfg.write_config(self.home, config)
+            push_script(agent["id"], text_step("Nothing to do."))
+            self.assertEqual(len(self.router.poll_once(now_ms=at)), 1)
+            self.wait(agent["id"])
+            return [e for e in events_of(self.home, agent["id"]) if e["kind"] == "turn_start"][-1]["inputs"][0]
+        first = wake(chat, start + 301_000)
+        self.assertNotIn("facts", first["attachment"])
+        self.assertNotIn("events", first["attachment"])
+        self.assertFalse(seen_path.exists())
+        batch = json.loads(plugins.run_cli(
+            self.home, "memory", ["events"], agent=f"agent:{chat['id']}",
+            stdin_text=json.dumps({"agent": cfg.read_agent_record(self.home, chat["id"])}),
+        ))
+        event = batch["events"][0]
+        self.assertEqual(event["resourceId"], result["memoryId"])
+        self.assertEqual(event["actor"], f"agent:{other['id']}")
+        self.assertNotIn("not injected", json.dumps(first))
+        self.assertNotIn(result["memoryId"], transcript_text(self.home, cfg.session_dir(self.home, chat["id"])))
+        # Existing deployment markers are left untouched and no longer consulted.
+        cfg.write_json(seen_path, {chat["id"]: {"memory": [event["id"]]}})
+        old_seen = seen_path.read_bytes()
+        again = wake(chat, start + 602_000)
+        self.assertNotIn("events", again["attachment"])
+        second_reader = wake(other, start + 903_000)
+        self.assertNotIn("events", second_reader["attachment"])
+        self.assertEqual(seen_path.read_bytes(), old_seen)
+
+    def test_router_budget_wake_does_not_execute_event_hooks(self) -> None:
         chat = self.create_chat("local", "alice", title="Budget chat")
         plugins.run_cli(self.home, "persona", ["feel", '{"feeling":"calm","trigger":"test"}'], agent="channel:local:test-sender")
         fact_dir = self.home / "plugins" / "internal" / "facts-probe"
@@ -1880,16 +1932,19 @@ class MultiFreehandTests(unittest.TestCase):
                     "kind": "internal",
                     "description": "Fact probe.",
                     "cli": ["python3", "cli.py"],
-                    "facts": ["python3", "cli.py", "facts"],
+                    "events": ["python3", "cli.py", "events"],
                 }
             ),
             encoding="utf-8",
         )
         (fact_dir / "cli.py").write_text(
             "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "Path('events-called').touch()\n"
             "data = json.load(sys.stdin)\n"
-            "print(json.dumps({'agent': os.environ.get('MULTI_FREEHAND_AGENT'),"
-            " 'inputAgent': (data.get('agent') or {}).get('id')}))\n",
+            "print(json.dumps({'events': [{'id': 'probe', 'seq': 1, 'at': 1234,"
+            " 'actor': os.environ.get('MULTI_FREEHAND_AGENT'), 'type': 'probe.update',"
+            " 'resourceId': data['agent']['id']}]}))\n",
             encoding="utf-8",
         )
         cfg.write_config(
@@ -1923,13 +1978,10 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("预算", transcript)
         turn_starts = [event for event in events_of(self.home, chat["id"]) if event.get("kind") == "turn_start"]
         attachment = turn_starts[-1]["inputs"][0]["attachment"]
-        self.assertEqual(attachment["budget"]["capYuan"], 100.0)
-        self.assertEqual(attachment["budget"]["spentTodayYuan"], 0.0)
-        self.assertEqual(
-            attachment["facts"]["facts-probe"],
-            {"agent": f"agent:{chat['id']}", "inputAgent": chat["id"]},
-        )
-        self.assertNotIn("persona", attachment["facts"])
+        self.assertEqual(attachment["budget"], {"balanceYuan": 100.0, "capYuan": 100.0})
+        self.assertNotIn("events", attachment)
+        self.assertFalse((fact_dir / "events-called").exists())
+        self.assertNotIn("facts", attachment)
 
         state_path = self.home / "runtime" / "budget.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -1975,11 +2027,11 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertAlmostEqual(state["balanceYuan"], 0.5 + 5_000_000 / 60_000, places=4)
         self.assertEqual(state["lastSentAt"], t0)
 
-        # Facts providers are read from the plugin directory on every wake.
+        # Even a broken event provider cannot interfere with later wakes.
         (fact_dir / "cli.py").write_text(
-            "import json, os, sys\n"
-            "json.load(sys.stdin)\n"
-            "print(json.dumps({'edited': True, 'agent': os.environ.get('MULTI_FREEHAND_AGENT')}))\n",
+            "from pathlib import Path\n"
+            "Path('events-called').touch()\n"
+            "raise RuntimeError('event provider unavailable')\n",
             encoding="utf-8",
         )
         t4 = t3 + 1000
@@ -1992,10 +2044,8 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(edited_input["message"], {"text": "You are awake."})
         self.assertNotIn("定期醒来", edited_input["message"]["text"])
         self.assertIn("budget", edited_input["attachment"])
-        self.assertEqual(
-            edited_input["attachment"]["facts"]["facts-probe"],
-            {"edited": True, "agent": f"agent:{chat['id']}"},
-        )
+        self.assertNotIn("events", edited_input["attachment"])
+        self.assertFalse((fact_dir / "events-called").exists())
 
         # Budget wakes only go to Chat agents; a non-Chat target is ignored and Tasks are never woken.
         task = self.create_task(title="Not woken")
@@ -2182,10 +2232,6 @@ class MultiFreehandTests(unittest.TestCase):
             {
                 "balanceYuan": 10.0,
                 "capYuan": 10.0,
-                "spentTodayYuan": 25.0,
-                "remainingRatio": 1.0,
-                "low": False,
-                "costKnown": True,
             },
         )
         self.assertEqual(self.router._budget_settings()["thresholdYuan"], 8.0)
@@ -2225,7 +2271,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(state["balanceYuan"], 23.0)
         turn_starts = [e for e in events_of(self.home, chat["id"]) if e.get("kind") == "turn_start"]
         journal_input = turn_starts[-1]["inputs"][0]
-        self.assertEqual(journal_input["attachment"]["budget"]["spentTodayYuan"], 77.0)
+        self.assertEqual(journal_input["attachment"]["budget"], {"balanceYuan": 23.0, "capYuan": 100.0})
         self.assertNotIn("今日累计", journal_input["message"]["text"])
 
     def test_agent_prices_each_call_by_wire_model(self) -> None:
@@ -6562,6 +6608,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(runtime["wake"]["capYuan"], 100.0)
         self.assertEqual(runtime["wake"]["thresholdYuan"], 80.0)
         self.assertEqual(runtime["wake"]["intervalSeconds"], 300.0)
+        self.assertEqual(runtime["pluginEvents"], {"retain": 10000})
         self.assertNotIn("normalIntervalSeconds", runtime["wake"])
         self.assertFalse(runtime["compaction"]["enabled"])
         self.assertEqual(runtime["compaction"]["reserveTokens"], 16384)
@@ -6593,9 +6640,13 @@ class MultiFreehandTests(unittest.TestCase):
                 "maxOutputTokens": 2048,
                 "contextWarningPercent": 70,
                 "taskArchiveGraceHours": 12,
+                "pluginEvents": {"retain": 500},
             },
         )["runtime"]
         self.assertTrue(updated["wake"]["enabled"])
+        self.assertEqual(updated["pluginEvents"], {"retain": 500})
+        self.assertEqual(request_json("/api/workbench")["runtime"]["pluginEvents"],
+                         {"retain": 500})
         self.assertEqual(updated["wake"]["target"], f"agent:{chat['id']}")
         self.assertEqual(updated["wake"]["capYuan"], 50.0)
         self.assertEqual(updated["wake"]["refillYuanPerMinute"], 0.5)

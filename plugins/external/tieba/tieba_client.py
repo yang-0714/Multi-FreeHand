@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import fcntl
 import hashlib
 import html
 import json
@@ -22,6 +21,7 @@ from typing import Any, Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _shared import common as c  # noqa: E402
+from _shared import platform_compat as fcntl
 
 BASE = "https://tieba.baidu.com"
 APP_BASE = "https://tiebac.baidu.com"

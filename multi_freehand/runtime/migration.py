@@ -1,5 +1,5 @@
 """将旧 home 迁入新的归属目录；遇到冲突保留源文件。"""
-import fcntl
+from . import platform_compat as fcntl
 from pathlib import Path
 
 

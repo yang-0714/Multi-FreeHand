@@ -33,7 +33,7 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         "modelAdapter",
         "modelCatalog",
         "system",
-        "facts",
+        "events",
         "chatTurnPrefix",
         "taskTurnPrefix",
         "account",
@@ -43,6 +43,9 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         "dependencyEnvironments",
     ):
         command = data.get(key)
+        if kind.strip() == "internal" and key in ("chatTurnPrefix", "taskTurnPrefix"):
+            # Ignore legacy registrations, including already installed copies.
+            command = None
         if key == "cli" or command is not None:
             if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
                 raise PluginError(f"plugin {plugin_id} {key} must be a non-empty command array")
@@ -154,6 +157,10 @@ def discover(root: Path) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
 
     def visit(directory: Path) -> None:
+        # Retire installed copies as well as the removed bundled Growth plugin.
+        # Leave their historical state on disk, but never load or invoke them.
+        if directory.relative_to(root).as_posix() == "internal/growth":
+            return
         if (directory / "plugin.json").is_file():
             if directory.name != "local":
                 found.append(_manifest(root, directory))

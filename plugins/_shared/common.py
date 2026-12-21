@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import fcntl
 import json
 import os
 import re
@@ -20,6 +19,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 ACCOUNT_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+
+try:
+    from . import platform_compat as fcntl
+except ImportError:  # Standalone plugin scripts may import common directly.
+    import platform_compat as fcntl
+
+fcntl.configure_stdio()
 
 
 def home() -> Path:
@@ -82,7 +88,7 @@ def load_state(pdir: Path, seed: Any) -> Any:
 
 @contextmanager
 def state_lock(pdir: Path):
-    """Serialize one plugin's load/execute/save transaction on Linux."""
+    """Serialize one plugin's load/execute/save transaction across processes."""
     path = state_path(pdir)
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_name(".state.lock")
@@ -757,12 +763,6 @@ def run_channel_worker(
                     status = "unknown"
                     error = f"{exc.__class__.__name__}: {exc}"
                     print(f"{plugin} worker send error: {error}", file=sys.stderr, flush=True)
-            if status == "ok" and message_id:
-                try:
-                    from _shared import worker_receipts
-                    worker_receipts.observe(home(), plugin, account, job, receipt)
-                except Exception:  # evidence must not change send outcome or trigger a replay
-                    print(f"{plugin} worker: acceptance evidence unavailable", file=sys.stderr, flush=True)
             payload: dict[str, Any] = {
                 "action": "channel_send_result",
                 "job_id": job.get("id"),

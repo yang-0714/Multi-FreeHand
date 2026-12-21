@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import math
 import os
@@ -19,6 +18,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _shared import common as c  # noqa: E402
+from _shared import platform_compat as fcntl
 
 API_BASE = "https://api.github.com"
 API_VERSION = "2022-11-28"

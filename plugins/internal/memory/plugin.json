@@ -4,6 +4,5 @@
   "kind": "internal",
   "description": "On-demand long-term memory for events, promises, world facts, and experiences; bilingual keyword search and expiry cleanup.",
   "cli": ["python3", "cli.py"],
-  "facts": ["python3", "cli.py", "facts"],
-  "chatTurnPrefix": ["python3", "cli.py", "chat_turn_prefix"]
+  "events": ["python3", "cli.py", "events"]
 }

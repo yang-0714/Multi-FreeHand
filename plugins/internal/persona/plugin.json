@@ -10,10 +10,5 @@
   "cli": [
     "python3",
     "cli.py"
-  ],
-  "chatTurnPrefix": [
-    "python3",
-    "cli.py",
-    "chat_turn_prefix"
   ]
 }

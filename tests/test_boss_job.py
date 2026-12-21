@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / "plugins/external/boss-job/cli.py"
+CLI = ROOT / "plugins/external/boss/cli.py"
 spec = importlib.util.spec_from_file_location("boss_job_cli", CLI)
 boss = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
@@ -23,7 +23,7 @@ class BossJobSnapshotTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.agent = {"id": "chat-boss", "kind": "chat", "channel": "boss-job", "account": "default"}
+        self.agent = {"id": "chat-boss", "kind": "chat", "channel": "boss", "account": "default"}
         self.ctx = SimpleNamespace(agent=self.agent, agent_id="chat-boss", agent_kind="chat", config={})
         self.snapshot = {"source": "user export path that must not leak", "file": "/secret/export.json", "items": [
             {"index": 0, "bossId": "boss-1", "jobId": "job-1", "bossName": "HR", "bossTitle": "招聘", "company": "公司", "lastMsg": "你好", "lastTime": "now", "unreadCount": 2, "triage": {"needsHuman": False}},
@@ -111,7 +111,7 @@ class BossJobSnapshotTests(unittest.TestCase):
         self.assertTrue(second["duplicate"])
         self.assertEqual(len(calls), 1)
         args, kwargs = calls[0]
-        self.assertEqual(args[:3], ("boss-job", "default", "snapshot-" + boss.hashlib.sha256("default\x00boss-1\x00job-1".encode()).hexdigest()[:24]))
+        self.assertEqual(args[:3], ("boss", "default", "snapshot-" + boss.hashlib.sha256("default\x00boss-1\x00job-1".encode()).hexdigest()[:24]))
         body = args[3]
         text = json.dumps(body, ensure_ascii=False)
         self.assertIn("用户导入的 Boss 直聘会话快照", text)
@@ -122,19 +122,16 @@ class BossJobSnapshotTests(unittest.TestCase):
         self.assertFalse(body["attachment"]["outboundSupported"])
         self.assertEqual(kwargs["delivery"], "queue")
 
-    def test_outbound_send_is_explicitly_rejected(self):
-        with self.assertRaisesRegex(ValueError, "does not support outbound"):
+    def test_outbound_send_requires_stable_target(self):
+        with self.assertRaisesRegex(ValueError, "target"):
             boss.execute("send", {"text": "must not leave the adapter"}, {}, self.ctx)
 
-    def test_no_network_or_worker_and_manifest_is_external_channel(self):
-        manifest = json.loads((ROOT / "plugins/external/boss-job/plugin.json").read_text())
+    def test_manifest_is_dynamic_external_qr_channel(self):
+        manifest = json.loads((ROOT / "plugins/external/boss/plugin.json").read_text())
         self.assertEqual(manifest["kind"], "external")
         self.assertNotIn("worker", manifest)
-        source = CLI.read_text()
-        self.assertNotIn("urllib", source)
-        self.assertNotIn("requests", source)
-        self.assertNotIn("http", source.lower())
-        self.assertIn("outboundSupported", source)
+        self.assertEqual(manifest["channel"]["login"], "qr")
+        self.assertIn("outboundSupported", CLI.read_text())
 
 
 if __name__ == "__main__":
@@ -152,7 +149,7 @@ class BossJobRouterImportTests(unittest.TestCase):
         cfg.ensure_layout(self.home)
         plugins.install_bundled(self.home)
         self.router = Router(self.home, url="http://127.0.0.1:0", agent_factory=self.factory)
-        self.chat = self.router.create_chat("boss-job", "default", title="Imported snapshots")
+        self.chat = self.router.create_chat("boss", "default", title="Imported snapshots")
         from multi_freehand.runtime.control import control_server
         import threading
         self.control = control_server(self.router, "127.0.0.1", 0, "test")
@@ -178,7 +175,28 @@ class BossJobRouterImportTests(unittest.TestCase):
 
     def test_account_hook_returns_the_local_display_profile(self):
         profile = json.loads(self.run_cli("_account", {"account": "test-label"}).stdout)
-        self.assertEqual(profile, {"name": "test-label", "title": "Boss快照:test-label"})
+        self.assertEqual(profile, {"name": "test-label", "title": "Boss直聘:test-label"})
+
+    def test_live_message_is_archived_and_delivered_to_real_bound_chat(self):
+        messages = [{"id": "old", "sender": "hr", "text": "旧消息"}]
+        client = SimpleNamespace(
+            inbox=lambda page: {"items": [{"bossId": "hr-1", "jobId": "job-1", "unreadCount": 1}], "hasMore": False},
+            thread=lambda *pair: {"messages": list(messages)},
+        )
+        self.push_script(self.chat["id"], self.text_step("live inbound consumed"))
+        with patch.dict(os.environ, {"MULTI_FREEHAND_HOME": str(self.home), "MULTI_FREEHAND_URL": self.url}), \
+             patch.object(boss, "client_for", return_value=client), boss.c.state_lock(boss.PDIR):
+            state = {}
+            self.assertTrue(boss._poll_live("default", {}, state)["baseline"])
+            messages.append({"id": "new", "sender": "hr", "text": "真实渠道入站 fixture"})
+            self.assertEqual(boss._poll_live("default", {}, state)["received"], 1)
+            self.assertEqual(boss._poll_live("default", {}, state)["received"], 0)
+        self.router.worker_for(self.chat["id"]).wait_idle(8)
+        archive = self.home / "states" / self.chat["id"] / "boss" / "messages.jsonl"
+        rows = [json.loads(line) for line in archive.read_text().splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["raw"]["text"], "真实渠道入站 fixture")
+        self.assertEqual(rows[0]["peer"], "dm:hr-1:job-1")
 
     def test_router_import_queues_one_user_snapshot_and_duplicate_is_not_requeued(self):
         snapshot = {"items": [{"bossId": "boss-stable", "jobId": "job-stable", "bossName": "HR", "lastMsg": "请看看职位"}]}
@@ -198,7 +216,7 @@ class BossJobRouterImportTests(unittest.TestCase):
         self.assertNotIn("boss-stable", session_text)
         self.assertNotIn("job-stable", session_text)
         self.assertEqual(self.router.pending_agent_count(self.chat["id"]), 0)
-        self.assertFalse(json.loads((ROOT / "plugins/external/boss-job/plugin.json").read_text()).get("worker"))
+        self.assertFalse(json.loads((ROOT / "plugins/external/boss/plugin.json").read_text()).get("worker"))
 
 
     def test_standard_worker_syncs_controlled_provider_into_real_router(self):
@@ -214,11 +232,11 @@ print(Path(%r).read_text())
 """ % (str(calls), str(snapshot)), encoding="utf-8")
         provider.chmod(provider.stat().st_mode | stat.S_IXUSR)
         snapshot.write_text(json.dumps({"items": [{"bossId": "b-worker", "jobId": "j-worker", "lastMsg": "第一条"}]}), encoding="utf-8")
-        plugin_settings.write(self.home, "boss-job", {"accounts": {"default": {
+        plugin_settings.write(self.home, "boss", {"accounts": {"default": {
             "providerCommand": [sys.executable, str(provider)],
             "poll": {"enabled": True, "intervalMs": 500},
         }}})
-        channels.write_channel_credential(self.home, "boss-job", "default", {"provider": "local-json-v1"})
+        channels.write_channel_credential(self.home, "boss", "default", {"provider": "local-json-v1"})
         self.push_script(self.chat["id"], self.text_step("automatic sync consumed"))
         env = {**os.environ, "MULTI_FREEHAND_HOME": str(self.home),
                "MULTI_FREEHAND_URL": self.url, "PYTHONPATH": str(ROOT)}
@@ -269,7 +287,7 @@ from pathlib import Path
 print(Path(%r).read_text())
 """ % str(self.snapshot_file), encoding="utf-8")
         self.provider.chmod(self.provider.stat().st_mode | stat.S_IXUSR)
-        self.ctx = SimpleNamespace(agent={"id": "chat-boss", "kind": "chat", "channel": "boss-job", "account": "default"}, config={})
+        self.ctx = SimpleNamespace(agent={"id": "chat-boss", "kind": "chat", "channel": "boss", "account": "default"}, config={})
         self.config = {"providerCommand": [sys.executable, str(self.provider)]}
         self.snapshot_file.write_text(json.dumps({"items": [{"bossId": "b1", "jobId": "j1", "lastMsg": "first"}]}), encoding="utf-8")
 
@@ -310,6 +328,19 @@ print(Path(%r).read_text())
         self.assertTrue(second["baseline"])
         self.assertEqual(set(state["syncAccounts"]), {"one", "two"})
 
+    def test_provider_pipes_do_not_require_posix_select(self):
+        with patch.object(boss.c, "read_channel_credential", return_value={"provider": "local-json-v1"}), \
+             patch("select.select", side_effect=OSError("Windows only supports sockets")):
+            result = boss._provider_snapshot("default", self.config)
+        self.assertEqual(result["items"][0]["lastMsg"], "first")
+
+    def test_provider_output_limit_is_enforced(self):
+        self.provider.write_text("print('x' * 1000)\n", encoding="utf-8")
+        with patch.object(boss.c, "read_channel_credential", return_value={"provider": "local-json-v1"}), \
+             patch.object(boss, "MAX_PROVIDER_OUTPUT", 128):
+            with self.assertRaisesRegex(RuntimeError, "too large"):
+                boss._provider_snapshot("default", self.config)
+
     def test_provider_requires_explicit_source_and_rejects_dsh(self):
         with patch.object(boss.c, "read_channel_credential", return_value={}):
             with self.assertRaisesRegex(ValueError, "explicitly authorize"):
@@ -323,12 +354,12 @@ print(Path(%r).read_text())
         from multi_freehand.runtime.channel_workers import channel_worker_specs
         cfg.ensure_layout(self.home)
         plugins.install_bundled(self.home)
-        plugin_settings.write(self.home, "boss-job", {"accounts": {"demo": {"providerCommand": [str(self.provider)]}}})
-        self.assertNotIn("boss-job-demo", channel_worker_specs(self.home))
-        channels.write_channel_credential(self.home, "boss-job", "demo", {"provider": "local-json-v1"})
+        plugin_settings.write(self.home, "boss", {"accounts": {"demo": {"providerCommand": [str(self.provider)]}}})
+        self.assertNotIn("boss-demo", channel_worker_specs(self.home))
+        channels.write_channel_credential(self.home, "boss", "demo", {"provider": "local-json-v1"})
         specs = channel_worker_specs(self.home)
-        self.assertIn("boss-job-demo", specs)
-        self.assertEqual(specs["boss-job-demo"]["plugin_id"], "boss-job")
+        self.assertIn("boss-demo", specs)
+        self.assertEqual(specs["boss-demo"]["plugin_id"], "boss")
         with patch.object(boss.c, "load_state", return_value={}):
             self.assertFalse(boss._automatic_enabled("demo", {"providerCommand": [str(self.provider)]}))
 

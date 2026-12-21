@@ -41,6 +41,7 @@ class Worker:
         self._turn_delivery_ids: list[str] = []
         self._local_conversations: dict[str, set[str]] = {}
         self._pending_notes: list[str] = []
+        self._prefix_file_lengths: dict[Path, int] = {}
 
     # ---- lifecycle / deliveries ------------------------------------------------------------------------------------ #
     def start(self) -> None:
@@ -188,6 +189,7 @@ class Worker:
 
     def _run_turn(self, batch: list[dict[str, Any]]) -> None:
         self._turn_id += 1
+        self._prefix_file_lengths = {}
         inputs = []
         for delivery in batch:
             if not isinstance(delivery, dict):
@@ -249,7 +251,9 @@ class Worker:
                 agent.start()
                 self._agent = agent
                 self._drop_stale_ephemeral_items(agent)
-                prefix, prefix_receipts = prompts.turn_prefix_details(self.home, self.record)
+                prefix, prefix_receipts = prompts.turn_prefix_details(
+                    self.home, self.record, loaded_files=self._prefix_file_lengths,
+                )
                 agent.append_turn_prefix(
                     "[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)\n\n"
                     + prefix,
@@ -322,13 +326,19 @@ class Worker:
         else:
             agent.append_step_input(agent.provider.user([{"type": "input_text", "text": plain_text}]))
 
-    def _agent_md_status_line(self) -> str:
-        notes = prompts.agent_notes(self.home, self.id)
-        if len(notes) <= 4096:
+    def _prefix_files_note(self) -> str:
+        # Measure the same content as the prefix, even if files change during the turn.
+        oversized = [
+            f"- `{path}`: {chars} characters"
+            for path, chars in self._prefix_file_lengths.items() if chars > 2048
+        ]
+        if not oversized:
             return ""
         return (
-            f"Your AGENT.md is {len(notes)} characters long (over 4,096). "
-            "Please tidy it: distill stable, mature parts into a skill, remove stale or duplicated content."
+            "Prefix files loaded this turn exceed 2,048 characters each:\n"
+            + "\n".join(oversized)
+            + "\nPlease tidy these files: distill stable, mature parts into skills, "
+            "remove stale or duplicated content. Changes apply to the next turn's prefix."
         )
 
     def _pending_message_note(self) -> str:
@@ -451,9 +461,9 @@ class Worker:
             agent.save_transcript()
         for note in self._drain_pending_notes():
             agent.notes.append(note)
-        agent_md_note = self._agent_md_status_line()
-        if agent_md_note:
-            agent.notes.append("[harness] " + agent_md_note)
+        prefix_files_note = self._prefix_files_note()
+        if prefix_files_note:
+            agent.notes.append("[harness] " + prefix_files_note)
 
     def _expect_pending(self, delivery_id: str) -> bool:
         return self.router.turn_expect_count(self.id, [delivery_id]) > 0

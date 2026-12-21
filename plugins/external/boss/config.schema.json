@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "title": "Boss直聘",
+  "default": {"accounts": {}},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "title": "会话标题"},
+          "listen": {"type": "boolean", "default": true, "title": "自动接收消息"},
+          "browserPath": {"type": "string", "title": "Chrome/Chromium 可执行文件（留空自动发现）"},
+          "headless": {"type": "boolean", "default": true, "title": "无界面浏览器；人工验证时可关闭"},
+          "timeoutMs": {"type": "integer", "minimum": 500, "maximum": 30000, "default": 12000, "title": "浏览器单次操作超时"},
+          "poll": {
+            "type": "object",
+            "properties": {
+              "enabled": {"type": "boolean", "default": true, "title": "自动轮询"},
+              "intervalMs": {"type": "number", "minimum": 500, "maximum": 86400000, "default": 60000, "title": "轮询间隔"},
+              "replayUnread": {"type": "boolean", "default": false, "title": "首次同步接收未读消息"}
+            }
+          },
+          "providerCommand": {
+            "type": "array", "title": "兼容模式：本地只读 provider（配置后替代浏览器收件）",
+            "items": {"type": "string", "minLength": 1}, "minItems": 1
+          },
+          "providerTimeoutMs": {
+            "type": "integer", "minimum": 100, "maximum": 60000, "default": 10000
+          }
+        }
+      }
+    }
+  }
+}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import errno
-import fcntl
+from . import platform_compat as fcntl
 import json
 import os
 import subprocess
@@ -53,7 +53,7 @@ class RuntimeController:
             return None
         except urllib.error.URLError as exc:
             reason = exc.reason
-            if isinstance(reason, TimeoutError) or getattr(reason, "errno", None) == errno.ECONNREFUSED:
+            if isinstance(reason, (TimeoutError, ConnectionRefusedError)) or getattr(reason, "errno", None) == errno.ECONNREFUSED:
                 return None
             raise
         if not isinstance(result, dict) or result.get("ok") is not True or result.get("home") != str(self.home):
@@ -78,7 +78,7 @@ class RuntimeController:
                     [sys.executable, "-m", "multi_freehand", "--home", str(self.home), "serve",
                      "--port", str(self.port), *([] if detached else ["--watch-web"])],
                     stdin=subprocess.DEVNULL if detached else subprocess.PIPE,
-                    stdout=handle, stderr=handle, start_new_session=True,
+                    stdout=handle, stderr=handle, **fcntl.process_options(detached=detached),
                 )
             self._child = proc
             try:

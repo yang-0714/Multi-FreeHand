@@ -18,9 +18,13 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue((editable / "transcript.json").is_file())
         self.assertTrue((state / "record.json").is_file())
         self.assertFalse((editable / "state").exists())
+        shared = self.home / "shared/plugins/memory/CHAT_PREFIX.md"
+        cfg.write_text(shared, "Shared state survives agent deletion.")
         self.router.delete_agent(task["id"])
         self.assertFalse(state.exists())
         self.assertFalse(editable.exists())
+        self.router.delete_agent(chat["id"])
+        self.assertEqual(shared.read_text(), "Shared state survives agent deletion.")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -244,3 +248,5 @@ def exchange(root, operation, data):
         plugin_settings.write(self.home, "lab", {"value": 123})
         self.assertEqual(plugin_settings.read(self.home, plugin_registry.get_plugin(self.home, "lab")), {"value": 123})
         self.assertFalse((directory / "state").exists())
+        self.assertFalse((directory / "CHAT_PREFIX.md").exists())
+        self.assertFalse((directory / "TASK_PREFIX.md").exists())

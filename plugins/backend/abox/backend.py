@@ -13,6 +13,7 @@ import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from urllib.request import getproxies, proxy_bypass
+from multi_freehand.runtime.platform_compat import command_argv
 
 
 class BridgeUnavailable(RuntimeError):
@@ -35,10 +36,10 @@ class Session:
         # wsh 的会话命令可能可见，只把随机密钥的摘要放进命令。
         command = shlex.join(["env", "PYTHONPATH=" + repo, "python3", "plugins/backend/abox/bridge.py",
                               "--serve", root, str(port), hashlib.sha256(self.key.encode()).hexdigest()])
-        result = subprocess.run([cli, "exec", "-b", box, "--", "wsh", "new", "--type", "web",
+        result = subprocess.run(command_argv([cli, "exec", "-b", box, "--", "wsh", "new", "--type", "web",
                                  "--cwd", repo, "--id-only", "--session", session_id,
-                                 "--title", "Multi-FreeHand bridge " + session_id, "-c", command],
-                                capture_output=True, text=True, timeout=30, check=True)
+                                 "--title", "Multi-FreeHand bridge " + session_id, "-c", command]),
+                                capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
         sid = result.stdout.strip()
         if sid != session_id:
             raise BridgeUnavailable("Invalid ABox bridge session")
@@ -136,8 +137,8 @@ def session_for(cli, box, repo, root, port):
             return None
         # 网关由已登录的 CLI 选择；凭证不发往其他主机。
         route = "/_p/probe/ready"
-        cmd = subprocess.run([cli, "-b", box, "api", "GET", route, "--dry-run"],
-                             capture_output=True, text=True, timeout=10, check=True)
+        cmd = subprocess.run(command_argv([cli, "-b", box, "api", "GET", route, "--dry-run"]),
+                             capture_output=True, text=True, encoding="utf-8", timeout=10, check=True)
         urls = re.findall(r"^GET (https://\S+)$", cmd.stdout, re.M)
         if len(urls) != 1:
             return None
@@ -186,8 +187,8 @@ def request(config, method, path, body):
     args = [cli, "exec", "-b", box, "--cwd", repo, "--",
             "python3", "plugins/backend/abox/bridge.py"]
     payload = dict(root=str(PurePosixPath(root)), port=port, method=method, path=path, body=body)
-    proc = subprocess.run(args, input=json.dumps(payload) + "\n",
-                          capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(command_argv(args), input=json.dumps(payload) + "\n",
+                          capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     if proc.returncode:
         raise RuntimeError(proc.stderr.strip()[-800:] or proc.stdout.strip()[-400:] or "ABox request failed")
     return json.loads(proc.stdout)

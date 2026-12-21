@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import fcntl
+from . import platform_compat as fcntl
 import json
 import os
 import signal
@@ -28,6 +28,7 @@ def shutdown_event():
 
 
 def run_runtime(home: Path, host: str, port: int, *, watch_web: bool = False) -> None:
+    fcntl.own_process_tree()
     home = home.resolve()
     home.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:

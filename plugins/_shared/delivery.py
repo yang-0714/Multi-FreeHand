@@ -1,7 +1,7 @@
 """Agent-edited sender rules for inbound channel messages."""
 from __future__ import annotations
 
-import fcntl
+from _shared import platform_compat as fcntl
 import json
 from pathlib import Path
 from typing import Any, Callable

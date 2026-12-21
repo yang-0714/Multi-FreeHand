@@ -4,17 +4,19 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import math
 import re
 import sys
 import unicodedata
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _shared import common as c  # noqa: E402
+from _shared import events  # noqa: E402
 
 PLUGIN = "memory"
 PDIR = Path(__file__).resolve().parent
@@ -72,23 +74,27 @@ HELP_EXTRA = """Operation details:
 
   share_practice
     args: memoryId 必填；发布需 action="publish", practice={when,action,check}；撤回用 action="withdraw"。
-    本地编辑入口只发布有当期评审、全局范围来源及短适用条件的全局经验；一次最多展示一条。
+    本地编辑入口只存档有当期评审、全局范围来源及短适用条件的全局经验；一次最多保留一条。
     发布者应只填可跨渠道的检查抽象，不把具体人、对话或私有路径写入。
-    仅分享这三个检查字段与完整的适用条件；不会将源记录、经验正文或私线内容注入对话。
+    不改写共享 Markdown，也不自动注入对话；chat_turn_prefix 可显式预览存档投影。
     重新评审、撤回、删除或来源到期即停用，不自动回退到旧检查。
 
   forget
     args: memoryId 必填
     returns: {"forgotten": memoryId}
 
-运行时内部操作（非 agent 命令）: facts（提供事实）、chat_turn_prefix（已发布工作检查）、system。"""
+Chat 共享状态: prefix-read chat / prefix-write chat 由运行时提供；Task 前缀不加载插件内容。
+prefix-write 的 stdin JSON 为 {"expectedSha256":"读到的版本，缺失为 null","content":"完整新内容"}。
+事件查询: events（从 stdin 读取 {"agent": {...}}，返回可见事件元数据；不随 wake 自动投放）。
+运行时内部操作（非 agent 命令）: system。
+兼容操作: chat_turn_prefix（旧工作检查的显式预览，不自动注入）。"""
 
 TOKEN_RE = re.compile(r"[a-z0-9]+|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+")
 MAX_TEXT = 8000
 MAX_ITEM = 256
 MAX_LIST = 50
 MAX_REVIEW_EVIDENCE = 10
-FACTS_EXPERIENCE_BOUNDARY_LIMIT = 240
+SHARED_PRACTICE_BOUNDARY_LIMIT = 240
 SHARED_PRACTICE_EDITOR = "chat-local-default"
 REVIEW_EVIDENCE_KINDS = ("event", "world_fact")
 
@@ -245,7 +251,7 @@ def checked_shared_lesson(lesson: dict[str, Any], sources: dict[str, dict[str, A
     if (lesson.get("kind") != "experience" or "lineId" not in lesson or lesson["lineId"] is not None
             or not has_current_review(lesson, sources)):
         raise ValueError("Shared practice requires a current global experience and global sources")
-    return shared_text(lesson.get("boundary"), "boundary", FACTS_EXPERIENCE_BOUNDARY_LIMIT)
+    return shared_text(lesson.get("boundary"), "boundary", SHARED_PRACTICE_BOUNDARY_LIMIT)
 
 
 def valid_publication_id(value: Any) -> bool:
@@ -310,7 +316,7 @@ def parse_due(args: dict[str, Any]) -> int | None:
     return None
 
 
-def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
+def _execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
     prune(state, ctx.config)
     if op == "add":
         kind = c.one_of(args.get("kind"), KINDS, "kind")
@@ -417,7 +423,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         current = state.get("sharedPractice")
         if (isinstance(current, dict) and all(current.get(k) == v for k, v in publication.items())
                 and ("publicationId" not in current or valid_publication_id(current["publicationId"]))):
-            # An identical retry of the active publication does not break its watches.
+            # An identical retry preserves the active publication's version.
             return current
         # Explicit withdrawal, re-review or replacement breaks continuity,
         # even if the editor subsequently publishes the same checked text.
@@ -462,123 +468,33 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
     raise ValueError(f"Unknown memory operation: {op}")
 
 
-def promise_day_boundaries(ms: int) -> tuple[int, int, int]:
-    day = datetime.fromtimestamp(ms / 1000).date()
-
-    def midnight(days: int) -> int:
-        # Use the host timezone for each date separately: a calendar day need
-        # not be 24 hours, and its midnight can have a different UTC offset.
-        local = datetime.combine(day + timedelta(days=days), time.min)
-        return int(local.timestamp() * 1000)
-
-    return midnight(0), midnight(1), midnight(4)
-
-
-def summarize(text: Any, limit: int = 160) -> str:
-    collapsed = re.sub(r"\s+", " ", str(text or "")).strip()
-    if len(collapsed) <= limit:
-        return collapsed
-    return collapsed[: limit - 1] + "…"
-
-
-def facts_payload(state: dict[str, Any], ctx: c.Ctx) -> dict[str, Any] | None:
-    prune(state, ctx.config)
-    visible_records = [record for record in state.get("memories", [])
-                       if isinstance(record, dict) and visible(record, ctx.agent_id)]
-    sources = review_sources(visible_records)
-    records = [record for record in visible_records
-               if record.get("kind") != "experience" or has_current_review(record, sources)]
-    if not records:
-        return None
-    now = c.now_ms()
-    today, tomorrow, soon_end = promise_day_boundaries(now)
-    ordered = sorted(
-        records,
-        key=lambda record: (record.get("learnedAt") or 0, str(record.get("memoryId"))),
-        reverse=True,
-    )
-    unfinished = [record for record in records if is_open_promise(record)]
-    due = sorted(
-        [
-            record
-            for record in unfinished
-            if isinstance(record.get("dueAt"), (int, float))
-            and not isinstance(record.get("dueAt"), bool)
-            and record["dueAt"] < tomorrow
-        ],
-        key=lambda record: (record.get("dueAt") or 0, str(record.get("memoryId"))),
-    )
-    soon = sorted(
-        [
-            record
-            for record in unfinished
-            if isinstance(record.get("dueAt"), (int, float))
-            and not isinstance(record.get("dueAt"), bool)
-            and tomorrow <= record["dueAt"] < soon_end
-        ],
-        key=lambda record: (record.get("dueAt") or 0, str(record.get("memoryId"))),
-    )
-    priority_ids = {record.get("memoryId") for record in [*due, *soon]}
-    selected = [
-        *due,
-        *soon,
-        *[record for record in ordered if record.get("memoryId") not in priority_ids],
-    ][:2]
-
-    def brief(record: dict[str, Any]) -> dict[str, Any]:
-        item = {
-            "memoryId": record.get("memoryId"),
-            "kind": record.get("kind"),
-            "scope": "global" if record.get("lineId") is None else "line",
-            "text": summarize(record.get("text")),
-            "learnedAt": record.get("learnedAt"),
-        }
-        if record.get("kind") == "experience" and isinstance(record.get("boundary"), str):
-            boundary = re.sub(r"\s+", " ", record["boundary"]).strip()
-            if len(boundary) > FACTS_EXPERIENCE_BOUNDARY_LIMIT:
-                # Cutting a condition may remove a decisive exception. Do not show the claim on its own.
-                item["text"] = "经验的适用条件较长；使用前先按 memoryId 查阅原文。"
-                item["boundaryNeedsLookup"] = True
-            elif boundary:
-                item["boundary"] = boundary
-        for field in ("dueAt", "resolvedAt", "outcome", "status"):
-            if field in record:
-                item[field] = record[field]
-        return item
-
-    return {
-        "memories": [brief(record) for record in selected],
-        "openPromises": len(unfinished),
-        "duePromises": len(due),
-        "overduePromises": len([record for record in due if (record.get("dueAt") or 0) < today]),
-        "soonPromises": len(soon),
-    }
+def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
+    before = copy.deepcopy(next((row for row in state.get("memories", [])
+                                 if row.get("memoryId") == args.get("memoryId")), None))
+    shared_before = copy.deepcopy(state.get("sharedPractice"))
+    result = _execute(op, args, state, ctx)
+    if op not in ("get", "find"):
+        record = before if op == "forget" else next(
+            (row for row in state.get("memories", [])
+             if row.get("memoryId") == result.get("memoryId")), None)
+        changed = (before is not None if op == "forget" else record != before)
+        if op == "share_practice":
+            changed = shared_before != state.get("sharedPractice")
+        if changed and record:
+            events.append(state, actor=f"agent:{ctx.agent_id}", kind=f"memory.{op}",
+                          resource=record["memoryId"], audience={"lineId": record.get("lineId")})
+    return result
 
 
 def main(argv: list[str]) -> int:
-    if argv in (["shared_current"], ["shared_current_proof"], ["chat_turn_prefix"]):
+    if argv == ["events"]:
+        return events.run(PLUGIN, PDIR, SEED)
+    if argv == ["chat_turn_prefix"]:
         ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
         state = c.load_state(PDIR, SEED)
         selected = current_shared_practice(state, ctx) if isinstance(state, dict) else None
-        if argv == ["chat_turn_prefix"]:
-            if selected:
-                print(render_shared_practice(selected))
-        else:
-            view = None
-            if selected:
-                view = {"memoryId": selected[0], "revision": selected[1]}
-                if argv == ["shared_current_proof"]:
-                    view["sectionSha256"] = hashlib.sha256(render_shared_practice(selected).encode("utf-8")).hexdigest()
-            print(json.dumps(view))
-        return 0
-    if argv and argv[0] == "facts":
-        ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
-        state = c.load_state(PDIR, SEED)
-        if not isinstance(state, dict):
-            state = json.loads(json.dumps(SEED))
-        payload = facts_payload(state, ctx)
-        if payload is not None:
-            print(json.dumps(payload, ensure_ascii=False))
+        if selected:
+            print(render_shared_practice(selected))
         return 0
     no_write = (lambda _state: None) if argv and argv[0] in ("get", "find") else None
     return c.run_domain(PLUGIN, PDIR, SEED, OPS, execute, system, extra_help=HELP_EXTRA, persist=no_write)

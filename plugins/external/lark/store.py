@@ -1,7 +1,6 @@
 """飞书账号的独立 lark-cli 配置和凭证绑定。"""
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -11,9 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from _shared.common import write_json
+from _shared import platform_compat as fcntl
 
 
 def _lark_cli_config_alias(config_dir: Path) -> Path:
+    if os.name == "nt":
+        # Windows does not need the Unix socket path alias; avoid privileged symlinks.
+        return config_dir
     root = Path("/tmp") / f"mf-lark-{os.getuid()}"
     if root.is_symlink() or (root.exists() and not root.is_dir()):
         raise RuntimeError(f"Unexpected lark-cli config root: {root}")
@@ -104,12 +107,14 @@ def ensure_lark_cli_store(
                 "LARK_CHANNEL": "1",
                 "LARK_CHANNEL_CONFIG": str(channel_config),
             })
+            if os.name == "nt":
+                bind_env["USERPROFILE"] = str(home_dir)
             try:
                 proc = subprocess.run(
-                    [*command, "config", "bind", "--source", "lark-channel", "--identity", "bot-only"],
+                    fcntl.command_argv([*command, "config", "bind", "--source", "lark-channel", "--identity", "bot-only"], bind_env),
                     env=bind_env,
                     capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8",
                     timeout=30,
                 )
             finally:

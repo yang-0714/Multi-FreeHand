@@ -613,6 +613,7 @@ def runtime_settings_payload(home: Path) -> dict[str, Any]:
         warning_percent = compaction.CONTEXT_WARNING_PERCENT_DEFAULT
     return {
         "wake": wake,
+        "pluginEvents": cfg.plugin_event_settings(config),
         "compaction": compaction_view,
         "retention": retention.settings(config),
         "taskArchiveGraceHours": cfg.task_archive_grace_hours(config),
@@ -627,6 +628,13 @@ def update_runtime_settings(home: Path, payload: dict[str, Any]) -> dict[str, An
         raise ValueError("Runtime settings must be an object")
     config = cfg.read_config(home)
     updated = dict(config)
+
+    if "pluginEvents" in payload:
+        patch = payload["pluginEvents"]
+        if not isinstance(patch, dict):
+            raise ValueError("pluginEvents must be an object")
+        updated["pluginEvents"] = {**cfg.plugin_event_settings(config), **patch}
+        updated["pluginEvents"] = cfg.plugin_event_settings(updated)
 
     if "wake" in payload:
         patch = payload.get("wake")

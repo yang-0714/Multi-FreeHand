@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
+from . import platform_compat
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_PLUGINS_ROOT = REPO_ROOT / "plugins"
@@ -106,7 +107,7 @@ def _run_install(
     timeout: int,
 ) -> None:
     try:
-        proc = runner(argv, capture_output=True, text=True, timeout=timeout)
+        proc = runner(platform_compat.command_argv(argv), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except OSError as exc:
         raise RuntimeError(f"cannot run `{argv[0]}`: {exc}") from None
     except subprocess.TimeoutExpired:
@@ -190,9 +191,10 @@ def prepare(home: Path, plugin: dict) -> None:
     if hook:
         argv = [sys.executable if hook[0] in ("python", "python3") else hook[0], *hook[1:]]
         try:
-            proc = subprocess.run(argv, cwd=plugin["path"], input=json.dumps(plugin_settings.read(home, plugin)),
-                                  env={**os.environ, "PATH": search, "MULTI_FREEHAND_HOME": str(home)},
-                                  text=True, capture_output=True, timeout=15)
+            proc = subprocess.run(platform_compat.command_argv(argv), cwd=plugin["path"], input=json.dumps(plugin_settings.read(home, plugin)),
+                                  env={**os.environ, "PATH": search, "MULTI_FREEHAND_HOME": str(home),
+                                       "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
+                                  text=True, encoding="utf-8", capture_output=True, timeout=15)
         except subprocess.TimeoutExpired:
             raise RuntimeError("dependency environment lookup timed out") from None
         if proc.returncode:

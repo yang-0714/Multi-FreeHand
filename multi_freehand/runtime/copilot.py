@@ -14,9 +14,10 @@ import time
 from typing import Any, Callable
 
 try:
-    from . import auth
+    from . import auth, platform_compat
 except ImportError:
     import auth
+    import platform_compat
 
 IDLE_SECONDS = 60
 INSTALL = 'Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]".'
@@ -101,7 +102,7 @@ class Bridge:
         try:
             proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
+                                    text=True, encoding="utf-8", env=env, **platform_compat.process_options())
         except OSError:
             raise CopilotError("Could not start the Copilot SDK adapter. " + INSTALL) from None
         self.process = proc
@@ -187,10 +188,7 @@ class Bridge:
             return
         try:
             if proc.poll() is None:
-                if os.name == "nt":
-                    proc.kill()
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                platform_compat.terminate_tree(proc.pid, force=True)
             proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass

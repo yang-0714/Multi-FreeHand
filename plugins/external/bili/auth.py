@@ -9,7 +9,12 @@ import re
 import sys
 import time
 
-REAL_CLI = "/usr/local/bin/bili"
+_PLUGINS = Path(__file__).resolve().parents[2]
+if str(_PLUGINS) not in sys.path:
+    sys.path.insert(0, str(_PLUGINS))
+from _shared import platform_compat as pc
+
+REAL_CLI = "bili" if os.name == "nt" else "/usr/local/bin/bili"
 ACCOUNT_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 
 
@@ -140,28 +145,11 @@ def _search_path(
     shim: Path | None,
     name: str,
 ) -> str | None:
-    self_path = Path(__file__).resolve()
-    for entry in environ.get("PATH", "").split(os.pathsep):
-        if not entry:
-            continue
-        directory = Path(entry).expanduser()
-        try:
-            resolved_dir = directory.resolve()
-        except OSError:
-            resolved_dir = directory
-        if resolved_dir in skip_dirs:
-            continue
-        candidate = directory / name
-        try:
-            if not candidate.exists() or not os.access(candidate, os.X_OK):
-                continue
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        if resolved == self_path or _same_file(resolved, shim):
-            continue
-        return str(candidate)
-    return None
+    excluded = set(skip_dirs)
+    excluded.add(Path(__file__).resolve().parent)
+    if shim is not None:
+        excluded.add(shim.resolve().parent)
+    return pc.find_executable(name, environ, excluded)
 
 
 def _real_command(environ: dict[str, str], settings: dict[str, object] | None) -> list[str]:
@@ -179,7 +167,7 @@ def _real_command(environ: dict[str, str], settings: dict[str, object] | None) -
     configured = settings.get("cli") if isinstance(settings, dict) else None
     if isinstance(configured, list) and configured and all(isinstance(arg, str) and arg for arg in configured):
         first = configured[0]
-        if os.sep in first:
+        if os.sep in first or "/" in first:
             candidate = Path(first).expanduser()
             if not candidate.is_absolute():
                 candidate = Path.cwd() / candidate
@@ -201,6 +189,8 @@ def _real_command(environ: dict[str, str], settings: dict[str, object] | None) -
     found = _search_path(environ, skip_dirs, shim, "bili")
     if found:
         return [found]
+    if pc.WINDOWS and shim is not None:
+        raise FileNotFoundError("Install bili outside the Multi-FreeHand bin directory")
     return [REAL_CLI]
 
 
@@ -217,6 +207,8 @@ def account_command(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]
     sandbox_home = _sandbox_credential(home, account, settings)
     command = _real_command(env, settings)
     env["HOME"] = str(sandbox_home)
+    if os.name == "nt":
+        env["USERPROFILE"] = str(sandbox_home)
     return command, env
 
 
@@ -227,7 +219,8 @@ def main() -> int:
         # Never include environment values or credential-bearing config in diagnostics.
         print("bili: cannot load the Bilibili channel account configuration; refusing fallback", file=sys.stderr)
         return 2
-    os.execvpe(command[0], [*command, *sys.argv[1:]], env)
+    command = pc.command_argv([*command, *sys.argv[1:]], env)
+    os.execvpe(command[0], command, env)
     return 0
 
 

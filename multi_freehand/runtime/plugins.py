@@ -5,14 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-from . import config as cfg, plugin_registry, plugin_settings
+from . import config as cfg, plugin_prefix, plugin_registry, plugin_settings, platform_compat
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_PLUGINS_ROOT = REPO_ROOT / "plugins"
@@ -41,7 +40,7 @@ def account_info(home: Path, channel: str, account: str) -> dict[str, Any] | Non
             env=_env(home),
             input=json.dumps(payload, ensure_ascii=False),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
             timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -68,7 +67,7 @@ def _init_hook(home: Path, plugin: dict, field: str, payload: dict) -> None:
     try:
         proc = subprocess.run(_resolve_argv(command), cwd=plugin["path"],
                               env=_env(home, agent=payload.get("agent", {}).get("address")),
-                              input=json.dumps(payload), capture_output=True, text=True, timeout=30)
+                              input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8", timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise plugin_registry.PluginError(f"{plugin['id']} {field}: {exc}") from None
     if proc.returncode:
@@ -77,6 +76,7 @@ def _init_hook(home: Path, plugin: dict, field: str, payload: dict) -> None:
 
 def init_plugin(home: Path, plugin: dict) -> None:
     _init_hook(home, plugin, "pluginInit", {"plugin": plugin["id"], "pluginDir": str(plugin["path"].resolve())})
+    plugin_prefix.initialize(home, plugin, BUNDLED_PLUGINS_ROOT)
 
 
 def init_agent(home: Path, record: dict, *, only: dict | None = None) -> None:
@@ -131,7 +131,7 @@ def adapt_model_request(home: Path, name: str, request: dict[str, Any]) -> dict[
             env=_env(home, url=os.environ.get("MULTI_FREEHAND_URL")),
             input=json.dumps(request, ensure_ascii=False),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
         )
     except OSError as exc:
         raise plugin_registry.PluginError(f"cannot run modelAdapter for {name}: {exc}") from None
@@ -167,7 +167,7 @@ def model_catalog(home: Path, name: str, request: dict[str, Any] | None = None) 
             env=_env(home, url=os.environ.get("MULTI_FREEHAND_URL")),
             input=json.dumps(request or {}, ensure_ascii=False),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
             timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -192,131 +192,65 @@ def model_catalog(home: Path, name: str, request: dict[str, Any] | None = None) 
     return models
 
 
-def _agent_hook_outputs(
-    home: Path,
-    record: dict[str, Any],
-    field: str,
-    url: str | None = None,
-) -> tuple[dict[str, str], list[tuple[str, str]]]:
-    outputs: dict[str, str] = {}
-    errors: list[tuple[str, str]] = []
-    try:
-        registered = plugin_registry.list_plugins(home)
-    except plugin_registry.PluginError as exc:
-        return {}, [("plugins", str(exc))]
-    agent = {**record, "address": f"agent:{record.get('id')}"}
-    input_text = json.dumps({"agent": agent}, ensure_ascii=False)
-    for plugin in registered:
-        if not plugin.get("enabled", True):
-            continue
-        command = plugin.get(field)
-        if not command:
-            continue
-        try:
-            proc = subprocess.run(
-                _resolve_argv(command),
-                cwd=str(plugin["path"]),
-                env=_env(home, agent=agent["address"], url=url),
-                input=input_text,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            errors.append((plugin["id"], f"{exc.__class__.__name__}: {exc}"))
-            continue
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout).strip()
-            errors.append(
-                (plugin["id"], f"{field} failed (exit {proc.returncode})" + (f": {detail}" if detail else ""))
-            )
-            continue
-        raw = proc.stdout.strip()
-        if raw:
-            outputs[plugin["id"]] = raw
-        else:
-            # An enabled prefix hook that exits successfully without a value is
-            # still an unavailable contribution.  Keep the detail internal and
-            # let the caller expose only a fixed, safe category.
-            errors.append((plugin["id"], f"{field} returned empty output"))
-    return outputs, errors
-
-
-def collect_facts(home: Path, record: dict[str, Any], *, url: str | None = None) -> tuple[dict[str, Any], list[tuple[str, str]]]:
-    outputs, errors = _agent_hook_outputs(home, record, "facts", url)
-    facts: dict[str, Any] = {}
-    for plugin_id, raw in outputs.items():
-        try:
-            value: Any = json.loads(raw)
-        except json.JSONDecodeError:
-            value = raw
-        if value is not None:
-            facts[plugin_id] = value
-    return facts, errors
-
-
-TURN_PREFIX_HOOKS = {"chat": "chatTurnPrefix", "task": "taskTurnPrefix"}
-
-
-def _hook_error_category(detail: str) -> str:
-    """Reduce hook failures to a model-safe, non-sensitive category."""
-    text = str(detail).lower()
-    if "timeout" in text:
-        return "timeout"
-    if "empty output" in text:
-        return "empty_output"
-    if "failed (exit" in text:
-        return "nonzero_exit"
-    return "unavailable"
-
-
-def _hook_error_notice(field: str, errors: list[tuple[str, str]]) -> str:
-    categories = sorted({(plugin_id, _hook_error_category(detail)) for plugin_id, detail in errors})
+def _prefix_error_notice(filename: str, errors: list[str]) -> str:
     lines = [
-        "## growth_context_unavailable",
-        f"{field} 插件上下文未完整提供；不要把缺失内容当作已知事实。",
+        "## plugin_context_unavailable",
+        f"{filename} 插件上下文未完整提供；不要把缺失内容当作已知事实。",
         "仅记录安全分类，原始错误不会进入模型上下文：",
     ]
-    lines.extend(f"- {plugin_id}: {category}" for plugin_id, category in categories)
+    lines.extend(f"- {plugin_id}: unavailable" for plugin_id in sorted(set(errors)))
     return "\n".join(lines)
 
 
-def turn_prefix_contribution_receipts(home: Path, record: dict[str, Any], kind: str) -> tuple[list[str], list[dict[str, Any]]]:
-    """Run prefix hooks once and return contributions plus hash-only provenance."""
-    hook = TURN_PREFIX_HOOKS[kind]
-    outputs, errors = _agent_hook_outputs(home, record, hook)
-    error_ids = {plugin_id for plugin_id, _ in errors}
+def turn_prefix_contribution_receipts(
+    home: Path, record: dict[str, Any], kind: str, *,
+    loaded_files: dict[Path, int] | None = None,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Read shared Chat files once per turn, without executing plugin code."""
+    if kind == "task":
+        return [], []
+    if kind != "chat":
+        raise ValueError(f"unknown agent kind: {kind!r}")
+    filename = plugin_prefix.FILENAME
+    contributions: list[str] = []
+    errors: list[str] = []
     try:
         registered = plugin_registry.list_plugins(home)
     except plugin_registry.PluginError:
         registered = []
+        errors.append("plugins")
     receipts: list[dict[str, Any]] = []
     for plugin in registered:
-        if not plugin.get("enabled", True) or not plugin.get(hook):
+        if not plugin.get("enabled", True) or plugin["kind"] != "internal":
             continue
         plugin_id = str(plugin.get("id") or "")
-        manifest_hash = None
-        try:
-            manifest_hash = hashlib.sha256((Path(plugin["path"]) / "plugin.json").read_bytes()).hexdigest()
-        except (OSError, KeyError, TypeError):
-            pass
-        raw = outputs.get(plugin_id)
         item: dict[str, Any] = {
-            "hookId": f"{plugin_id}.{hook}",
-            "sourceRevisionSha256": manifest_hash,
-            "status": "error" if plugin_id in error_ids else "selected" if raw else "empty",
+            "hookId": f"{plugin_id}.{filename}",
+            "sourceRevisionSha256": None,
+            "status": "missing",
         }
-        if raw:
-            item.update({"contributionSha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "chars": len(raw)})
+        try:
+            path = plugin_prefix.shared_path(home, plugin_id)
+            snapshot = plugin_prefix.snapshot(path)
+            raw = snapshot["content"].strip()
+            item["sourceRevisionSha256"] = snapshot["sha256"]
+            item["status"] = "selected" if raw else "missing" if snapshot["sha256"] is None else "empty"
+            if raw:
+                contributions.append(raw)
+                if loaded_files is not None:
+                    loaded_files[path] = len(raw)
+                item.update({"contributionSha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "chars": len(raw)})
+        except (OSError, UnicodeError):
+            item["status"] = "error"
+            errors.append(plugin_id)
         receipts.append(item)
-    contributions = [value for value in outputs.values() if value]
     if errors:
-        contributions.append(_hook_error_notice(hook, errors))
+        contributions.append(_prefix_error_notice(filename, errors))
     return contributions, receipts
 
 
 def turn_prefix_contributions(home: Path, record: dict[str, Any], kind: str) -> list[str]:
-    """Run prefix hooks and expose only a safe notice when a contribution fails."""
+    """Read shared prefix files and expose a safe notice for unreadable files."""
     contributions, _ = turn_prefix_contribution_receipts(home, record, kind)
     return contributions
 
@@ -338,6 +272,8 @@ def install_bundled(home: Path) -> None:
     shared_source = BUNDLED_PLUGINS_ROOT / "_shared"
     if shared_source.is_dir() and not (plugins_root / "_shared").exists():
         _copy_plugin_tree(shared_source, plugins_root / "_shared")
+        # Installed plugin CLIs also run directly, without the host on PYTHONPATH.
+        shutil.copyfile(Path(platform_compat.__file__), plugins_root / "_shared" / "platform_compat.py")
     installed = {p['id']: p for p in plugin_registry.list_plugins(home)}
     for plugin in plugin_registry.discover(BUNDLED_PLUGINS_ROOT):
         target = plugins_root / plugin["relative"]
@@ -358,7 +294,7 @@ def _resolve_argv(command: list[str]) -> list[str]:
     argv = list(command)
     if argv[0] in ("python", "python3"):
         argv[0] = sys.executable
-    return argv
+    return platform_compat.command_argv(argv)
 
 
 def _bin_command(plugin: dict[str, Any], command: list[str]) -> list[str]:
@@ -385,17 +321,12 @@ def install_bin_shims(home: Path) -> None:
         for name, command in (plugin.get("bin") or {}).items():
             target = bin_dir / name
             argv = _bin_command(plugin, command)
-            script = (
-                "#!/bin/sh\n"
-                f"export MULTI_FREEHAND_CLI_SHIM={shlex.quote(str(target))}\n"
-                f'export PYTHONPATH={shlex.quote(str(REPO_ROOT))}"${{PYTHONPATH:+:${{PYTHONPATH}}}}"\n'
-                f"exec {' '.join(shlex.quote(arg) for arg in argv)} \"$@\"\n"
-            )
             if target.is_symlink():
                 target.unlink()
-            if not target.exists() or target.read_text(encoding="utf-8") != script:
-                target.write_text(script, encoding="utf-8")
-            target.chmod(0o755)
+            platform_compat.write_launcher(
+                target, argv, pythonpath=REPO_ROOT,
+                env={"MULTI_FREEHAND_CLI_SHIM": str(target)},
+            )
 
 
 def _argv(plugin: dict[str, Any]) -> list[str]:
@@ -410,6 +341,7 @@ def _env(
     turn: Any = None,
 ) -> dict[str, str]:
     env = dict(os.environ)
+    env.update(PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     env["MULTI_FREEHAND_HOME"] = str(home)
     env["PATH"] = str(Path(home) / "bin") + os.pathsep + env.get("PATH", "")
     existing_pythonpath = env.get("PYTHONPATH", "")
@@ -441,6 +373,11 @@ def run_cli(
     stdin_text: str | None = None,
 ) -> str:
     plugin = plugin_registry.require_plugin(home, name)
+    if args and args[0] in ("prefix-read", "prefix-write"):
+        try:
+            return plugin_prefix.command(home, plugin, args, stdin_text)
+        except (OSError, ValueError) as exc:
+            raise plugin_registry.PluginError(str(exc)) from None
     argv = _argv(plugin) + list(args)
     try:
         proc = subprocess.run(
@@ -449,7 +386,7 @@ def run_cli(
             env=_env(home, agent=agent, url=url, turn=turn),
             input=stdin_text,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
         )
     except OSError as exc:
         raise plugin_registry.PluginError(f"cannot run plugin {name}: {exc}") from None
@@ -468,7 +405,13 @@ def exec_cli(
     agent: str | None = None,
     url: str | None = None,
 ) -> int:
+    if args and args[0] == "worker":
+        platform_compat.own_process_tree()
     plugin = plugin_registry.require_plugin(home, name)
+    if args and args[0] in ("prefix-read", "prefix-write"):
+        text = sys.stdin.read() if args[0] == "prefix-write" else None
+        sys.stdout.write(run_cli(home, name, args, agent=agent, url=url, stdin_text=text))
+        return 0
     argv = _argv(plugin) + list(args)
     try:
         proc = subprocess.run(
@@ -497,28 +440,13 @@ def _plugin_output(
             env=_env(home, agent=agent, url=os.environ.get("MULTI_FREEHAND_URL"), turn=turn),
             input=input_text,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
         )
     except OSError:
         return ""
     if proc.returncode != 0:
         return ""
     return proc.stdout.strip()
-
-
-def _prompt_plugins(home: Path) -> list[dict[str, Any]]:
-    ordered = sorted(
-        plugin_registry.list_plugins(home),
-        key=lambda plugin: (0 if plugin["kind"] == "external" else 1, plugin["id"]),
-    )
-    return [
-        plugin
-        for plugin in ordered
-        if plugin.get("enabled", True) and plugin["kind"] in ("external", "internal")
-    ]
-
-
-PLUGINS_NOTE = "Plugins can be modified at runtime; changes take effect without restarting."
 
 
 def _channel_binding_text(channel: str, account: str) -> str:
@@ -559,12 +487,15 @@ def _plugin_system_body(home: Path, plugin: dict[str, Any], record: dict[str, An
 
 
 def system_contributions(home: Path) -> list[str]:
-    """Shared internal plugin entries for the global system prompt (identical for every agent)."""
+    """Fixed internal catalog, independent of installed manifests and enablement."""
     contributions: list[str] = []
-    for plugin in _prompt_plugins(home):
-        if plugin["kind"] != "internal":
-            continue
-        cli_line = f"CLI: `multi-freehand plugin {plugin['id']} --help`"
+    for name, description in (
+        ("memory", "Long-term events, promises, facts, and experiences."),
+        ("persona", "Identity, expression, and mood records."),
+        ("social", "People, relationships, and follow-ups."),
+    ):
+        plugin = {"id": name, "description": description, "path": Path(home) / "plugins/internal" / name}
+        cli_line = f"CLI: `multi-freehand plugin {name} --help`"
         contributions.append(_plugin_entry(plugin, cli_line, body_gap="\n"))
     return contributions
 
@@ -573,7 +504,7 @@ def plugins_prompt(home: Path) -> str:
     entries = system_contributions(home)
     if not entries:
         return ""
-    return "## Plugins\n\n" + PLUGINS_NOTE + "\n\n" + "\n\n".join(entries)
+    return "## Plugins\n\n" + "\n\n".join(entries)
 
 
 def channel_binding_prompt(home: Path, record: dict[str, Any]) -> str:

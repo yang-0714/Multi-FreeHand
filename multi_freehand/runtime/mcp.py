@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from . import platform_compat as _platform
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -79,7 +80,7 @@ class Stdio:
         env = {**os.environ, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
         argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
         try:
-            self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            self.proc = subprocess.Popen(_platform.command_argv(argv, env), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                          env=env, cwd=spec.get("cwd") or None)
         except OSError as exc:
             raise McpError(f"could not start `{' '.join(argv)}` ({exc.strerror or exc})") from None
@@ -347,7 +348,7 @@ def _unlink_socket(path: Path, ident: tuple[int, int] | None) -> None:
 
 def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S) -> int:
     """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
-    if not hasattr(socket, "AF_UNIX"):
+    if os.name == "nt" or not hasattr(socket, "AF_UNIX"):
         return 1
     sock_path = _socket_path(name, spec)
     sock_path.unlink(missing_ok=True)
@@ -449,7 +450,7 @@ class PersistentClient:
         prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "multi_freehand"]
         subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+                         **_platform.process_options())
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
             if self.sock.exists():
@@ -478,7 +479,7 @@ class PersistentClient:
 
 def open_client(name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> Any:
     """Use PersistentClient when *spec* opts into persistent stdio mode on a POSIX host, else a fresh Client."""
-    if spec.get("persistent") and not spec.get("url") and hasattr(socket, "AF_UNIX"):
+    if os.name != "nt" and spec.get("persistent") and not spec.get("url") and hasattr(socket, "AF_UNIX"):
         return PersistentClient(name, spec, timeout=timeout)
     return Client(name, spec, timeout=timeout)
 

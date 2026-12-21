@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import json
+import copy
 import sys
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _shared import common as c  # noqa: E402
+from _shared import events  # noqa: E402
 
 PLUGIN = "social"
 PDIR = Path(__file__).resolve().parent
@@ -78,7 +80,7 @@ HELP_EXTRA = """Operation details:
       loopRef? string（同一原始请求的定位符，最多 256 字，须与 openLoop 同传；不要存正文或凭据）。
       同身份同定位符重复登记，不重开已结案事项；同定位符改文字拒绝。不同定位符可开同文新事项。
       待办关联具体身份；有歧义时必须显式指定已有身份，不因 link 转移提醒渠道。
-      自动摘要只在匹配渠道与账号的 Chat 展示，显式查档和人工关闭方式不变。
+      更新事件只在匹配渠道与账号的 Chat 展示，正文通过 profile 显式查阅。
       closeLoopId? string（关闭已有待跟进事项）
     更新 lastInteractionAt 和 updatedAt；returns: 人物记录。
 
@@ -89,7 +91,8 @@ HELP_EXTRA = """Operation details:
     合并会转移 identities、aliases（含对方 displayName）、notes、loops，并删除被合并人物。
     returns: 合并后的 personId 人物记录。
 
-  运行时内部操作（非 agent 命令）: facts（提供事实）、system。"""
+  事件查询: events（从 stdin 读取 {"agent": {...}}，返回可见事件元数据；不随 wake 自动投放）。
+  运行时内部操作（非 agent 命令）: system。"""
 
 
 def same(left: dict[str, Any], right: dict[str, Any]) -> bool:
@@ -169,7 +172,7 @@ def new_loop_identity(person: dict[str, Any], args: dict[str, Any], ctx: c.Ctx) 
     raise ValueError("Ambiguous follow-up route; specify loopIdentity")
 
 
-def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
+def _execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
     people = state.setdefault("people", {})
     if op == "find":
         raw_query = args.get("query")
@@ -321,51 +324,42 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
     return person
 
 
-FACTS_LOOP_LIMIT = 3
-
-
-def facts_payload(state: dict[str, Any], agent: dict[str, Any]) -> dict[str, Any] | None:
-    if agent.get("kind") != "chat" or not agent.get("channel") or not agent.get("account"):
-        return None
-    loops: list[dict[str, Any]] = []
-    people = state.get("people")
-    if isinstance(people, dict):
-        for person in people.values():
-            if not isinstance(person, dict):
-                continue
-            identities = person_identities(person)
-            for loop in person.get("loops") or []:
-                if not isinstance(loop, dict) or loop.get("status") != "open":
-                    continue
-                route = loop_identity(loop, identities)
-                if route is None or any(route[key] != agent.get(key) for key in ("channel", "account")):
-                    continue
-                item = {
-                    "personId": person.get("personId"),
-                    "displayName": person.get("displayName"),
-                    "relation": person.get("relation"),
-                    **route,
-                    "loopId": loop.get("loopId"),
-                    "text": loop.get("text"),
-                    "createdAt": loop.get("createdAt") or 0,
-                }
-                loops.append({key: value for key, value in item.items() if value is not None})
-    if not loops:
-        return None
-    loops.sort(key=lambda item: item.get("createdAt") or 0, reverse=True)
-    return {"openLoops": loops[:FACTS_LOOP_LIMIT]}
+def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
+    before = copy.deepcopy(state.get("people", {})) if op not in ("find", "profile") else None
+    result = _execute(op, args, state, ctx)
+    if before is None:
+        return result
+    person_id = result["personId"]
+    previous = before.get(person_id, {})
+    actor = f"agent:{ctx.agent_id}"
+    def emit(kind, audience):
+        events.append(state, actor=actor, kind=kind, resource=person_id, audience=audience)
+    if op == "record":
+        old_loops = {row["loopId"]: row for row in previous.get("loops", [])}
+        for loop in result.get("loops", []):
+            old = old_loops.get(loop["loopId"])
+            if old is None or old.get("status") != loop.get("status"):
+                route = loop_identity(loop, person_identities(result))
+                emit("social.loop_opened" if loop.get("status") == "open" else "social.loop_closed",
+                     {k: route[k] for k in ("channel", "account")} if route else {"lineId": ctx.agent_id})
+        if previous.get("notes", []) != result.get("notes", []):
+            agent = ctx.agent or {}
+            emit("social.record", {"channel": agent["channel"], "account": agent["account"]}
+                 if agent.get("kind") == "chat" and agent.get("channel") and agent.get("account")
+                 else {"lineId": ctx.agent_id})
+    else:
+        # 时间戳变化不算业务更新；相同 upsert/link 重试不产生新事件。
+        comparable = lambda row: {k: v for k, v in row.items() if k != "updatedAt"}
+        if comparable(previous) != comparable(result):
+            routes = {(i["channel"], i["account"]) for i in person_identities(result)}
+            for channel, account in sorted(routes):
+                emit(f"social.{op}", {"channel": channel, "account": account})
+    return result
 
 
 def main(argv: list[str]) -> int:
-    if argv and argv[0] == "facts":
-        ctx, _ = c.read_agent_input(c.Ctx(PLUGIN, PDIR))
-        state = c.load_state(PDIR, SEED)
-        if not isinstance(state, dict):
-            state = json.loads(json.dumps(SEED))
-        payload = facts_payload(state, ctx.agent or {})
-        if payload is not None:
-            print(json.dumps(payload, ensure_ascii=False))
-        return 0
+    if argv == ["events"]:
+        return events.run(PLUGIN, PDIR, SEED)
     return c.run_domain(PLUGIN, PDIR, SEED, OPS, execute, system, extra_help=HELP_EXTRA)
 
 

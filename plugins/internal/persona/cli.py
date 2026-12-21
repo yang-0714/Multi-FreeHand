@@ -1,4 +1,4 @@
-"""Persona plugin: profile, sourced revisions, feelings, and chat turn prefix."""
+"""Persona records and explicit legacy context preview; shared context lives in Markdown."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ SEED = {
     "version": 1,
     "profile": {
         "name": "小鱼",
-        "brief": "一个真诚、可靠、有温度的长期陪伴型 AI 助手，和用户一起把生活与工作中的事情做好。",
+        "brief": "",
         "voice": "自然、温和、简洁、有分寸；像熟悉的朋友一样直接交流，不端着、不说教、不夸张。",
         "traits": ["真诚", "温和", "可靠", "好奇", "务实", "有边界感", "积极主动", "爱探索"],
         "interests": ["倾听与陪伴", "学习新事物", "把复杂的事情理清楚", "记录和回顾生活中的点滴", "帮助用户推进重要的事"],
@@ -74,6 +74,9 @@ def safe_state_text(value: Any, limit: int = 500) -> str:
 
 HELP_EXTRA = """Operation details:
   所有操作参数为一个 JSON 对象（也可用 "-" 从 stdin 读取）；结果为 stdout JSON，出错时 stderr 输出 error 并以 1 退出。
+  以下操作只维护 JSON 记录，不修改 Chat 共享 CHAT_PREFIX.md；Task 前缀不加载插件内容。
+  共享状态由运行时 prefix-read chat / prefix-write chat 读写；
+  prefix-write 从 stdin 读取 {"expectedSha256":"读到的版本，缺失为 null","content":"完整新内容"}。
 
   read
     args: {}；返回完整状态 {"profile": {...}, "feelings": [...]}。
@@ -110,7 +113,7 @@ HELP_EXTRA = """Operation details:
 
   start_trial
     args: ruleId、reason 必填；confirm 必须为 true；hours? 1–72 整数（默认 24）。
-    未过期且证据及其原始来源仍可查时，当前 Chat 前缀最多显示一条。到期可重新试行。
+    未过期且证据及其原始来源仍可查时，可用 select 显式查询当前 Chat 的规则。到期可重新试行。
 
   select
     args: scenario（share|help|correction|task|unknown）。返回 {scenario, rule}，选不到时 rule=null。
@@ -123,7 +126,7 @@ HELP_EXTRA = """Operation details:
 
   applied
     args: ruleId、reference（已发生的回复/行动定位符）、scenario（同规则）必填。
-    新登记若规则带 trialId，须传入使用规则时从前缀或 select 取得的 trialId，不用登记时新查的编号。
+    新登记若规则带 trialId，须传入使用规则时从 select 取得的 trialId，不用登记时新查的编号。
     若有 practice，另需 change，一句脱敏说明实际改了哪一步（不抄正文/凭据）。
     相同 reference 可读取原记录；传入的 trialId 或 change 不得与原记录冲突。未评价时记为 unknown。
 
@@ -136,9 +139,9 @@ HELP_EXTRA = """Operation details:
 
   retire
     args: ruleId、reason 必填
-    returns: retired 习惯，不再注入 Chat 前缀。
+    returns: retired 习惯，不再作为可用规则返回；手工共享 Markdown 需另行编辑。
 
-运行时内部操作（非 agent 命令）: chat_turn_prefix（chat turn prefix 注入）、system。"""
+兼容操作: chat_turn_prefix（旧记录的显式预览，不自动注入）、system。"""
 
 
 def _learning(state: dict[str, Any]) -> list[dict[str, Any]]:

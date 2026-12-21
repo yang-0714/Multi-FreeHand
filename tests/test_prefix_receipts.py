@@ -53,7 +53,7 @@ class PrefixReceiptTests(unittest.TestCase):
         agent, session = self.make_agent()
         prefix = "[harness] turn prefix\\nSECRET_RUNTIME_CONTEXT"
         agent.append_turn_prefix(prefix, receipts=[{
-            "hookId": "memory.chatTurnPrefix", "sourceRevisionSha256": "a" * 64,
+            "hookId": "memory.CHAT_PREFIX.md", "sourceRevisionSha256": "a" * 64,
             "status": "selected", "contributionSha256": "b" * 64, "chars": 22,
         }])
         self.send(agent, {"model": "test", "input": [agent._turn_prefix_item]})
@@ -96,17 +96,20 @@ class PrefixReceiptTests(unittest.TestCase):
         self.assertNotEqual(rows[-1]["prefixSha256"], old_hash)
         self.assertNotIn("OLD", json.dumps(rows))
 
-    def test_empty_and_failed_hook_receipts_have_distinct_status(self):
+    def test_empty_and_failed_file_receipts_have_distinct_status(self):
         from multi_freehand.runtime import plugins
         with tempfile.TemporaryDirectory() as root:
-            # The helper's status contract is exercised without running a plugin process.
-            with mock.patch.object(plugins, "_agent_hook_outputs", return_value=({"memory": ""}, [("persona", "failed")])):
-                with mock.patch.object(plugins.plugin_registry, "list_plugins", return_value=[
-                    {"id": "memory", "enabled": True, "chatTurnPrefix": ["x"], "path": root},
-                    {"id": "persona", "enabled": True, "chatTurnPrefix": ["x"], "path": root},
-                ]):
-                    _, receipts = plugins.turn_prefix_contribution_receipts(Path(root), {"id": "chat-x", "kind": "chat"}, "chat")
-        self.assertEqual(_, ["## growth_context_unavailable\nchatTurnPrefix 插件上下文未完整提供；不要把缺失内容当作已知事实。\n仅记录安全分类，原始错误不会进入模型上下文：\n- persona: unavailable"])
+            memory, persona = Path(root) / "shared/plugins/memory", Path(root) / "shared/plugins/persona"
+            memory.mkdir(parents=True)
+            persona.mkdir(parents=True)
+            (memory / "CHAT_PREFIX.md").write_text("")
+            (persona / "CHAT_PREFIX.md").mkdir()
+            with mock.patch.object(plugins.plugin_registry, "list_plugins", return_value=[
+                {"id": "memory", "kind": "internal", "enabled": True, "path": Path(root) / "plugins/internal/memory"},
+                {"id": "persona", "kind": "internal", "enabled": True, "path": Path(root) / "plugins/internal/persona"},
+            ]):
+                parts, receipts = plugins.turn_prefix_contribution_receipts(Path(root), {"id": "chat-x", "kind": "chat"}, "chat")
+        self.assertEqual(parts, ["## plugin_context_unavailable\nCHAT_PREFIX.md 插件上下文未完整提供；不要把缺失内容当作已知事实。\n仅记录安全分类，原始错误不会进入模型上下文：\n- persona: unavailable"])
         self.assertEqual([item["status"] for item in receipts], ["empty", "error"])
 
 

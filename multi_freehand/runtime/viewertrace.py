@@ -9,7 +9,7 @@ from bisect import bisect_right
 from pathlib import Path
 from typing import Any
 
-from . import calltrace, config as cfg
+from . import calltrace, config as cfg, platform_compat
 
 
 def agent_running(home: Path, agent_id: str) -> bool:
@@ -21,13 +21,7 @@ def agent_running(home: Path, agent_id: str) -> bool:
     pid = marker.get("pid") if isinstance(marker, dict) else None
     if not isinstance(pid, int) or pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return platform_compat.pid_alive(pid)
 
 
 def _ms(value: Any) -> int:

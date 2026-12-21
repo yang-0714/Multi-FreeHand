@@ -48,9 +48,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:
-    import fcntl
+    from . import platform_compat as fcntl
 except ImportError:
-    fcntl = None  # type: ignore[assignment]
+    import platform_compat as fcntl
 
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
@@ -954,7 +954,7 @@ class Agent:
         self.saved_bytes: int = 0           # its size
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
-        self.notes: list[str] = []          # harness notes queued for the next turn
+        self.notes: list[str] = []          # harness notes queued for the next model step
         self._ephemeral_note_items: list[dict[str, Any]] = []  # turn-scoped harness notes, folded when the turn ends
         self.state_loaded = False           # start() has read the session's transcript and metadata
         self.meta: dict[str, Any] = {
@@ -1066,7 +1066,7 @@ class Agent:
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                fcntl.terminate_tree(proc.pid, force=True)
             except (ProcessLookupError, PermissionError):
                 pass
         if abort is not None:
@@ -1361,6 +1361,11 @@ class Agent:
             item is self._turn_prefix_item for item in frame
         )
         self._ephemeral_note_items = [self._turn_prefix_item] if prefix_in_frame else []
+        # Notes injected before this step may still be in the unsaved tail.
+        # They survive the edit, so retain their turn-scoped cleanup markers.
+        self._ephemeral_note_items.extend(
+            item for item in tail if self._item_fingerprint(item) in ephemeral_fps
+        )
         restored_frame_ids = {id(item) for item in frame}
         self.turn_blocks = [
             block for block in self.turn_blocks if id(block.get("item")) in restored_frame_ids
@@ -2162,24 +2167,28 @@ class Agent:
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
         env["FREEHAND_SESSION"] = str(self.h)
         env.update({str(k): str(v) for k, v in (self.bash_env or {}).items()})
+        if os.name == "nt":
+            env.update(PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
-        shell = shutil.which("bash") or shutil.which("sh") or "bash"
+        try:
+            argv = fcntl.shell_command(cmd)
+        except RuntimeError as exc:
+            return f"bash: {exc}"
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+                                 stdin=subprocess.DEVNULL, env=env, **fcntl.process_options())
             with self._cancel_lock:
                 self._proc = p
                 cancelled = self._cancel.is_set()
             if cancelled:
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
+                    fcntl.terminate_tree(p.pid, force=True)
                 except (ProcessLookupError, PermissionError):
                     pass
             killed = False
@@ -2187,7 +2196,7 @@ class Agent:
                 rc = p.wait(timeout=timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
+                    fcntl.terminate_tree(p.pid, force=True)
                 except ProcessLookupError:
                     pass
                 p.wait()
@@ -2195,7 +2204,7 @@ class Agent:
             except subprocess.TimeoutExpired:
                 killed = True
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
+                    fcntl.terminate_tree(p.pid, force=True)
                 except ProcessLookupError:
                     pass
                 rc = p.wait()
@@ -2230,9 +2239,6 @@ class Agent:
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
         """Advisory lock per session directory so two processes (e.g. CLI and Web) cannot corrupt one session."""
-        if fcntl is None:
-            yield
-            return
         self.state_dir.mkdir(parents=True, exist_ok=True)
         with open(self.state_dir / "session.lock", "a+") as f:
             try:
@@ -2245,7 +2251,7 @@ class Agent:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
-    def status_line(self) -> str:
+    def status_line(self, *, include_extra: bool = True) -> str:
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         configured_window = self.configured_context_window()
@@ -2253,7 +2259,7 @@ class Agent:
         line = (f"[harness] turn {m['turn']} | context {m['last_context_tokens']:,}{window} tokens | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
                 f"{(now() - m['t0']) / 60:.1f} min elapsed")
-        if self.status_line_extra is not None:
+        if include_extra and self.status_line_extra is not None:
             extra = self.status_line_extra()
             if extra:
                 line += " | " + extra
@@ -2275,10 +2281,6 @@ class Agent:
             return ""
         return (f"[harness] Suggestion: more than {warning_percent:g}% of the context window is used; reorganize or "
                 "compact your context before continuing to avoid exhausting it.")
-
-    def _append_status_line(self) -> None:
-        if self.cfg.get("status_line", True):
-            self.append_note(self.status_line())
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
@@ -2346,7 +2348,6 @@ class Agent:
                     self.reset_cancel()
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
-                self.flush_notes()
                 self.append_step_input(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
@@ -2380,6 +2381,8 @@ class Agent:
         try:
             return self._run_turn(interactive)
         finally:
+            self.notes.clear()
+            self._step_hints = []
             self.discard_ephemeral_notes()
             self._turn_prefix_text = None
 
@@ -2404,6 +2407,9 @@ class Agent:
             self.load_transcript_if_edited()
             if self.before_step:
                 self.before_step(self)
+            if self.cfg.get("status_line", True):
+                self.notes.append(self.status_line())
+            # Step results and newly arrived notices share one injection before the next request.
             self.flush_notes()
             for text, images in self.take_pending():
                 self.append_step_input(self.provider.user([{"type": "input_text", "text": text}, *images]))
@@ -2441,7 +2447,7 @@ class Agent:
                 if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
                     self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
                     reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
-                    self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
+                    self.notes.append(f"[harness] the API rejected your edited transcript ({reason}); "
                                      f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
                     self.journal("transcript_revert", error=exc.body[:1500])
                     self.edited_pending = False
@@ -2459,7 +2465,7 @@ class Agent:
                     # and keep going rather than losing the run.
                     # strip_images already leaves the existing rejection marker in place of each image.
                     if exc.status in (400, 422):
-                        self.append_note(f"[harness] the API rejected an attached image (HTTP {exc.status}), "
+                        self.notes.append(f"[harness] the API rejected an attached image (HTTP {exc.status}), "
                                          "so every image attached so far was removed from your transcript. "
                                          "Inspect such files with bash before viewing them. Error: " + exc.body[:1000])
                     self.journal("image_strip", error=exc.body[:1000])
@@ -2469,7 +2475,7 @@ class Agent:
                 if (exc.status == 400 and re.search(r"reasoning|encrypted|thinking|signature|thought", exc.body, re.I)
                         and self.provider.strip_reasoning(self.items)):
                     # Encrypted reasoning only verifies for the model that produced it, e.g. after /model.
-                    self.append_note("[harness] the API rejected earlier reasoning items (HTTP 400), so "
+                    self.notes.append("[harness] the API rejected earlier reasoning items (HTTP 400), so "
                                      "they were removed from your transcript. Error: " + exc.body[:1000])
                     self.journal("reasoning_strip", error=exc.body[:1000])
                     self.save_transcript()
@@ -2520,8 +2526,6 @@ class Agent:
                         if warning:
                             self.notes.append(warning)
                         self.notes.append(gate)
-                        self.flush_notes()
-                        self._append_status_line()
                         self.save_transcript()
                         self.save_meta()
                         continue
@@ -2589,11 +2593,10 @@ class Agent:
                 self.notes.append(warning)
             if gate:
                 self.notes.append(gate)
-            self.flush_notes()                                 # so transcript.json is exactly what the next call sends
-            self._append_status_line()
             self.save_transcript()
             self.save_meta()
-            self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
+            # Logging must not consume one-shot reminders intended for the next model step.
+            self.log(self.status_line(include_extra=False)[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
             if gate:
                 continue

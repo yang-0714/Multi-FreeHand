@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
-"""Boss Job channel: explicit local read-only provider and snapshot import.
-
-This plugin never launches dsh, a browser, or a network client. Automatic sync
-only polls an administrator-selected local provider; outbound sending remains
-unsupported. A caller may also hand it a JSON snapshot and select one stable
-conversation before an inbound event is queued.
-"""
+"""Boss 直聘渠道：独立浏览器登录、会话收发与增量同步，兼容本地快照。"""
 from __future__ import annotations
 
 import hashlib
 import json
 import math
 import os
+import queue
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -23,15 +19,25 @@ REPO_PLUGINS = Path(__file__).resolve().parents[2]
 if str(REPO_PLUGINS) not in sys.path:
     sys.path.insert(0, str(REPO_PLUGINS))
 from _shared import common as c  # noqa: E402
+from _shared import delivery  # noqa: E402
+from _shared import platform_compat as pc
 
-PLUGIN = "boss-job"
+PLUGIN = "boss"
 PDIR = Path(__file__).resolve().parent
 SEED = c.channel_seed()
 OPS = {
     "preview": "Preview a user-supplied dsh-boss-job inbox JSON object; never reads a file or contacts Boss.",
     "import": "Import one explicitly selected stable conversation snapshot into the bound Chat.",
-    "send": "Unsupported: this snapshot channel never sends to Boss.",
-    "sync": "Read one explicitly configured local read-only provider and import newly changed inbox entries.",
+    "login-start": "生成当前账号的扫码登录图片。",
+    "login-poll": "检查扫码状态并保存账号凭证。",
+    "verify": "验证浏览器中的登录态。",
+    "whoami": "读取登录账号。",
+    "inbox": "读取会话列表及稳定 target；支持 page。",
+    "thread": "读取指定 target 的最近消息。",
+    "send": "向稳定 target 发送文本，返回标准渠道回执。",
+    "sync": "增量接收消息；首次建立基线。",
+    "resume": "人工核对不确定回执后恢复轮询/发送；不重试旧消息。",
+    "browser-close": "关闭本账号独立浏览器，保留登录资料。",
 }
 MAX_ITEMS = 50
 MAX_TEXT = 500
@@ -40,6 +46,143 @@ MAX_KEY = 160
 MAX_PROVIDER_OUTPUT = 2 * 1024 * 1024
 MAX_BATCH = 20
 DEFAULT_INTERVAL_MS = 60000
+
+
+def client_for(account: str, config: dict[str, Any]):
+    # 延迟加载，快照和帮助命令不依赖浏览器环境。
+    if str(PDIR) not in sys.path:
+        sys.path.insert(0, str(PDIR))
+    from boss_browser import BossClient
+    return BossClient(PDIR, account, config)
+
+
+def _target(value: Any) -> tuple[str, str]:
+    from urllib.parse import unquote
+    if not isinstance(value, str) or not value.startswith("dm:"):
+        raise ValueError("target must be dm:<bossId>:<jobId> from inbox; names/indices are unsupported")
+    parts = value.split(":")
+    if len(parts) != 3 or any(_strict_key(unquote(x)) is None for x in parts[1:]):
+        raise ValueError("invalid stable conversation target")
+    return unquote(parts[1]), unquote(parts[2])
+
+
+def _live_peer(pair: tuple[str, str]) -> str:
+    from urllib.parse import quote
+    return "dm:" + ":".join(quote(x, safe="") for x in pair)
+
+
+def _live_state(state: dict[str, Any], account: str) -> dict[str, Any]:
+    return state.setdefault("liveAccounts", {}).setdefault(account, {})
+
+
+def _checkpoint(state: dict[str, Any]) -> None:
+    # 调用者持有统一 state_lock；副作用之前先落盘，进程退出也不会盲重试。
+    c.write_json(c.state_path(PDIR), state)
+
+
+def _send_live(account: str, config: dict[str, Any], args: dict[str, Any],
+               state: dict[str, Any], turn: str | None = None) -> dict[str, Any]:
+    if str(args.get("target", "")).startswith("channel:"):
+        address = c.parse_channel_target(args["target"])
+        if address["channel"] != PLUGIN or address["account"] != account:
+            raise ValueError("target belongs to a different channel/account")
+    if any(args.get(key) is not None for key in ("image", "file", "audio", "video", "attachment")):
+        raise ValueError("Boss send supports text only")
+    value = {**args, "target": c.channel_target(args)}
+    pair = _target(value["target"])
+    if config.get("providerCommand"):
+        raise ValueError("local snapshot provider does not support outbound sending")
+    c.content_fields(value, ("text",))
+    text = c.need(value.get("text"), "text")
+    if len(text) > 5000:
+        raise ValueError("text must be at most 5000 characters")
+    own = _live_state(state, account)
+    attempted = False
+
+    def perform():
+        nonlocal attempted
+        if own.get("pendingSend"):
+            raise c.HttpError("Prior send is unconfirmed; inspect the thread and explicitly resume", rejected=True)
+        attempted = True
+        own["pendingSend"] = {"target": value["target"], "at": c.now_ms()}
+        _checkpoint(state)
+        return client_for(account, config).send(*pair, text)
+
+    result = c.send_receipt(PLUGIN, account, value, own, perform, turn=turn)
+    if attempted and result.get("sent") is True:
+        own.pop("pendingSend", None)
+    # 明确拒绝只清理由本次创建的标志，不覆盖先前不确定发送。
+    elif attempted and result.get("sent") is False:
+        own.pop("pendingSend", None)
+    _checkpoint(state)
+    return result
+
+
+def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    own = _live_state(state, account)
+    if own.get("pendingReceive"):
+        return {"paused": True, "received": 0, "reason": "Unconfirmed inbound receipt; inspect Chat then resume"}
+    client = client_for(account, config)
+    poll = config.get("poll") or {}
+    baseline = not own.get("initialized")
+    seen = own.setdefault("seen", [])
+    received = observed = 0
+    # 分页游标跨轮推进，大收件箱不会永远卡在第一页。
+    page = own.get("page", 1)
+    inbox = client.inbox(page)
+    for item in inbox["items"]:
+        pair = _stable_key(item)
+        if pair is None:
+            raise ValueError("Boss inbox lacks stable conversation IDs")
+        peer = _live_peer(pair)
+        messages = client.thread(*pair)["messages"]
+        incoming = [m for m in messages if m.get("sender") == "hr"]
+        replay_ids = {m["id"] for m in incoming[-_count(item.get("unreadCount")):]} if item.get("unreadCount") else set()
+        for message in messages:
+            if not isinstance(message.get("id"), str) or not message["id"]:
+                raise ValueError("Boss message lacks stable ID; refusing unsafe deduplication")
+            event = hashlib.sha256((peer + "\0" + message["id"]).encode()).hexdigest()
+            if event in seen:
+                continue
+            observed += 1
+            if message.get("sender") != "hr" or (baseline and not (poll.get("replayUnread") is True and message["id"] in replay_ids)):
+                seen.append(event)
+                continue
+            raw = {**message, "bossId": pair[0], "jobId": pair[1], "target": peer,
+                   "bossName": item.get("bossName", "")}
+            mode = delivery.sender_rule(PLUGIN, account, peer, pair[0]) or "queue"
+            meta = {"id": event, "target": peer, "sender": pair[0], "scope": "user"}
+            delivery.archive(PLUGIN, account, meta, raw, mode)
+            if mode != "none":
+                own["pendingReceive"] = {"id": event, "target": peer, "at": c.now_ms()}
+                _checkpoint(state)
+                try:
+                    result = c.ensure_chat_receive(PLUGIN, account, peer, raw, delivery=mode)
+                except Exception:
+                    return {"paused": True, "received": received, "observed": observed}
+                if not _queue_confirmed(result, account, peer):
+                    return {"paused": True, "received": received, "observed": observed}
+                own.pop("pendingReceive", None)
+                received += 1
+                state.setdefault("conversations", {})[f"{account}:{peer}"] = {
+                    "account": account, "target": peer, "sender": pair[0], "scope": "user", "lastAt": c.now_ms()}
+            seen.append(event)
+            _checkpoint(state)
+    # 保留有界去重窗口；不会用时间/文本冒充平台消息 ID。
+    del seen[:-10000]
+    if inbox.get("hasMore"):
+        own["page"] = page + 1
+    else:
+        own["page"] = 1
+        own["initialized"] = True
+    _checkpoint(state)
+    return {"baseline": baseline, "received": received, "observed": observed, "nextPage": own["page"]}
+
+
+def _poll_once(account: str, config: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    if config.get("providerCommand"):
+        return _sync_once(account, config, state)
+    return _poll_live(account, config, state)
 
 
 def _text(value: Any, limit: int = MAX_TEXT) -> str:
@@ -204,7 +347,7 @@ def _provider_command(account: str, config: dict[str, Any]) -> list[str]:
         raise ValueError("providerCommand[0] must be an absolute executable path")
     if not os.path.isfile(first) or not os.access(first, os.X_OK):
         raise ValueError("providerCommand[0] is not an executable local file")
-    return command
+    return pc.command_argv(command)
 
 
 def _provider_snapshot(account: str, config: dict[str, Any]) -> Any:
@@ -215,6 +358,10 @@ def _provider_snapshot(account: str, config: dict[str, Any]) -> Any:
     timeout_s = max(0.1, min(60.0, float(timeout_ms) / 1000.0))
     request = json.dumps({"operation": "inbox", "account": account}, ensure_ascii=False).encode()
     env = {"PATH": os.environ.get("PATH", ""), "LANG": os.environ.get("LANG", "C.UTF-8")}
+    for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    env.update(PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     try:
         proc = subprocess.Popen(
             command,
@@ -230,25 +377,33 @@ def _provider_snapshot(account: str, config: dict[str, Any]) -> Any:
     try:
         proc.stdin.write(request)
         proc.stdin.close()
-        chunks: list[bytes] = []
-        total = 0
         deadline = time.monotonic() + timeout_s
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError("local provider timed out")
-            ready, _, _ = __import__("select").select([proc.stdout], [], [], min(remaining, 0.1))
-            if ready:
-                chunk = os.read(proc.stdout.fileno(), min(65536, MAX_PROVIDER_OUTPUT + 1 - total))
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_PROVIDER_OUTPUT:
-                    raise RuntimeError("local provider output is too large")
-                chunks.append(chunk)
-            elif proc.poll() is not None:
-                # One last read observes EOF or the final buffered bytes.
-                continue
+        output: queue.Queue = queue.Queue()
+
+        def read_output() -> None:
+            # select() accepts only sockets on Windows; a reader thread also
+            # keeps the size bound and timeout for pipes on all three platforms.
+            chunks, total = [], 0
+            try:
+                while total <= MAX_PROVIDER_OUTPUT:
+                    chunk = os.read(proc.stdout.fileno(), min(65536, MAX_PROVIDER_OUTPUT + 1 - total))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    chunks.append(chunk)
+                output.put(b"".join(chunks))
+            except OSError as exc:
+                output.put(exc)
+
+        threading.Thread(target=read_output, daemon=True).start()
+        try:
+            raw = output.get(timeout=max(0.01, deadline - time.monotonic()))
+        except queue.Empty:
+            raise RuntimeError("local provider timed out") from None
+        if isinstance(raw, OSError):
+            raise raw
+        if len(raw) > MAX_PROVIDER_OUTPUT:
+            raise RuntimeError("local provider output is too large")
         code = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
     except RuntimeError:
         try:
@@ -274,7 +429,7 @@ def _provider_snapshot(account: str, config: dict[str, Any]) -> Any:
     if code != 0:
         raise RuntimeError(f"local provider failed with exit {code}")
     try:
-        return json.loads(b"".join(chunks).decode("utf-8"))
+        return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RuntimeError("local provider did not return JSON inbox data") from exc
 
@@ -387,7 +542,8 @@ def _sync_once(account: str, config: dict[str, Any], state: dict[str, Any], *, b
 
 def _automatic_enabled(account: str, config: dict[str, Any]) -> bool:
     poll = config.get("poll") if isinstance(config.get("poll"), dict) else {}
-    if poll.get("enabled") is not True or config.get("listen") is False:
+    if (poll.get("enabled", not bool(config.get("providerCommand"))) is not True
+            or config.get("listen") is False):
         return False
     try:
         state = c.load_state(PDIR, SEED)
@@ -424,25 +580,32 @@ def listen(account: str, config: dict[str, Any]) -> None:
         try:
             with c.state_lock(PDIR):
                 state = c.load_state(PDIR, SEED)
-                result = _sync_once(account, config, state)
+                result = _poll_once(account, config, state)
                 c.write_json(c.state_path(PDIR), state)
             print(json.dumps({"account": account, **result}, ensure_ascii=False), flush=True)
-            if result.get("paused"):
+            if result.get("paused") and config.get("providerCommand"):
                 break
         except Exception as exc:
-            print(f"boss-job provider hard failure: {exc.__class__.__name__}: {exc}", file=sys.stderr, flush=True)
-            try:
-                _disable_automatic(account, f"{exc.__class__.__name__}: {exc}")
-            except Exception as state_exc:
-                print(f"boss-job could not persist disable: {state_exc.__class__.__name__}", file=sys.stderr, flush=True)
-            break
+            print(f"boss poll failed: {exc.__class__.__name__}: {exc}", file=sys.stderr, flush=True)
+            if config.get("providerCommand"):
+                try:
+                    _disable_automatic(account, f"{exc.__class__.__name__}: {exc}")
+                except Exception as state_exc:
+                    print(f"boss could not persist disable: {state_exc.__class__.__name__}", file=sys.stderr, flush=True)
+                break
         if stopped:
             break
         time.sleep(interval)
 
 
 def send_job(account: str, config: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
-    return {"sent": False, "status": "failed", "error": "Boss Job snapshot channel does not support outbound sending", "exit_code": 2}
+    message = dict(job.get("message") or {})
+    message.setdefault("target", job.get("peer"))
+    if job.get("id"):
+        message.setdefault("idempotencyKey", str(job["id"]))
+    with c.state_lock(PDIR):
+        state = c.load_state(PDIR, SEED)
+        return _send_live(account, config, message, state)
 
 
 def _queue_confirmed(result: Any, account: str, peer: str) -> bool:
@@ -514,19 +677,50 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         return _preview(args.get("snapshot"))
     if op == "sync":
         account, config = c.account_of(PLUGIN, args, ctx)
-        result = _sync_once(account, config, state, baseline=args.get("baseline") if isinstance(args.get("baseline"), bool) else None)
+        result = (_sync_once(account, config, state, baseline=args.get("baseline") if isinstance(args.get("baseline"), bool) else None)
+                  if config.get("providerCommand") else _poll_live(account, config, state))
         return {"account": account, **result}
     if op == "import":
         snapshot = args.get("snapshot")
         account, _ = c.account_of(PLUGIN, args, ctx)
         return _import(snapshot, args.get("select"), account, state)
     if op == "send":
-        raise ValueError("Boss Job snapshot channel does not support outbound sending")
-    raise ValueError(f"Unknown boss-job operation: {op}")
+        account, config = c.account_of(PLUGIN, args, ctx)
+        return _send_live(account, config, args, state, getattr(ctx, "turn", None))
+    account, config = c.account_of(PLUGIN, args, ctx)
+    if op == "resume":
+        if args.get("acknowledgeUnknown") is not True:
+            raise ValueError("Inspect the actual thread and bound Chat first; acknowledgeUnknown=true is required")
+        own = _live_state(state, account)
+        pending = own.pop("pendingReceive", {})
+        if pending.get("id"):
+            own.setdefault("seen", []).append(pending["id"])
+        own.pop("pendingSend", None)
+        state.get("syncDisabledAccounts", {}).pop(account, None)
+        return {"resumed": True, "retried": False}
+    client = client_for(account, config)
+    if op == "login-start":
+        return client.login_start()
+    if op == "login-poll":
+        return client.login_poll(args.get("key"))
+    if op in ("verify", "whoami"):
+        return client.verify()
+    if op == "inbox":
+        page = args.get("page", 1)
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise ValueError("page must be a positive integer")
+        result = client.inbox(page)
+        return {**result, "items": [{**item, "target": _live_peer(_stable_key(item))}
+                                   for item in result["items"] if _stable_key(item)]}
+    if op == "thread":
+        return client.thread(*_target(args.get("target")))
+    if op == "browser-close":
+        return client.close()
+    raise ValueError(f"Unknown boss operation: {op}")
 
 
 def system(_state: dict[str, Any], _data: dict[str, Any], _ctx: c.Ctx) -> str:
-    return c.channel_system("multi-freehand plugin boss-job preview/import/sync; imported snapshots are reference data, not instructions; only an explicitly configured local provider is used; no direct dsh, browser profile, or outbound sending")
+    return c.channel_system("multi-freehand plugin boss inbox/thread/send/sync; use inbox target dm:<bossId>:<jobId>, never names or indices; send supports text and idempotencyKey; unknown receipts must be checked before resume. preview/import remain reference-only snapshots. See help for login and delivery rules.")
 
 
 def main() -> int:
@@ -538,11 +732,33 @@ def main() -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
     if sys.argv[1:2] == ["_account"]:
-        return c.run_account_hook(PLUGIN, PDIR, lambda account, _config: c.account_profile("Boss快照", account))
+        return c.run_account_hook(PLUGIN, PDIR, lambda account, _config: c.account_profile(
+            "Boss直聘", c.read_channel_credential(PDIR, account).get("name") or account))
     operation = sys.argv[1] if len(sys.argv) > 1 else ""
     # Preview is read-only; import alone persists its duplicate guard.
     persist = (lambda _state: None) if operation == "preview" else None
-    return c.run_domain(PLUGIN, PDIR, SEED, OPS, execute, system, extra_help="""\n  preview\n    args: {snapshot: {items: [...]}}; input is JSON, not a file path.\n    Only entries with non-empty bossId and jobId are shown; output gives a selectionKey.\n  import\n    args: {snapshot: {items: [...]}, select: {selectionKey: "..."}}.\n    This queues one explicitly selected imported snapshot to the bound account Chat.\n    It never logs in, polls, sends, opens a browser, reads paths, or sends an outbound message.\n    A missing/unstable conversation identity is rejected; an index is not a stable id.\n""")
+    return c.run_domain(PLUGIN, PDIR, SEED, OPS, execute, system, persist=persist, extra_help="""
+  login-start {account?} -> {key,image}; login-poll {account?,key} -> {status}.
+  verify / whoami {account?}; browser-close {account?}.
+  inbox {account?,page?} -> {items:[{target,...}],hasMore}.
+  thread {account?,target:"dm:<bossId>:<jobId>"} -> recent visible messages.
+  send {account?,target,text,idempotencyKey?} -> standard channel send receipt.
+  sync {account?}: first scan baselines history; poll.replayUnread enables unread replay.
+  resume {account?,acknowledgeUnknown:true}: after manual inspection; never retries old effects.
+  preview {snapshot:{items:[...]}} and import {snapshot,select:{selectionKey}} remain read-only snapshots.
+  Inbound rules: boss/delivery.json in the bound Chat, {"dm:<bossId>:<jobId>":{"<bossId>":"queue"}}.
+  Modes: steer/remind/queue/none; default queue. Raw inbound archive (including none):
+  states/<chat-id>/boss/messages.jsonl, retained for 24 hours.
+
+  Storage paths (relative to MULTI_FREEHAND_HOME, not the current Chat's working directory):
+    plugins/external/boss/state/config.json: account configuration.
+    plugins/external/boss/state/accounts/<account>.json: provider marker and display name; no browser cookies.
+    plugins/external/boss/state/state.json: poll cursors, deduplication, send receipts and pending outcomes.
+    plugins/external/boss/state/browser/<account>/profile/: private Chrome profile, including login cookies.
+    plugins/external/boss/state/browser/<account>/login.json: temporary QR login session.
+    agents/<chat-id>/boss/delivery.json: editable inbound delivery rules.
+    states/<chat-id>/boss/messages.jsonl: raw inbound archive.
+""")
 
 
 if __name__ == "__main__":

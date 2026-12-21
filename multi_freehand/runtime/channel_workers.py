@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import channels, config as cfg, plugin_registry, plugin_settings
+from . import channels, config as cfg, plugin_registry, plugin_settings, platform_compat
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -27,11 +27,7 @@ def read_channel_workers(path: Path) -> dict[str, Any]:
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    return platform_compat.pid_alive(pid)
 
 
 def clear_channel_workers(path: Path) -> None:
@@ -43,10 +39,7 @@ def clear_channel_workers(path: Path) -> None:
         if not isinstance(pid, int) or isinstance(pid, bool) or not _alive(pid):
             continue
         try:
-            if os.getpgid(pid) == pid:
-                os.killpg(pid, signal.SIGTERM)
-            else:
-                os.kill(pid, signal.SIGTERM)
+            platform_compat.terminate_tree(pid)
         except OSError:
             pass
         deadline = time.monotonic() + 2.0
@@ -55,10 +48,7 @@ def clear_channel_workers(path: Path) -> None:
         if not _alive(pid):
             continue
         try:
-            if os.getpgid(pid) == pid:
-                os.killpg(pid, signal.SIGKILL)
-            else:
-                os.kill(pid, signal.SIGKILL)
+            platform_compat.terminate_tree(pid, force=True)
         except OSError:
             pass
     if not workers:
@@ -162,6 +152,7 @@ class ChannelWorkerSupervisor:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.log_dir / f"{name}.log"
         env = dict(os.environ)
+        env.update(PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         env["MULTI_FREEHAND_HOME"] = str(self.home)
         env["MULTI_FREEHAND_URL"] = self.url
         env["PATH"] = str(self.home / "bin") + os.pathsep + env.get("PATH", "")
@@ -188,7 +179,7 @@ class ChannelWorkerSupervisor:
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
-                start_new_session=True,
+                **platform_compat.process_options(),
             )
         finally:
             log.close()
@@ -221,7 +212,7 @@ class ChannelWorkerSupervisor:
         proc = entry["proc"] if entry else None
         if proc is not None and proc.poll() is None:
             try:
-                os.killpg(proc.pid, signal.SIGTERM)
+                platform_compat.terminate_tree(proc.pid)
             except OSError:
                 try:
                     proc.terminate()
@@ -231,7 +222,7 @@ class ChannelWorkerSupervisor:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    platform_compat.terminate_tree(proc.pid, force=True)
                 except OSError:
                     try:
                         proc.kill()

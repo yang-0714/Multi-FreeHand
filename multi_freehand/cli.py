@@ -485,6 +485,8 @@ def parse(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespac
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .runtime.platform_compat import configure_stdio
+    configure_stdio()
     parser = build_parser()
     args = parse(parser, list(sys.argv[1:] if argv is None else argv))
     if getattr(args, "home", None):

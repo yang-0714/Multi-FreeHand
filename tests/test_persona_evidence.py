@@ -74,7 +74,7 @@ class PersonaEvidenceTests(unittest.TestCase):
         self.assertNotIn('shared item', prefix())
         self.assertEqual(self.call('persona', 'retire', {'ruleId': rule, 'reason': 'test'})['status'], 'retired')
 
-    def test_concrete_trial_uses_the_real_turn_prefix_hook(self):
+    def test_concrete_trial_is_queried_explicitly_without_changing_shared_prefix(self):
         from multi_freehand.runtime import config as cfg, prompts
 
         shutil.copytree(PLUGINS / '_shared', self.home / 'plugins/_shared')
@@ -94,7 +94,10 @@ class PersonaEvidenceTests(unittest.TestCase):
         opts = {'ruleId': rule, 'confirm': True, 'reason': 'fixture'}
         trial_id = self.call('persona', 'start_trial', opts)['trialId']
         rendered = prefix()
-        self.assertIn(f"分享｜遇到：{practice['when']} → 下一句/步：{practice['action']}；自查：{practice['check']}（{rule}，trialId={trial_id}）", rendered)
+        self.assertEqual(rendered, initial)
+        selected = self.call('persona', 'select', {'scenario': 'share'})['rule']
+        self.assertEqual(selected['trialId'], trial_id)
+        self.assertEqual(selected['practice'], practice)
         self.assertNotIn('respond to the shared item', rendered)
         self.assertNotIn('source-only', rendered)
         self.assertNotIn(practice['action'], prefix(other))

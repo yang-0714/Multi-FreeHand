@@ -4,5 +4,5 @@
   "kind": "internal",
   "description": "Person identities, relationships, notes, and follow-ups; explicit cross-channel identity merging.",
   "cli": ["python3", "cli.py"],
-  "facts": ["python3", "cli.py", "facts"]
+  "events": ["python3", "cli.py", "events"]
 }

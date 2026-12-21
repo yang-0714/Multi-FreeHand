@@ -18,7 +18,7 @@ class SocialLoopRoutingTests(unittest.TestCase):
     def call(self, op, args=None, *, agent=None, error=None):
         env = {**os.environ, 'MULTI_FREEHAND_HOME': str(self.home), 'MULTI_FREEHAND_AGENT': 'agent:fixture'}
         command = [sys.executable, str(CLI), op]
-        if op != 'facts':
+        if op != 'events':
             command.append(json.dumps(args))
         proc = subprocess.run(command, input=json.dumps({'agent': agent}) if agent else '',
                               env=env, text=True, capture_output=True, timeout=5)
@@ -33,8 +33,12 @@ class SocialLoopRoutingTests(unittest.TestCase):
     def identity(channel, account, peer):
         return {'channel': channel, 'account': account, 'externalUserId': peer}
 
-    def facts(self, channel, account, kind='chat'):
-        return self.call('facts', agent={'id': 'fixture', 'kind': kind, 'channel': channel, 'account': account})
+    def events(self, channel, account, kind='chat'):
+        return self.call('events', agent={'id': 'fixture', 'kind': kind, 'channel': channel, 'account': account})['events']
+
+    def open_loops(self, person, identity):
+        return [row for row in self.call('profile', {'personId': person})['loops']
+                if row['status'] == 'open' and row.get('identity') == identity]
 
     def test_routes_survive_merge_and_do_not_follow_other_accounts(self):
         qq = self.identity('qq', 'home', 'peer1')
@@ -53,12 +57,12 @@ class SocialLoopRoutingTests(unittest.TestCase):
         state.write_text(json.dumps(data))
         self.call('link', {'personId': p1['personId'], 'otherPersonId': p2['personId']})
         for identity, loop in [(qq, loop1), (lark, loop2)]:
-            items = self.facts(identity['channel'], identity['account'])['openLoops']
+            items = self.open_loops(p1['personId'], identity)
             self.assertEqual([entry['loopId'] for entry in items], [loop])
-            self.assertEqual(items[0]['externalUserId'], identity['externalUserId'])
-        self.assertIsNone(self.facts('qq', 'other'))
-        self.assertIsNone(self.facts('qq', 'home', 'task'))
-        self.assertIsNone(self.call('facts'))
+            self.assertEqual(items[0]['identity']['externalUserId'], identity['externalUserId'])
+        self.assertEqual(self.events('qq', 'other'), [])
+        self.assertEqual(self.events('qq', 'home', 'task'), [])
+        self.assertEqual(self.call('events')['events'], [])
         self.call('record', {'personId': p1['personId'], 'openLoop': 'ambiguous'}, error='specify loopIdentity')
         self.call('record', {'personId': p1['personId'], 'openLoop': 'wrong', 'loopIdentity': {**qq, 'externalUserId': 'unknown'}},
                   error='known identity')
@@ -67,7 +71,8 @@ class SocialLoopRoutingTests(unittest.TestCase):
         profile = self.call('profile', {'personId': p1['personId']})
         self.assertEqual(len(profile['loops']), 4)
         record(p1, closeLoopId=loop2)
-        self.assertEqual([e['text'] for e in self.facts('lark', 'work')['openLoops']], ['same text'])
+        self.assertEqual([e['text'] for e in self.open_loops(p1['personId'], lark)], ['same text'])
+        self.assertEqual(self.events('lark', 'work')[-1]['type'], 'social.loop_closed')
 
     def test_delayed_retry_does_not_reopen_a_closed_followup(self):
         lark = self.identity('lark', 'work', 'peer2')
@@ -83,14 +88,14 @@ class SocialLoopRoutingTests(unittest.TestCase):
         retry = self.call('record', args)['loops']
         self.assertEqual(len(retry), 1)
         self.assertEqual(retry[0]['status'], 'closed')
-        self.assertIsNone(self.facts('lark', 'work'))
+        self.assertEqual(self.open_loops(p['personId'], lark), [])
         self.assertEqual(state.read_bytes(), before)
         self.call('record', {**args, 'openLoop': 'unrelated task'}, error='different openLoop')
         self.assertEqual(state.read_bytes(), before)
         new = self.call('record', {**args, 'loopRef': 'lark:message-2'})['loops'][1]
         self.assertNotEqual(first['loopId'], new['loopId'])
-        self.assertEqual([row['loopId'] for row in self.facts('lark', 'work')['openLoops']], [new['loopId']])
-        self.assertNotIn('loopRef', self.facts('lark', 'work')['openLoops'][0])
+        self.assertEqual([row['loopId'] for row in self.open_loops(p['personId'], lark)], [new['loopId']])
+        self.assertNotIn('loopRef', self.events('lark', 'work')[-1])
 
     def test_reference_is_scoped_to_identity_even_after_merge(self):
         qq = self.identity('qq', 'home', 'peer1')
@@ -103,8 +108,8 @@ class SocialLoopRoutingTests(unittest.TestCase):
         self.call('record', {'personId': p1['personId'], 'closeLoopId': l['loopId']})
         result = self.call('record', {'personId': p1['personId'], 'loopIdentity': lark, **payload})
         self.assertEqual(len(result['loops']), 2)
-        self.assertIsNone(self.facts('lark', 'work'))
-        self.assertEqual(self.facts('qq', 'home')['openLoops'][0]['loopId'], q['loopId'])
+        self.assertEqual(self.open_loops(p1['personId'], lark), [])
+        self.assertEqual(self.open_loops(p1['personId'], qq)[0]['loopId'], q['loopId'])
         self.call('record', {'personId': p1['personId'], 'loopRef': 'orphan'}, error='requires openLoop')
         self.call('record', {'personId': p1['personId'], 'loopIdentity': lark,
                              **{**payload, 'loopRef': '   '}}, error='non-empty string')
@@ -118,8 +123,8 @@ class SocialLoopRoutingTests(unittest.TestCase):
         data = json.loads(state.read_text())
         data['people'][p['personId']]['loops'].append({'loopId': 'legacy', 'status': 'open', 'text': 'uncertain'})
         state.write_text(json.dumps(data))
-        self.assertIsNone(self.facts('qq', 'home'))
-        self.assertIsNone(self.facts('lark', 'work'))
+        self.assertNotIn('social.loop_opened', [e['type'] for e in self.events('qq', 'home')])
+        self.assertNotIn('social.loop_opened', [e['type'] for e in self.events('lark', 'work')])
         self.assertEqual(self.call('profile', {'personId': p['personId']})['loops'][0]['loopId'], 'legacy')
 
 

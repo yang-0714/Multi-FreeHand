@@ -6,7 +6,6 @@ from __future__ import annotations
 import copy
 from contextvars import ContextVar
 from contextlib import contextmanager
-import fcntl
 import json
 import math
 import os
@@ -24,6 +23,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _shared import common as c  # noqa: E402
+from _shared import platform_compat as fcntl
 from _shared import delivery  # noqa: E402
 from external.bili.auth import python_command  # noqa: E402
 
@@ -604,7 +604,7 @@ def _send_comment(
             input=json.dumps(payload, ensure_ascii=False),
             env=env,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
             timeout=60,
         )
     except subprocess.TimeoutExpired:
@@ -786,7 +786,7 @@ def _qr_image(config: dict[str, Any], url: str) -> str:
             [python, str(script), "qr", url],
             env=dict(os.environ),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
             timeout=30,
         )
     except OSError as exc:

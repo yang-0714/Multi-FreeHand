@@ -117,6 +117,14 @@ class BridgeTests(unittest.TestCase):
 
     def test_bridge_reuses_connection_and_exit_leaves_runtime_running(self):
         with tempfile.TemporaryDirectory() as root:
+            # This exercises local lifecycle, without downloading channel SDKs.
+            from multi_freehand.runtime import config, plugins, plugin_registry
+            home = Path(root) / "home"
+            config.ensure_layout(home)
+            plugins.install_bundled(home)
+            for plugin in plugin_registry.list_plugins(home):
+                if plugin["dependencies"]:
+                    plugin_registry.set_plugin_enabled(home, plugin["id"], False)
             runtime = RuntimeController(Path(root) / "home", free_port())
             port = free_port()
             proc = subprocess.Popen(
@@ -140,7 +148,9 @@ class BridgeTests(unittest.TestCase):
                         time.sleep(.025)
                 self.assertEqual(call("POST", "/api/instance/start", "wrong")[0], 403)
                 self.assertEqual(runtime.status(), "stopped")
-                self.assertEqual(call("POST", "/api/instance/start")[1]["state"], "running")
+                status, started = call("POST", "/api/instance/start")
+                self.assertEqual(status, 200, started)
+                self.assertEqual(started["state"], "running")
                 sock = conn.sock
                 self.assertEqual(call("GET", "/api/pet/status")[1]["state"], "running")
                 self.assertIsNotNone(sock)

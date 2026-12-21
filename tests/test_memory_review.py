@@ -9,7 +9,7 @@ from pathlib import Path
 CLI = Path(__file__).resolve().parents[1] / 'plugins/internal/memory/cli.py'
 
 
-class MemoryFactsReviewTests(unittest.TestCase):
+class MemoryReviewTests(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
@@ -20,7 +20,7 @@ class MemoryFactsReviewTests(unittest.TestCase):
         env = {**self.env, 'MULTI_FREEHAND_AGENT': 'agent:' + agent}
         command = [sys.executable, str(CLI), op]
         data = None
-        if op == 'facts':
+        if op == 'events':
             data = json.dumps({'agent': {'id': agent}})
         else:
             command.append(json.dumps(args))
@@ -36,75 +36,36 @@ class MemoryFactsReviewTests(unittest.TestCase):
     def add(self, kind, **more):
         return self.cli('add', {'kind': kind, 'text': kind + ' evidence', **more})['memoryId']
 
-    def test_only_unreviewed_evidence_has_no_automatic_summary(self):
+    def current(self, agent='chat-owner'):
+        return self.cli('find', {'kind': 'experience', 'currentOnly': True}, agent=agent)
+
+    def test_only_unreviewed_evidence_is_not_current(self):
         memory = self.add('experience', scope='global')
-        self.assertIsNone(self.cli('facts'))
+        self.assertEqual(self.current(), [])
         self.assertEqual(self.cli('get', {'memoryId': memory})['status'], 'draft')
         self.assertEqual(self.cli('find', {'kind': 'experience'})[0]['memoryId'], memory)
         state = Path(self.env['MULTI_FREEHAND_HOME']) / 'plugins/internal/memory/state/state.json'
         old = json.loads(state.read_text())
         old['memories'][0].pop('status')
         state.write_text(json.dumps(old))
-        self.assertIsNone(self.cli('facts'))
+        self.assertEqual(self.current(), [])
 
-    def test_review_changes_automatic_visibility_without_hiding_lookup(self):
+    def test_review_changes_current_visibility_without_hiding_lookup(self):
         import time
         due = self.add('promise', dueAt=int(time.time() * 1000) - 60000)
         event = self.add('event', scope='global')
         memory = self.add('experience')
         self.add('experience', status='invalidated', scope='global')
         def ids(agent='chat-owner'):
-            return [m['memoryId'] for m in self.cli('facts', agent=agent)['memories']]
-        self.assertEqual(ids(), [due, event])
+            return [m['memoryId'] for m in self.current(agent)]
+        self.assertEqual(ids(), [])
         self.cli('review', {'memoryId': memory, 'action': 'promote',
                             'promoteCriteria': 'fixture', 'evidence': [event]})
-        self.assertEqual(ids(), [due, memory])
-        self.assertEqual(ids('chat-other'), [event])
+        self.assertEqual(ids(), [memory])
+        self.assertEqual(ids('chat-other'), [])
         self.cli('review', {'memoryId': memory, 'action': 'reject', 'rejectReason': 'fixture'})
-        self.assertEqual(ids(), [due, event])
+        self.assertEqual(ids(), [])
         self.assertEqual(self.cli('get', {'memoryId': memory})['status'], 'invalidated')
-
-    def test_promise_facts_use_local_calendar_days_across_clock_changes(self):
-        from datetime import datetime
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-        def instant(s):
-            return int(datetime.fromisoformat(s).timestamp() * 1000)
-
-        try:
-            ZoneInfo('America/New_York')
-        except ZoneInfoNotFoundError:
-            self.skipTest('America/New_York time-zone data unavailable')
-        script = """import json, runpy, sys
-from types import SimpleNamespace
-mod = runpy.run_path(sys.argv[1])
-now, due = json.loads(sys.argv[2])
-mod['c'].now_ms = lambda: now
-state = {'memories': [{'memoryId': str(i), 'kind': 'promise', 'lineId': None,
-                       'learnedAt': now, 'text': 'fixture', 'dueAt': deadline}
-                      for i, deadline in enumerate(due)]}
-print(json.dumps(mod['facts_payload'](state, SimpleNamespace(config={}, agent_id='chat-test'))))
-"""
-        cases = (
-            ('2026-03-08T23:30:00-04:00', [
-                '2026-03-07T23:59:59-05:00', '2026-03-08T00:00:00-05:00',
-                '2026-03-09T00:00:00-04:00', '2026-03-11T23:59:59-04:00',
-                '2026-03-12T00:00:00-04:00']),
-            ('2026-11-01T00:15:00-04:00', [
-                '2026-10-31T23:59:59-04:00', '2026-11-01T23:59:59-05:00',
-                '2026-11-02T00:00:00-05:00', '2026-11-04T23:59:59-05:00',
-                '2026-11-05T00:00:00-05:00']),
-        )
-        for now, deadlines in cases:
-            with self.subTest(now=now):
-                args = json.dumps([instant(now), list(map(instant, deadlines))])
-                proc = subprocess.run([sys.executable, '-c', script, str(CLI), args],
-                                      env={**self.env, 'TZ': 'America/New_York'},
-                                      capture_output=True, text=True, timeout=5)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                v = json.loads(proc.stdout)
-                self.assertEqual([v[k] for k in ('duePromises', 'overduePromises', 'soonPromises')],
-                                 [2, 1, 2])
 
     def test_open_promise_lookup_excludes_resolved_before_scoring_and_pagination(self):
         active = self.add('promise', text='release', scope='global')
@@ -224,7 +185,7 @@ print(json.dumps(mod['facts_payload'](state, SimpleNamespace(config={}, agent_id
         self.assertEqual(self.cli('get', {**args, 'currentOnly': False}), active)
         self.assertEqual(before, (state.read_bytes(), state.stat().st_ino, state.stat().st_mtime_ns))
 
-    def test_facts_carries_reviewed_experience_boundary_without_truncating_it(self):
+    def test_events_omit_experience_body_and_current_lookup_preserves_boundary(self):
         source = self.add('event', scope='global', text='source must not leak as an experience field')
         limited = self.add('experience', boundary='Only when  the user asks.\nNot for unsolicited advice.',
                            description='lookup only metadata')
@@ -233,17 +194,14 @@ print(json.dumps(mod['facts_payload'](state, SimpleNamespace(config={}, agent_id
         for lesson in (limited, longer):
             self.cli('review', {'memoryId': lesson, 'action': 'promote',
                                 'promoteCriteria': 'fixture review', 'evidence': [source]})
-        facts = {m['memoryId']: m for m in self.cli('facts')['memories']}
-        self.assertEqual(facts[limited]['boundary'], 'Only when the user asks. Not for unsolicited advice.')
-        self.assertNotIn('description', facts[limited])
-        self.assertNotIn('evidence', facts[limited])
-        self.assertTrue(facts[longer]['boundaryNeedsLookup'])
-        self.assertNotIn('boundary', facts[longer])
-        self.assertNotIn('suggest a specific next step', facts[longer]['text'])
-        self.assertEqual(self.cli('get', {'memoryId': longer})['boundary'], long_boundary)
-        self.assertEqual([m['memoryId'] for m in self.cli('facts', agent='chat-other')['memories']], [source])
+        batch = self.cli('events')['events']
+        self.assertEqual([e['type'] for e in batch[-2:]], ['memory.review', 'memory.review'])
+        self.assertNotIn('boundary', json.dumps(batch))
+        self.assertNotIn('suggest a specific next step', json.dumps(batch))
+        self.assertEqual(self.cli('get', {'memoryId': longer, 'currentOnly': True})['boundary'], long_boundary)
+        self.assertEqual(self.current('chat-other'), [])
         self.cli('forget', {'memoryId': source})
-        self.assertIsNone(self.cli('facts'))
+        self.assertEqual(self.current(), [])
 
     def test_review_checks_reference_type_scope_and_expiry(self):
         local = self.add('event')
@@ -269,7 +227,7 @@ print(json.dumps(mod['facts_payload'](state, SimpleNamespace(config={}, agent_id
                                              'evidence': [local]})['status'], 'verified')
         checked = self.cli('review', {**review, 'evidence': [public, public]})
         self.assertEqual(checked['evidence'], [public])
-        self.assertIn(lesson, [m['memoryId'] for m in self.cli('facts', agent='chat-other')['memories']])
+        self.assertIn(lesson, [m['memoryId'] for m in self.current('chat-other')])
 
     def test_direct_and_legacy_verification_do_not_bypass_review(self):
         source = self.add('event', scope='global')
@@ -282,7 +240,7 @@ print(json.dumps(mod['facts_payload'](state, SimpleNamespace(config={}, agent_id
         old.update(status='verified', evidence=[source], reviewedAt=100)
         state.write_text(json.dumps(raw))
         def ids():
-            return [m['memoryId'] for m in (self.cli('facts') or {}).get('memories', [])]
+            return [m['memoryId'] for m in self.current()]
         self.assertNotIn(lesson, ids())
         self.assertEqual(self.cli('get', {'memoryId': lesson})['status'], 'verified')
         old['promoteCriteria'] = 'legacy review with valid sources'

@@ -12,16 +12,15 @@ _PLUGINS = Path(__file__).resolve().parents[2]
 if str(_PLUGINS) not in sys.path:
     sys.path.insert(0, str(_PLUGINS))
 from external.lark.store import ensure_lark_cli_store  # noqa: E402
+from _shared import platform_compat as pc
 
-REAL_CLI = '/usr/local/bin/lark-cli'
+REAL_CLI = 'lark-cli' if os.name == 'nt' else '/usr/local/bin/lark-cli'
 ACCOUNT_RE = re.compile(r'^[a-zA-Z0-9_-]+$')
 
 
 def _resolve_real_cli(environ: dict[str, str]) -> str:
     shim_raw = environ.get('MULTI_FREEHAND_CLI_SHIM')
-    if not shim_raw:
-        return REAL_CLI
-    shim = Path(shim_raw).expanduser()
+    shim = Path(shim_raw).expanduser() if shim_raw else Path(__file__)
     real = Path(REAL_CLI)
     try:
         if real.exists() and real.resolve() != shim.resolve():
@@ -36,28 +35,10 @@ def _resolve_real_cli(environ: dict[str, str]) -> str:
         skip_dirs.add(shim.resolve().parent)
     except OSError:
         skip_dirs.add(shim.parent)
-    self_path = Path(__file__).resolve()
-    for entry in environ.get('PATH', '').split(os.pathsep):
-        if not entry:
-            continue
-        directory = Path(entry).expanduser()
-        try:
-            resolved_dir = directory.resolve()
-        except OSError:
-            resolved_dir = directory
-        if resolved_dir in skip_dirs:
-            continue
-        candidate = directory / 'lark-cli'
-        try:
-            if not candidate.exists() or not os.access(candidate, os.X_OK):
-                continue
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        if resolved == self_path or resolved == shim.resolve():
-            continue
-        return str(candidate)
-    return REAL_CLI
+    found = pc.find_executable('lark-cli', environ, skip_dirs)
+    if not found and pc.WINDOWS and shim_raw:
+        raise FileNotFoundError("Install lark-cli outside the Multi-FreeHand bin directory")
+    return found or REAL_CLI
 
 
 def _channel_credential(home: Path, account: str) -> dict[str, object]:
@@ -86,7 +67,7 @@ def account_command(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]
     env = dict(environ)
     home_value = env.get('MULTI_FREEHAND_HOME')
     if not home_value:
-        return [REAL_CLI], env
+        return [_resolve_real_cli(env)], env
     home = Path(home_value).expanduser().resolve()
     account = None
     if env.get('MULTI_FREEHAND_CHANNEL') == 'lark':
@@ -98,14 +79,14 @@ def account_command(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]
             if ACCOUNT_RE.fullmatch(agent_id):
                 record_path = home / 'states' / agent_id / 'record.json'
                 if record_path.exists():
-                    record = json.loads(record_path.read_text())
+                    record = json.loads(record_path.read_text(encoding="utf-8"))
                     if record.get('channel') == 'lark':
                         account = record.get('account')
     if account is None:
-        return [REAL_CLI], env
+        return [_resolve_real_cli(env)], env
     if not isinstance(account, str) or not ACCOUNT_RE.fullmatch(account):
         raise ValueError('Invalid Lark account identifier')
-    config = json.loads((home / 'plugins/external/lark/state/config.json').read_text())
+    config = json.loads((home / 'plugins/external/lark/state/config.json').read_text(encoding="utf-8"))
     settings = config.get('accounts', {}).get(account)
     if not isinstance(settings, dict):
         raise ValueError('Lark account is not configured; refusing to use a different default app')
@@ -114,7 +95,7 @@ def account_command(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]
                                                for k, v in overrides.items()):
         raise ValueError('Lark cliEnv must contain string environment values')
     credential = _channel_credential(home, account)
-    command = settings.get('cli') or [REAL_CLI]
+    command = settings.get('cli') or [_resolve_real_cli(env)]
     if not isinstance(command, list) or not command or any(not isinstance(arg, str) for arg in command):
         raise ValueError('Invalid Lark CLI command')
     command = list(command)
@@ -126,6 +107,8 @@ def account_command(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]
     app_secret = str(credential['appSecret'])
     config_dir, home_dir = ensure_lark_cli_store(home, account, command, overrides, app_id, app_secret)
     env['HOME'] = str(home_dir)
+    if os.name == 'nt':
+        env['USERPROFILE'] = str(home_dir)
     env['LARKSUITE_CLI_CONFIG_DIR'] = str(config_dir)
     env['LARK_CHANNEL'] = '1'
     for key in ('LARK_CHANNEL_CONFIG', 'LARKSUITE_CLI_APP_ID', 'LARKSUITE_CLI_APP_SECRET'):
@@ -140,7 +123,8 @@ def main() -> int:
         # Never include environment values or credential-bearing config in diagnostics.
         print('lark-cli: cannot load the Lark channel account configuration; refusing fallback', file=sys.stderr)
         return 2
-    os.execvpe(command[0], [*command, *sys.argv[1:]], env)
+    command = pc.command_argv([*command, *sys.argv[1:]], env)
+    os.execvpe(command[0], command, env)
     return 0
 
 

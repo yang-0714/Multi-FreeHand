@@ -254,6 +254,7 @@ class Router:
         self._lock = threading.RLock()
         self._closed = False
         self._budget_lock = threading.Lock()
+        self._wake_lock = threading.Lock()
         self._usage_tracker = ModelUsageTracker(self.home)
         # Router 邮箱：活跃投递与延时队列；pending requests 统一跟踪 agent/channel 的超时与 expect。
         self._mailboxes = MailboxRuntime(self.home)
@@ -592,24 +593,6 @@ class Router:
             self._settle_budget_locked(state, usage, now_ms, settings)
             self._save_budget_state(state)
 
-    def _facts_for_agent(self, agent_id: str) -> dict[str, Any]:
-        try:
-            record = self.record(agent_id)
-        except ValueError:
-            return {}
-        facts, errors = plugins.collect_facts(self.home, record, url=self.url)
-        for plugin_id, error in errors:
-            self._poll_log(component=plugin_id, error=f"facts failed: {error}")
-        return facts
-
-    def _attach_facts(self, envelope: dict[str, Any], agent_id: str) -> None:
-        facts = self._facts_for_agent(agent_id)
-        if not facts:
-            return
-        existing = envelope.get("attachment") if isinstance(envelope.get("attachment"), dict) else {}
-        existing_facts = existing.get("facts") if isinstance(existing.get("facts"), dict) else {}
-        envelope["attachment"] = {**existing, "facts": {**existing_facts, **facts}}
-
     def _poll_budget(self, snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         settings = self._budget_settings()
         if not settings["enabled"]:
@@ -623,13 +606,10 @@ class Router:
 
             cap = settings["capYuan"]
             balance = float(state.get("balanceYuan") or 0.0)
-            spent_today = float(state.get("spentTodayYuan") or 0.0)
-            cost_known = bool(state.get("lastCostKnown", True))
             threshold = settings["thresholdYuan"]
             if balance <= threshold:
                 self._save_budget_state(state)
                 return []
-            ratio = min(1.0, max(0.0, balance / cap))
             interval = settings["intervalSeconds"]
 
             target = settings["target"]
@@ -694,10 +674,6 @@ class Router:
             budget_payload = {
                 "balanceYuan": round(balance, 6),
                 "capYuan": cap,
-                "spentTodayYuan": round(spent_today, 6),
-                "remainingRatio": round(ratio, 4),
-                "low": False,
-                "costKnown": cost_known,
             }
             envelope: dict[str, Any] = {
                 "source": BUDGET_WAKE_SOURCE,
@@ -713,13 +689,13 @@ class Router:
             state["lastWakeAt"][selected_address] = now_ms
             state["sentCount"] = int(state.get("sentCount") or 0) + 1
             self._save_budget_state(state)
-        self._attach_facts(envelope, str(selected["id"]))
         return [self.send(envelope)]
 
     def poll_once(self, now_ms: int | None = None) -> list[dict[str, Any]]:
-        snapshot = self.poll_snapshot(now_ms=now_ms)
         try:
-            return self._poll_budget(snapshot)
+            # Keep wake selection and queue delivery together across concurrent polls.
+            with self._wake_lock:
+                return self._poll_budget(self.poll_snapshot(now_ms=now_ms))
         except Exception as exc:  # noqa: BLE001
             self._poll_log(component="router", error=f"budget poll failed: {exc}")
             return []

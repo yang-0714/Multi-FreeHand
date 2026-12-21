@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import re
 import signal
@@ -19,6 +18,7 @@ for _path in (str(REPO_PLUGINS), str(Path(__file__).resolve().parent)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 from _shared import common as c  # noqa: E402
+from _shared import platform_compat as fcntl
 from _shared import delivery  # noqa: E402
 import tieba_client as tc  # noqa: E402
 import tieba_im as tim  # noqa: E402
