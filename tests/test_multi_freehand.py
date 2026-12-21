@@ -2537,11 +2537,18 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn(task["id"], lines)
         self.assertFalse(any(line_id.startswith("merged:") for line_id in lines))
 
-    def test_fork_tool_schema_only_chat_and_task_creation_contract(self) -> None:
-        agent = runtime_agent.Agent(Path(self.tmp.name) / "schema-session")
-        self.assertNotIn("merge", {s["name"] for s in agent.tools})
-        agent.allow_fork = True
-        specs = {spec["name"]: spec for spec in agent.tools}
+    def test_chat_and_task_share_tools_but_only_chat_can_fork_or_merge(self) -> None:
+        alice = self.create_chat("local", "alice")
+        schemas = {}
+
+        def capture_chat_tools(agent):
+            schemas["chat"] = agent.tools
+            return text_step("done")
+
+        push_script(alice["id"], capture_chat_tools)
+        self.router.enqueue_agent(alice["id"], {"source": "user", "message": {"text": "hello"}})
+        self.wait(alice["id"])
+        specs = {spec["name"]: spec for spec in schemas["chat"]}
         self.assertIn("merge", specs)
         self.assertIn("fork", specs)
         spec = specs["fork"]
@@ -2605,7 +2612,6 @@ class MultiFreehandTests(unittest.TestCase):
             )
         )
 
-        alice = self.create_chat("local", "alice")
         with self.assertRaises(PermissionError):
             self.router.create_task("agent:nobody", title="Nope")
         task = self.create_task(actor=f"agent:{alice['id']}")
@@ -2621,11 +2627,18 @@ class MultiFreehandTests(unittest.TestCase):
         # Creating a Task only writes its record/skill; it does not start a turn.
         self.assertEqual(events_of(self.home, task["id"]), [])
 
-        # A Task cannot call fork even if it emits the tool call; the error is complete and nothing is created.
+        def try_task_tools(agent):
+            schemas["task"] = agent.tools
+            return multi_tool_step(
+                ("fork", {"steps_back": 1, "title": "Nested fork", "description": "nested"}),
+                ("merge", {"task_id": task["id"]}),
+            )
+
+        seen = []
         push_script(
             task["id"],
-            tool_step("fork", {"steps_back": 1, "title": "Nested fork", "description": "nested"}),
-            text_step("done"),
+            try_task_tools,
+            capture_step(seen, "done"),
         )
         self.router.send(
             {
@@ -2636,6 +2649,10 @@ class MultiFreehandTests(unittest.TestCase):
             }
         )
         self.wait(task["id"])
+        self.assertEqual(schemas["task"], schemas["chat"])
+        self.assertIn("only Chat agents can call fork", seen[0])
+        self.assertIn("only Chat agents can call merge", seen[0])
+        self.assertFalse(cfg.read_agent_record(self.home, task["id"]).get("archive_pending"))
         fork_events = [
             event
             for event in events_of(self.home, task["id"])

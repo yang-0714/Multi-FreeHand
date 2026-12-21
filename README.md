@@ -39,7 +39,7 @@ Multi-FreeHand 不在核心运行时里预置任务流程，而是把 FreeHand �
 | 能力 | FreeHand | Multi-FreeHand |
 | --- | --- | --- |
 | 会话模型 | 单 Agent 会话 | Chat + 由 `fork` 派生的 Task，各自独立会话 |
-| 工具 | `bash` | `bash`、`message`；Chat 还可使用 `fork` 和 `merge` |
+| 工具 | `bash` | Chat 和 Task 看到相同的 `bash`、`message`、`fork`、`merge` 定义；只有 Chat 能执行后两者 |
 | 消息 | 本地用户消息 | Router 寻址、队列/steer/remind、延迟、超时、expect |
 | 渠道 | 本地交互 | 工作台和桌宠共用 Local；外部渠道账号通过插件绑定为 Chat |
 | 上下文 | 可编辑 transcript + 可选压缩 | 同上，并增加 turn 动态前缀与临时投递块 |

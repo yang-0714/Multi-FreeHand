@@ -408,6 +408,7 @@ def merge_tool_spec() -> dict[str, Any]:
     return {
         "type": "function", "name": "merge",
         "description": (
+            "Only Chat agents can call `merge`; Task and other non-Chat agents must not call it. "
             "After retaining useful lessons and skills, archive a completed Task's record, events and call trace and "
             "remove its working directory, including its session. If the Task finished less than the archive grace "
             "period ago, it is marked for archive (`pending: true`) and the runtime archives it automatically after "
@@ -982,7 +983,6 @@ class Agent:
         self.status_line_extra: Callable[[], str] | None = None
         self.refresh_config: Callable[[], None] | None = None
         self.model_adapter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
-        self.allow_fork = False
         self._turn_prefix_text: str | None = None
         self._turn_prefix_item: dict[str, Any] | None = None
         self.turn_blocks: list[dict[str, Any]] = []
@@ -998,7 +998,12 @@ class Agent:
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return [*tool_specs(self.user), *([fork_tool_spec(), merge_tool_spec()] if self.allow_fork else [])]
+        specs = tool_specs(self.user)
+        if "fork" in self.tool_handlers:
+            specs.append(fork_tool_spec())
+        if "merge" in self.tool_handlers:
+            specs.append(merge_tool_spec())
+        return specs
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -2492,8 +2497,6 @@ class Agent:
                     args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
-                if name == "fork" and not self.allow_fork:
-                    result = FORK_CHAT_ONLY_ERROR
                 m["tool_calls"] += 1
                 self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
                 # output: where a bash command's output is being written, for a display to show it as it comes

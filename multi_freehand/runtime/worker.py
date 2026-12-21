@@ -229,10 +229,7 @@ class Worker:
                 agent.transcript_path = cfg.transcript_path(self.home, self.id)
                 agent.prompt_path = prompt_path
                 agent.bash_env = self._bash_env()
-                agent.allow_fork = self.record.get("kind") == "chat"
-                agent.tool_handlers = {"message": self._tool_message, "fork": self._tool_fork}
-                if agent.allow_fork:
-                    agent.tool_handlers["merge"] = self._tool_merge
+                agent.tool_handlers = {"message": self._tool_message, "fork": self._tool_fork, "merge": self._tool_merge}
                 self._last_merge_hint = ""
                 agent.before_step = self._before_step
                 agent.before_turn_end = self._before_turn_end
@@ -396,6 +393,8 @@ class Worker:
         return kept
 
     def _tool_merge(self, args: dict[str, Any], k: int) -> str:
+        if self.record.get("kind") != "chat":
+            return "merge: only Chat agents can call merge; nothing was archived or marked for archive"
         return json.dumps(self.router.merge_task(self.address, args["task_id"]), ensure_ascii=False)
 
     def _tool_fork(self, args: dict[str, Any], k: int) -> str:
