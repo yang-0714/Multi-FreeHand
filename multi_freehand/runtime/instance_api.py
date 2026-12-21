@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import local_channel
+from . import local_channel, trace_delta
 from . import credentials
 from . import budget as wake_budget, channels as channel_accounts, compaction, config as cfg, plugin_registry, plugins, retention, viewertrace
 
@@ -28,6 +28,7 @@ _MODEL_CATALOG_CACHE: dict[tuple[str, str, str, str, str], tuple[float, list[str
 MODEL_CATALOG_TTL_S = 300
 MODEL_CATALOG_ERROR_TTL_S = 15
 TRACE_WINDOW_MARGIN_MS = 60_000
+TRACE_PREFETCH_MS = 10 * 60_000
 TRACE_SEND_TOOL_SUFFIX = ".send"
 
 
@@ -894,7 +895,9 @@ def read_view(home: Path) -> dict[str, Any]:
             and time.time() - float(_VIEW_CACHE.get("at") or 0) < 1.0
         ):
             return cached
-        build = viewertrace.build_view(home)
+        if _VIEW_CACHE.get("home") != str(home):
+            _VIEW_CACHE["lines"] = {}
+        build = viewertrace.build_view(home, line_cache=_VIEW_CACHE["lines"])
         _VIEW_CACHE.update({"home": str(home), "view": build, "at": time.time()})
         return build
 
@@ -1260,10 +1263,23 @@ def request(home: Path, method: str, url: str, body: dict | None = None, *,
         return channel_accounts.poll_channel_login(home, session_id)
     if method == "GET" and path in ("/api/snapshot", "/api/steps"):
         view = read_view(home)
-        window = trace_window(query, view["generatedAt"])
+        latest = view["generatedAt"]
+        window = trace_window(query, latest)
+        sync = query.get("sync") == ["1"] and window is not None
+        if sync:
+            start, end = window
+            if "minutes" in query:
+                start += TRACE_WINDOW_MARGIN_MS  # 用预取范围替代旧版滑窗余量。
+            window = (start - TRACE_PREFETCH_MS, min(end + TRACE_PREFETCH_MS, latest))
         if path == "/api/steps":
-            return trace_steps_payload(view, window)
-        return {"generatedAt": view["generatedAt"], "snapshot": trace_snapshot_payload(view, window)}
+            payload = trace_steps_payload(view, window)
+        else:
+            payload = {"generatedAt": view["generatedAt"], "snapshot": trace_snapshot_payload(view, window)}
+        if sync:
+            result = trace_delta.response(home, path, payload, (query.get("since") or [""])[0])
+            result["window"] = {"start": window[0], "end": window[1]} if window[0] < window[1] else None
+            return result
+        return payload
     if method == "GET" and path == "/api/step-context":
         return viewertrace.step_context(home, (query.get("lineId") or [""])[0], (query.get("stepId") or [""])[0])
     raise RouteNotFound("not found")

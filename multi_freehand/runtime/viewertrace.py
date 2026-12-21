@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any
 
@@ -291,38 +292,59 @@ def response_info(output: Any) -> dict[str, Any]:
     return {"text": text, "reasoning": reasoning, "blocks": blocks, "calls": calls}
 
 
+def _item_tool_outputs(key, item):
+    if not isinstance(item, dict):
+        return
+    if key == "input" and item.get("type") == "function_call_output":
+        call_id = item.get("call_id")
+        if isinstance(call_id, str) and call_id:
+            yield call_id, _content_text(item.get("output"))
+    if key == "messages":
+        if item.get("role") == "tool" and isinstance(item.get("tool_call_id"), str):
+            yield item["tool_call_id"], _content_text(item.get("content"))
+        if isinstance(item.get("content"), list):
+            for block in item["content"]:
+                if isinstance(block, dict) and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
+                    yield block["tool_use_id"], _content_text(block.get("content"))
+
+
 def _collect_tool_outputs(reader: calltrace.Reader) -> dict[str, list[tuple[int, str]]]:
     outputs: dict[str, list[tuple[int, str]]] = {}
+    retained = []
+    previous_key = None
     for n in sorted(reader.requests):
-        try:
-            body = reader.body(n)
-        except Exception:  # noqa: BLE001
-            continue
-        if not isinstance(body, dict):
-            continue
-        if isinstance(body.get("input"), list):
-            for item in body["input"]:
-                if isinstance(item, dict) and item.get("type") == "function_call_output":
-                    call_id = item.get("call_id")
-                    if isinstance(call_id, str) and call_id:
-                        outputs.setdefault(call_id, []).append((n, _content_text(item.get("output"))))
-        if isinstance(body.get("messages"), list):
-            for item in body["messages"]:
-                if not isinstance(item, dict):
+        rec = reader.requests[n]
+        key = rec["key"]
+        frame = reader.blobs.get(rec["frame"])
+        if (key not in ("input", "messages") or not isinstance(frame, dict)
+                or any(isinstance(frame.get(k), list) for k in ("input", "messages"))
+                or rec.get("cache_points")):
+            previous_key = None
+            try:
+                body = reader.body(n)
+            except Exception:  # 损坏的历史请求不参与结果匹配。
+                continue
+            for field in ("input", "messages"):
+                if not isinstance(body.get(field), list):
                     continue
-                if item.get("role") == "tool" and isinstance(item.get("tool_call_id"), str):
-                    outputs.setdefault(item["tool_call_id"], []).append((n, _content_text(item.get("content"))))
-                content = item.get("content")
-                if isinstance(content, list):
-                    for block in content:
-                        if (
-                            isinstance(block, dict)
-                            and block.get("type") == "tool_result"
-                            and isinstance(block.get("tool_use_id"), str)
-                        ):
-                            outputs.setdefault(block["tool_use_id"], []).append(
-                                (n, _content_text(block.get("content")))
-                            )
+                for item in body[field]:
+                    for call_id, text in _item_tool_outputs(field, item):
+                        outputs.setdefault(call_id, []).append((n, text))
+            continue
+        # keep 指向上一请求的相同前缀，只需解析替换或新增的 item。
+        keep = len(rec["list"]) - len(rec["add"]) if key == previous_key else 0
+        while retained and retained[-1][0] >= keep:
+            retained.pop()
+        try:
+            for i, h in enumerate(rec["list"][keep:], keep):
+                for cid, text in _item_tool_outputs(key, reader.blobs[h]):
+                    retained.append((i, cid, text))
+        except KeyError:
+            previous_key = None
+            continue
+        previous_key = key
+        for _, call_id, text in retained:
+            outputs.setdefault(call_id, []).append((n, text))
     return outputs
 
 
@@ -716,9 +738,11 @@ def _orphan_end_ms(
     return start_ms
 
 
-def _turn_for(ts_ms: int, turns: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _turn_for(ts_ms: int, turns: list[dict[str, Any]], ordered_starts=None) -> dict[str, Any] | None:
     if not turns:
         return None
+    if ordered_starts is not None:
+        return turns[max(0, bisect_right(ordered_starts, ts_ms) - 1)]
     active = [
         turn
         for turn in turns
@@ -854,7 +878,15 @@ def _trace_sources(home: Path):
         yield agent_id, record, state, bool(record.get("archive_pending"))
 
 
-def build_view(home: Path) -> dict[str, Any]:
+def _trace_file_stamp(path: Path):
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def build_view(home: Path, *, line_cache: dict | None = None) -> dict[str, Any]:
     home = Path(home)
     generated_at = int(time.time() * 1000)
     sources = list(_trace_sources(home))
@@ -868,6 +900,9 @@ def build_view(home: Path) -> dict[str, Any]:
     turns_map: dict[str, Any] = {}
     messages_map: dict[str, Any] = {}
     steps_map: dict[str, list[dict[str, Any]]] = {}
+    if line_cache is not None:
+        for removed in line_cache.keys() - line_ids:
+            del line_cache[removed]
 
     for line_id, record, state, archived in sources:
         agent_id = line_id
@@ -886,9 +921,25 @@ def build_view(home: Path) -> dict[str, Any]:
             },
             "skills": [],
         }
+        running = not archived and agent_running(home, agent_id)
+        context_window = _context_window(home, state / "session")
+        stamp = None
+        if line_cache is not None:
+            # 运行中步骤的结束位置随当前时间移动，不能直接复用。
+            if not running and _ms(record.get("created_at")):
+                stamp = (record, context_window, *(_trace_file_stamp(path) for path in (
+                    state / "events.jsonl", state / "trace/requests.jsonl", state / "trace/blobs.jsonl")))
+                cached = line_cache.get(line_id)
+                if cached and cached[0] == stamp:
+                    _, line_map[line_id], steps_map[line_id], line_turns, line_messages = cached
+                    turns_map.update(line_turns)
+                    messages_map.update(line_messages)
+                    continue
+            line_cache.pop(line_id, None)
+        line_turns = {}
+        line_messages = {}
         events = cfg.read_jsonl(state / "events.jsonl")
         turns = parse_turns(events, agent_id)
-        session_root = state / "session"
         trace_path = state / "trace"
         reader: calltrace.Reader | None = None
         if trace_path.exists():
@@ -896,9 +947,13 @@ def build_view(home: Path) -> dict[str, Any]:
                 reader = calltrace.Reader(trace_path)
             except Exception:  # noqa: BLE001
                 reader = None
+                stamp = None
         if not turns and reader is not None and reader.requests:
             ordered = sorted(reader.requests)
-            first_ms = _ms(reader.requests[ordered[0]].get("ts")) or generated_at
+            first_ms = _ms(reader.requests[ordered[0]].get("ts"))
+            if not first_ms:
+                first_ms = generated_at
+                stamp = None
             last_ms = first_ms
             for n in ordered:
                 records_for_n = reader.responses.get(n) or []
@@ -917,23 +972,26 @@ def build_view(home: Path) -> dict[str, Any]:
                     "tool_ends": [],
                 }
             )
-        running = not archived and agent_running(home, agent_id)
         created_at = _ms(record.get("created_at")) or generated_at
         updated_at = created_at
         line_steps: list[dict[str, Any]] = []
-        context_window = _context_window(home, session_root)
         tool_outputs = _collect_tool_outputs(reader) if reader is not None else {}
         turn_last_ms: dict[str, int] = {}
 
         if reader is not None:
             used_events: dict[str, set[int]] = {}
+            starts = [t["start_ms"] for t in turns]
+            ordered_starts = starts if all(
+                starts[i] <= starts[i + 1] and turns[i]["end_ms"] is not None
+                and turns[i]["end_ms"] <= starts[i + 1] for i in range(len(starts) - 1)
+            ) else None
             request_numbers = sorted(reader.requests)
             latest_request = request_numbers[-1] if request_numbers else None
             for step_key, attempts in _step_groups(reader).items():
                 first_n, outcome_n = attempts[0], _step_attempt(reader, attempts)
                 first_rec, outcome_rec = reader.requests[first_n], reader.requests[outcome_n]
                 start_ms = _ms(first_rec.get("ts"))
-                turn = _turn_for(start_ms, turns)
+                turn = _turn_for(start_ms, turns, ordered_starts)
                 turn_id = turn["id"] if turn else f"{agent_id}:t0"
                 turn_number = turn["number"] if turn else 0
                 try:
@@ -1068,7 +1126,7 @@ def build_view(home: Path) -> dict[str, Any]:
                 updated_at = max(updated_at, turn["start_ms"])
             if turn.get("error"):
                 turn_obj["error"] = str(turn["error"])
-            turns_map[turn["id"]] = turn_obj
+            line_turns[turn["id"]] = turn_obj
 
             for index, item in enumerate(turn["inputs"]):
                 if not isinstance(item, dict):
@@ -1078,11 +1136,6 @@ def build_view(home: Path) -> dict[str, Any]:
                     continue
                 source = str(item.get("source") or "user")
                 created_ms = _ms(item.get("created_at")) or turn["start_ms"]
-                from_line = line_id
-                if source.startswith("agent:"):
-                    candidate = source[len("agent:"):]
-                    if candidate in line_ids and created_ms >= line_created_at.get(candidate, 0):
-                        from_line = candidate
                 message_id = str(item.get("id") or f"{turn['id']}:in:{index}")
                 params: dict[str, Any] = {
                     "source": source,
@@ -1098,10 +1151,10 @@ def build_view(home: Path) -> dict[str, Any]:
                     params["attachment"] = item["attachment"]
                 if item.get("expect") is not None:
                     params["expect"] = item["expect"]
-                messages_map[message_id] = {
+                line_messages[message_id] = {
                     "messageId": message_id,
                     "turnId": turn["id"],
-                    "fromLineId": from_line,
+                    "fromLineId": line_id,
                     "toLineId": line_id,
                     "role": "user",
                     "source": source,
@@ -1116,7 +1169,18 @@ def build_view(home: Path) -> dict[str, Any]:
                 }
 
         line_map[line_id]["updatedAt"] = max(updated_at, line_map[line_id]["createdAt"])
+        turns_map.update(line_turns)
+        messages_map.update(line_messages)
+        if line_cache is not None and stamp is not None:
+            line_cache[line_id] = stamp, line_map[line_id], line_steps, line_turns, line_messages
 
+    # 发送方可能刚被创建或归档。跨 Agent 连线只写入本次快照，不能污染缓存。
+    for mid, message in messages_map.items():
+        source = message["source"]
+        if source.startswith("agent:"):
+            candidate = source[len("agent:"):]
+            if candidate in line_ids and message["createdAt"] >= line_created_at[candidate]:
+                messages_map[mid] = {**message, "fromLineId": candidate}
     _attach_channel_sends(messages_map, steps_map)
     _attach_send_anchors(messages_map, steps_map)
     return {

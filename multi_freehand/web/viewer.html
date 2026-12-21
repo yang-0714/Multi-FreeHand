@@ -3338,6 +3338,54 @@ function renderAll(manual) {
 var gestureFrame = 0;
 var gestureSettle = 0;
 var traceRequest = null;
+var tracePages = [];
+var displayedTracePage = null;
+function coversTrace(page, domain) {
+  return page && domain && page.start <= domain.start && domain.end <= page.end;
+}
+function traceSyncUrl(path, query, version) {
+  return path + query + '&sync=1' + (version ? '&since=' + encodeURIComponent(version) : '');
+}
+function patchTraceRows(rows, patch) {
+  if (!patch) return rows;
+  var result = {...rows, ...patch.put};
+  patch.drop.forEach(function (id) { delete result[id]; });
+  return result;
+}
+function mergeTraceReply(reply, page, kind) {
+  if (!reply.delta) return reply;
+  if (!page || !reply.base || reply.base !== page[kind + 'Version']) throw new Error('Trace 窗口版本不匹配');
+  if (kind === 'snapshot') {
+    var next = {...page.snapshot.state};
+    Object.keys(reply.delta).forEach(function (key) { next[key] = patchTraceRows(next[key], reply.delta[key]); });
+    return {...reply, snapshot:{...reply.meta, state:next}};
+  }
+  var lines = Object.assign(Object.create(null), page.steps);
+  var changes = reply.delta.steps;
+  if (changes) {
+    var replaced = new Set(changes.drop.concat(Object.keys(changes.put)));
+    var touched = new Set();
+    Object.keys(lines).forEach(function (key) {
+      if (lines[key].some(function (s) { return replaced.has(s.id); })) {
+        lines[key] = lines[key].filter(function (s) { return !replaced.has(s.id); });
+        touched.add(key);
+      }
+    });
+    Object.values(changes.put).forEach(function (s) {
+      if (!touched.has(s.lineId)) {
+        lines[s.lineId] = (lines[s.lineId] || []).slice();
+        touched.add(s.lineId);
+      }
+      lines[s.lineId].push(s);
+    });
+    touched.forEach(function (k) { lines[k].sort(function (a,b) { return a.start-b.start || a.step-b.step; }); });
+  }
+  if (reply.delta.lines) {
+    Object.keys(reply.delta.lines.put).forEach(function (k) { if (!Object.hasOwn(lines,k)) lines[k]=[]; });
+    reply.delta.lines.drop.forEach(function (k) { delete lines[k]; });
+  }
+  return {...reply, lines:lines, errors:reply.meta.errors};
+}
 function renderFetchStatus() {
   $('fetchStatus').textContent = [
     !state.updating ? '更新已暂停' : (state.follow ? '自动更新 · 滑动窗口' : '自动取数 · 手动查看'),
@@ -3358,7 +3406,7 @@ function scheduleGestureRender() {
     if (state.dragging) return;
     renderTrace();
     saveHash();
-    load(true);
+    load(true, true);
   }, 180);
 }
 function flushGestureRender() {
@@ -3372,32 +3420,63 @@ function flushGestureRender() {
   }
   renderTrace();
   saveHash();
-  load(true);
+  load(true, true);
 }
 function traceQuery() {
   if (state.follow || !state.range) return '?minutes=' + state.minutes;
   // 概览和选区共用快照；缩窄选区时也保留概览两侧的活动标记。
   return '?start=' + Math.floor(state.domain.start) + '&end=' + Math.ceil(state.domain.end);
 }
-function load(manual) {
+function load(manual, gesture) {
   if (!state.updating && !manual) return;
   var query = traceQuery();
-  if (traceRequest && state.loading && traceRequest.query === query) return traceRequest.promise;
+  var domain = !state.follow && state.range ? state.domain : null;
+  if (domain && (gesture || !manual)) {
+    var now = Date.now();
+    var hit = tracePages.find(function (p) {
+      var ttl = domain.end < now - 60000 ? 60000 : 5000;
+      return coversTrace(p, domain) && now - p.saved < ttl;
+    });
+    if (hit) {
+      if (traceRequest && state.loading) traceRequest.controller.abort();
+      traceRequest = null;
+      state.loading = state.stepsLoading = false;
+      state.error = state.stepsError = null;
+      if (hit !== displayedTracePage) {
+        state.steps = hit.steps;
+        ingest(hit.snapshot, hit.at);
+        displayedTracePage = hit;
+        renderAll(manual);
+      }
+      renderFetchStatus();
+      return;
+    }
+  }
+  if (traceRequest && state.loading && (traceRequest.query === query || coversTrace(traceRequest.bounds, domain))) return traceRequest.promise;
   if (traceRequest) traceRequest.controller.abort();
-  var request = {query:query, controller:new AbortController(), snapshotReady:false};
+  // 只提交可视范围；预取和最新可用时间由 runtime 决定。
+  var bounds = domain ? {start:Math.floor(domain.start), end:Math.ceil(domain.end)} : null;
+  var request = {query:query, bounds:bounds, controller:new AbortController(), snapshotReady:false};
   traceRequest = request;
   state.loading = true;
   state.stepsLoading = true;
   state.error = state.stepsError = null;
   renderFetchStatus();
-  function current() { return traceRequest === request && query === traceQuery(); }
+  function current() { return traceRequest === request && (bounds ? !state.follow && coversTrace(bounds, state.domain) : query === traceQuery()); }
+  var basePage = displayedTracePage || tracePages[0];
   var options = {cache:'no-store', signal:request.controller.signal};
-  var snapshotRequest = instanceFetch('api/snapshot' + query, options).then(function (response) {
+  var snapshotRequest = instanceFetch(traceSyncUrl('api/snapshot', query, basePage && basePage.snapshotVersion), options).then(function (response) {
     if (!response.ok) throw new Error('HTTP ' + response.status);
     return response.json();
   }).then(function (payload) {
     if (!current()) return;
+    payload = mergeTraceReply(payload, basePage, 'snapshot');
+    request.snapshotVersion = payload.version;
     request.snapshotReady = true;
+    request.snapshot = payload.snapshot;
+    request.at = payload.generatedAt;
+    request.snapshotWindow = payload.window;
+    displayedTracePage = null;
     state.steps = request.steps || {};
     ingest(payload.snapshot, payload.generatedAt);
     renderAll(manual);
@@ -3418,13 +3497,16 @@ function load(manual) {
       renderAll(manual || restoring);
     }
   }
-  var stepsRequest = instanceFetch('api/steps' + query, options).then(function (response) {
+  var stepsRequest = instanceFetch(traceSyncUrl('api/steps', query, basePage && basePage.stepsVersion), options).then(function (response) {
     if (!response.ok) throw new Error('HTTP ' + response.status);
     return response.json();
   }).then(function (steps) {
     if (!current()) return;
+    steps = mergeTraceReply(steps, basePage, 'steps');
+    request.stepsVersion = steps.version;
     if (steps && steps.lines) {
       request.steps = steps.lines;
+      request.stepsWindow = steps.window;
       state.stepsError = steps.errors && Object.keys(steps.errors).length ? '模型日志读取失败' : null;
     } else {
       request.steps = {};
@@ -3436,6 +3518,17 @@ function load(manual) {
   request.promise = Promise.all([snapshotRequest, stepsRequest]).finally(function () {
     if (traceRequest !== request) return;
     state.loading = false;
+    if (current() && request.snapshotReady && request.steps && !state.stepsError && request.snapshotWindow && request.stepsWindow) {
+      var start = Math.max(request.snapshotWindow.start, request.stepsWindow.start);
+      var end = Math.min(request.snapshotWindow.end, request.stepsWindow.end);
+      if (Number.isFinite(start) && Number.isFinite(end) && start < end) {
+        displayedTracePage = {start:start, end:end, saved:Date.now(), snapshot:request.snapshot, steps:request.steps, at:request.at,
+          snapshotVersion:request.snapshotVersion, stepsVersion:request.stepsVersion};
+        tracePages = [displayedTracePage].concat(tracePages.filter(function (p) {
+          return !coversTrace(displayedTracePage, p);
+        })).slice(0, 4);
+      }
+    }
     if (current()) renderFetchStatus();
   });
   return request.promise;
