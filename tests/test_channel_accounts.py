@@ -102,12 +102,12 @@ class ChannelStoreTests(unittest.TestCase):
     def test_inventory_defaults_and_credential_store(self) -> None:
         inventory = channels.channel_inventory(self.home)
         by_id = {item["id"]: item for item in inventory}
-        self.assertEqual(set(by_id), {"lark", "qq", "bili", "tieba", "github"})
+        self.assertEqual(set(by_id), {"lark", "qq", "bili", "tieba", "github", "boss-job"})
         lark = by_id["lark"]
         self.assertEqual(lark["label"], "飞书")
         self.assertEqual(lark["create"]["url"], "https://open.feishu.cn/app")
         self.assertEqual([field["key"] for field in lark["fields"]], ["appId", "appSecret", "verificationToken"])
-        for channel_id in ("lark", "qq", "bili", "tieba", "github"):
+        for channel_id in ("lark", "qq", "bili", "tieba", "github", "boss-job"):
             self.assertEqual(by_id[channel_id]["accounts"], [])
         self.assertEqual(by_id["bili"].get("login"), "qr")
         self.assertEqual(by_id["tieba"].get("login"), "qr")
@@ -455,8 +455,8 @@ class ChannelViewerApiTests(unittest.TestCase):
         self.assertEqual(plugins_by_id["lark"]["relative"], "external/lark")
         self.assertEqual(plugins_by_id["memory"]["relative"], "internal/memory")
         channels_by_id = {item["id"]: item for item in workbench["channels"]}
-        self.assertEqual(set(channels_by_id), {"lark", "qq", "bili", "tieba", "github"})
-        for channel_id in ("lark", "qq", "bili", "tieba", "github"):
+        self.assertEqual(set(channels_by_id), {"lark", "qq", "bili", "tieba", "github", "boss-job"})
+        for channel_id in ("lark", "qq", "bili", "tieba", "github", "boss-job"):
             self.assertEqual(channels_by_id[channel_id]["accounts"], [])
 
         self.request("/api/channels/lark/accounts", "POST", {"account": "work", "title": "工作"})

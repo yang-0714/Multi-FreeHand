@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "title": "Boss直聘本地只读 provider",
+  "default": {"accounts": {}},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "title": "会话标题"},
+          "providerCommand": {
+            "type": "array",
+            "title": "本地 provider 命令（绝对路径）",
+            "items": {"type": "string", "minLength": 1},
+            "minItems": 1
+          },
+          "providerTimeoutMs": {
+            "type": "integer", "minimum": 100, "maximum": 60000,
+            "default": 10000
+          },
+          "poll": {
+            "type": "object",
+            "properties": {
+              "enabled": {"type": "boolean", "default": false},
+              "intervalMs": {"type": "number", "minimum": 500, "maximum": 86400000, "default": 60000}
+            }
+          }
+        }
+      }
+    }
+  }
+}
