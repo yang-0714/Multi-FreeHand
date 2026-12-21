@@ -64,7 +64,10 @@ def launch(root: Path, *, port: int | None = None) -> dict:
     existing = runtime.status() == "running"
     if not existing:
         prepare(root)
-        runtime.start(detached=True)
+        # Scope ABox's quiet-login flags to this runtime and its child shells.
+        runtime.start(detached=True, env={
+            **os.environ, "ABOX_INIT": "1", "ABOX_NO_UPDATE_CHECK": "1",
+        })
     health = runtime._health()
     info = {"pid": health["pid"], "home": str(runtime.home), "runtime": runtime.url,
             "runtimeState": "running"}

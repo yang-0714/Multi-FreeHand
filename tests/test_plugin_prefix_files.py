@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from multi_freehand.runtime import config as cfg, plugin_registry, plugins, prompts
+from multi_freehand.runtime import config as cfg, plugin_registry, plugins, prompts, services
 
 
 class PluginPrefixFilesTests(unittest.TestCase):
@@ -26,13 +26,13 @@ class PluginPrefixFilesTests(unittest.TestCase):
         self.chat = {"id": "chat-local-a", "kind": "chat", "channel": "local", "account": "a"}
         self.task = {"id": "task-a", "kind": "task"}
 
-    def test_shared_live_files_order_scope_and_hash_only_receipts(self):
+    def test_shared_live_files_order_and_scope(self):
         chat_file = self.shared_directory / "CHAT_PREFIX.md"
         chat_file.write_text("  SHARED CHAT STATE\n")
         (self.directory / "TASK_PREFIX.md").write_text("SHARED TASK STATE\n")
         cfg.write_text(cfg.agent_file(self.home, self.chat["id"]), "PRIVATE NOTES")
         with mock.patch.object(plugins.subprocess, "run", side_effect=AssertionError("must not execute hooks")):
-            text, receipts = prompts.turn_prefix_details(self.home, self.chat)
+            text = prompts.turn_prefix(self.home, self.chat)
             other = prompts.turn_prefix(self.home, {**self.chat, "id": "chat-local-b"})
             task = prompts.turn_prefix(self.home, self.task)
         self.assertLess(text.index("## Other Chats"), text.index("SHARED CHAT STATE"))
@@ -43,23 +43,20 @@ class PluginPrefixFilesTests(unittest.TestCase):
         self.assertNotIn("SHARED TASK STATE", text)
         self.assertNotIn("SHARED TASK STATE", task)
         self.assertNotIn("SHARED CHAT STATE", task)
-        self.assertNotIn("SHARED", json.dumps(receipts))
-        self.assertEqual(receipts[0]["sourceRevisionSha256"], hashlib.sha256(chat_file.read_bytes()).hexdigest())
         chat_file.write_text("NEW STATE")
         self.assertIn("NEW STATE", prompts.turn_prefix(self.home, self.chat))
         self.assertNotIn("LEGACY", text)
         self.assertIsNone(plugin_registry.get_plugin(self.home, "probe").get("chatTurnPrefix"))
 
-    def test_task_does_not_consult_plugins_or_emit_plugin_receipts(self):
+    def test_task_does_not_consult_plugins(self):
         cfg.write_text(cfg.agent_file(self.home, self.task["id"]), "TASK NOTES")
-        with mock.patch.object(plugins, "turn_prefix_contribution_receipts",
+        with mock.patch.object(plugins, "turn_prefix_contributions",
                                side_effect=AssertionError("Task must not load plugins")):
-            text, receipts = prompts.turn_prefix_details(self.home, self.task)
+            text = prompts.turn_prefix(self.home, self.task)
         self.assertEqual(text, prompts.TASK_ROLE.format(id=self.task["id"]) + "\n\n## Your AGENT.md\n\nTASK NOTES\n")
-        self.assertEqual(receipts, [])
         with mock.patch.object(plugin_registry, "list_plugins",
                                side_effect=AssertionError("Task must not discover plugins")):
-            self.assertEqual(plugins.turn_prefix_contribution_receipts(self.home, self.task, "task"), ([], []))
+            self.assertEqual(plugins.turn_prefix_contributions(self.home, self.task, "task"), [])
 
     def test_loaded_file_lengths_match_actual_prefix_content_and_scope(self):
         shared = self.shared_directory / "CHAT_PREFIX.md"
@@ -67,15 +64,14 @@ class PluginPrefixFilesTests(unittest.TestCase):
         own = cfg.agent_file(self.home, self.chat["id"])
         cfg.write_text(own, "a" * 2048)
         loaded = {}
-        text, receipts = prompts.turn_prefix_details(self.home, self.chat, loaded_files=loaded)
+        text = prompts.turn_prefix(self.home, self.chat, loaded_files=loaded)
         self.assertIn("字" * 2049, text)
         self.assertEqual(loaded, {shared: 2049, own: 2048})
-        self.assertNotIn(str(shared), json.dumps(receipts))
         # Task checks only its own notes, regardless of shared file lengths.
         task_own = cfg.agent_file(self.home, self.task["id"])
         cfg.write_text(task_own, "t" * 2050)
         loaded = {}
-        prompts.turn_prefix_details(self.home, self.task, loaded_files=loaded)
+        prompts.turn_prefix(self.home, self.task, loaded_files=loaded)
         self.assertEqual(loaded, {task_own: 2050})
 
     def test_unloaded_files_are_excluded_from_length_checks(self):
@@ -85,7 +81,7 @@ class PluginPrefixFilesTests(unittest.TestCase):
                 if content is not None:
                     shared.write_bytes(content)
                 loaded = {}
-                prompts.turn_prefix_details(self.home, self.chat, loaded_files=loaded)
+                prompts.turn_prefix(self.home, self.chat, loaded_files=loaded)
                 self.assertEqual(loaded, {})
         shared.write_text("x" * 5000)
         plugin_registry.set_plugin_enabled(self.home, "probe", False)
@@ -93,7 +89,7 @@ class PluginPrefixFilesTests(unittest.TestCase):
                        {"kind": "external", "cli": ["unused"]})
         cfg.write_text(self.home / "shared/plugins/extra/CHAT_PREFIX.md", "x" * 5000)
         loaded = {}
-        prompts.turn_prefix_details(self.home, self.chat, loaded_files=loaded)
+        prompts.turn_prefix(self.home, self.chat, loaded_files=loaded)
         self.assertEqual(loaded, {})
 
     def test_task_prefix_commands_are_rejected_and_existing_file_is_preserved(self):
@@ -105,24 +101,21 @@ class PluginPrefixFilesTests(unittest.TestCase):
                                 stdin_text=json.dumps({"expectedSha256": None, "content": "NEW"}))
         plugins.init_plugin(self.home, plugin_registry.get_plugin(self.home, "probe"))
         self.assertEqual(path.read_text(), "LEGACY USER NOTES")
-        text, receipts = prompts.turn_prefix_details(self.home, self.task)
+        text = prompts.turn_prefix(self.home, self.task)
         self.assertNotIn("LEGACY USER NOTES", text)
-        self.assertEqual(receipts, [])
 
     def test_missing_empty_disabled_external_and_invalid_files(self):
         for value in (None, b" \n"):
             if value is not None:
                 (self.shared_directory / "CHAT_PREFIX.md").write_bytes(value)
-            parts, receipts = plugins.turn_prefix_contribution_receipts(self.home, self.chat, "chat")
+            parts = plugins.turn_prefix_contributions(self.home, self.chat, "chat")
             self.assertEqual(parts, [])
-            self.assertEqual(receipts[0]["status"], "missing" if value is None else "empty")
         (self.shared_directory / "CHAT_PREFIX.md").write_bytes(b"\xffPRIVATE_ERROR")
-        parts, receipts = plugins.turn_prefix_contribution_receipts(self.home, self.chat, "chat")
-        self.assertEqual(receipts[0]["status"], "error")
+        parts = plugins.turn_prefix_contributions(self.home, self.chat, "chat")
         self.assertIn("plugin_context_unavailable", parts[0])
         self.assertNotIn("PRIVATE_ERROR", parts[0])
         plugin_registry.set_plugin_enabled(self.home, "probe", False)
-        self.assertEqual(plugins.turn_prefix_contribution_receipts(self.home, self.chat, "chat"), ([], []))
+        self.assertEqual(plugins.turn_prefix_contributions(self.home, self.chat, "chat"), [])
         external = self.home / "plugins/external/extra"
         cfg.write_json(external / "plugin.json", {"kind": "external", "cli": ["unused"]})
         (external / "CHAT_PREFIX.md").write_text("EXTERNAL")
@@ -158,10 +151,8 @@ class PluginPrefixFilesTests(unittest.TestCase):
             directory = self.home / "plugins/internal" / name
             cfg.write_json(directory / "plugin.json", {"kind": "internal", "cli": ["unused"]})
             cfg.write_text(self.home / "shared/plugins" / name / "CHAT_PREFIX.md", name)
-        parts, receipts = plugins.turn_prefix_contribution_receipts(self.home, self.chat, "chat")
+        parts = plugins.turn_prefix_contributions(self.home, self.chat, "chat")
         self.assertEqual(parts, ["a-first", "z-last"])
-        self.assertEqual([item["hookId"] for item in receipts],
-                         ["a-first.CHAT_PREFIX.md", "probe.CHAT_PREFIX.md", "z-last.CHAT_PREFIX.md"])
 
     def test_initialize_copies_plugin_template_only_when_file_is_missing(self):
         persona = self.home / "plugins/internal/persona"
@@ -193,6 +184,52 @@ class PluginPrefixFilesTests(unittest.TestCase):
         plugins.install_bundled(self.home)
         self.assertEqual(path.read_bytes(), template)
         self.assertEqual((self.home / "shared/plugins/memory/CHAT_PREFIX.md").read_text().strip(), "")
+
+    def run_web_once(self):
+        with mock.patch.object(services, "shutdown_event"), \
+                mock.patch.object(services, "RuntimeController") as controller, \
+                mock.patch.object(services.viewer, "start_viewer") as start_viewer, \
+                mock.patch.object(services, "print"), \
+                mock.patch.object(plugins, "_init_hook", side_effect=AssertionError("Web must not run hooks")), \
+                mock.patch.object(plugin_registry, "prepare_dependencies",
+                                  side_effect=AssertionError("Web must not install dependencies")):
+            controller.return_value.url = "http://127.0.0.1:4319"
+            controller.return_value.status.return_value = "stopped"
+            services.run_web(self.home, 8812, 4319)
+            start_viewer.assert_called_once()
+
+    def test_web_start_initializes_missing_shared_persona_from_template(self):
+        persona = self.home / "plugins/internal/persona"
+        cfg.write_json(persona / "plugin.json", {"kind": "internal", "cli": ["unused"]})
+        path = self.home / "shared/plugins/persona/CHAT_PREFIX.md"
+        self.run_web_once()
+        template = (plugins.BUNDLED_PLUGINS_ROOT / "internal/persona/CHAT_PREFIX.md").read_text()
+        self.assertEqual(path.read_text(), template)
+        self.assertIn("名字：小鱼", prompts.turn_prefix(self.home, self.chat))
+
+    def test_web_start_preserves_shared_edits_and_empty_files(self):
+        legacy = self.directory / "CHAT_PREFIX.md"
+        legacy.write_text("LEGACY PERSONA")
+        shared = self.shared_directory / "CHAT_PREFIX.md"
+        self.run_web_once()
+        self.assertEqual(shared.read_text(), "LEGACY PERSONA")
+        for text in ("USER EDIT", ""):
+            shared.write_text(text)
+            modified_at = shared.stat().st_mtime_ns
+            self.run_web_once()
+            self.assertEqual(shared.read_text(), text)
+            self.assertEqual(shared.stat().st_mtime_ns, modified_at)
+
+    def test_web_start_skips_disabled_and_external_plugin_templates(self):
+        for name, kind, enabled in (("disabled", "internal", False), ("external", "external", True)):
+            directory = self.home / "plugins" / kind / name
+            cfg.write_json(directory / "plugin.json", {
+                "kind": kind, "enabled": enabled, "cli": ["unused"],
+            })
+            cfg.write_text(directory / "CHAT_PREFIX.md", "DO NOT INITIALIZE")
+        self.run_web_once()
+        for name in ("disabled", "external", "probe"):
+            self.assertFalse((self.home / "shared/plugins" / name / "CHAT_PREFIX.md").exists())
 
     def test_template_updates_do_not_replace_agent_owned_content(self):
         root = self.home / "templates"

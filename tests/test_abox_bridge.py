@@ -24,6 +24,100 @@ def free_port():
         return sock.getsockname()[1]
 
 
+class LauncherShellTests(unittest.TestCase):
+    def test_start_passes_quiet_environment_without_changing_config(self):
+        from multi_freehand.runtime import config as cfg
+        from multi_freehand.runtime.agent import Agent
+
+        launch = runpy.run_path(str(REPO / "plugins/backend/abox/start.py"))["launch"]
+        for running in (False, True):
+            with self.subTest(running=running), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                home = root / "home"
+                (home / "plugins").mkdir(parents=True)
+                original = {
+                    "model": "keep-model",
+                    "workdir": str(home / "workspace"),
+                    "shell_environment_policy": {
+                        "exclude": ["PRIVATE_*"], "set": {"CUSTOM": "kept"},
+                    },
+                }
+                cfg.write_config(home, original)
+                original_bytes = cfg.config_path(home).read_bytes()
+                original_environment = dict(os.environ)
+                runtime = Mock(home=home, url="http://127.0.0.1:4318")
+                runtime.status.return_value = "running" if running else "stopped"
+                runtime._health.return_value = {"pid": 123}
+
+                def check_environment(*, detached, env):
+                    self.assertTrue(detached)
+                    self.assertEqual(cfg.config_path(home).read_bytes(), original_bytes)
+                    self.assertEqual(env, {**original_environment,
+                                          "ABOX_INIT": "1", "ABOX_NO_UPDATE_CHECK": "1"})
+
+                runtime.start.side_effect = check_environment
+                with patch.dict(launch.__globals__, controller=Mock(return_value=runtime)):
+                    result = launch(root)
+                    self.assertEqual(cfg.config_path(home).read_bytes(), original_bytes)
+                    self.assertEqual(dict(os.environ), original_environment)
+                    mtime = cfg.config_path(home).stat().st_mtime_ns
+                    runtime.status.return_value = "running"
+                    launch(root)
+                    self.assertEqual(cfg.config_path(home).stat().st_mtime_ns, mtime)
+                self.assertEqual(result["state"], "already-running" if running else "running")
+                if running:
+                    runtime.start.assert_not_called()
+                else:
+                    runtime.start.assert_called_once()
+                    session = home / "session"
+                    agent = Agent(session)
+                    cfg.ensure_session_config(home, session)
+                    agent.load_config()
+                    with patch.dict(os.environ, runtime.start.call_args.kwargs["env"], clear=True):
+                        output = agent.tool_bash({
+                            "command": 'printf "%s|%s|%s\\n" "$ABOX_INIT" "$ABOX_NO_UPDATE_CHECK" "$CUSTOM"; '
+                                       'printf command-warning >&2; exit 7',
+                        }, 1)
+                    self.assertIn("1|1|kept", output)
+                    self.assertIn("command-warning", output)
+                    self.assertIn("exit 7", output)
+
+    def test_start_does_not_create_persistent_shell_policy(self):
+        from multi_freehand.runtime import config as cfg
+
+        launch = runpy.run_path(str(REPO / "plugins/backend/abox/start.py"))["launch"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            home = root / "home"
+            (home / "plugins").mkdir(parents=True)
+            runtime = Mock(home=home, url="http://127.0.0.1:4318")
+            runtime.status.return_value = "stopped"
+            runtime._health.return_value = {"pid": 123}
+            with patch.dict(launch.__globals__, controller=Mock(return_value=runtime)):
+                launch(root)
+            saved = cfg.read_config(home)
+            self.assertEqual(saved["model_adapter"], "abox")
+            self.assertNotIn("shell_environment_policy", saved)
+            env = runtime.start.call_args.kwargs["env"]
+            self.assertEqual(env["ABOX_INIT"], "1")
+            self.assertEqual(env["ABOX_NO_UPDATE_CHECK"], "1")
+
+    def test_controller_passes_environment_only_to_spawned_process(self):
+        for env in (None, {"PATH": os.environ["PATH"], "ABOX_INIT": "1", "ABOX_NO_UPDATE_CHECK": "1"}):
+            with self.subTest(env=env), tempfile.TemporaryDirectory() as directory:
+                runtime = RuntimeController(Path(directory), 4318)
+                original = dict(os.environ)
+                with patch.object(runtime, "_health", side_effect=[None, {"ok": True}]), \
+                        patch("multi_freehand.runtime.instance.subprocess.Popen") as popen, \
+                        patch("multi_freehand.runtime.instance.threading.Thread"):
+                    if env is None:
+                        self.assertEqual(runtime.start(detached=True), "running")
+                    else:
+                        self.assertEqual(runtime.start(detached=True, env=env), "running")
+                self.assertEqual(popen.call_args.kwargs.get("env"), env)
+                self.assertEqual(dict(os.environ), original)
+
+
 class BridgePoolTests(unittest.TestCase):
     def setUp(self):
         self.backend = runpy.run_path(str(REPO / "plugins/backend/abox/backend.py"))

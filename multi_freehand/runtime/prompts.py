@@ -87,10 +87,10 @@ def agent_notes(home: Path, agent_id: str) -> str:
         return ""
 
 
-def turn_prefix_details(
+def turn_prefix(
     home: Path, record: dict[str, Any], *, loaded_files: dict[Path, int] | None = None,
-) -> tuple[str, list[dict[str, Any]]]:
-    """Build the prefix and hash-only receipts; optionally collect loaded file character counts."""
+) -> str:
+    """Per-agent context inserted at the start of each turn and folded when the turn ends."""
     home = Path(home)
     agent_id = str(record["id"])
     kind = record.get("kind")
@@ -106,9 +106,7 @@ def turn_prefix_details(
         raise ValueError(f"unknown agent kind: {kind!r}")
     if kind == "chat":
         parts.append(chats_section(home, agent_id))
-    receipts: list[dict[str, Any]] = []
-    if kind == "chat":
-        contributions, receipts = plugins.turn_prefix_contribution_receipts(
+        contributions = plugins.turn_prefix_contributions(
             home, record, "chat", loaded_files=loaded_files,
         )
         if contributions:
@@ -124,9 +122,4 @@ def turn_prefix_details(
         parts.append("## Your AGENT.md\n\n" + notes)
         if loaded_files is not None:
             loaded_files[cfg.agent_file(home, agent_id)] = len(notes)
-    return "\n\n".join(part for part in parts if part).rstrip() + "\n", receipts
-
-
-def turn_prefix(home: Path, record: dict[str, Any]) -> str:
-    """Per-agent context inserted at the start of each turn and folded when the turn ends."""
-    return turn_prefix_details(home, record)[0]
+    return "\n\n".join(part for part in parts if part).rstrip() + "\n"

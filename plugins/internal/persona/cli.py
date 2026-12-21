@@ -72,11 +72,25 @@ def safe_state_text(value: Any, limit: int = 500) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
-HELP_EXTRA = """Operation details:
+HELP_EXTRA = """Shared Markdown（Chat 共享状态）:
+  文件: <home>/shared/plugins/persona/CHAT_PREFIX.md；<home> 由 --home / MULTI_FREEHAND_HOME 指定，默认 .multi-freehand。
+  内容由 Agent 维护，可写当前人设和表达偏好；同一实例的所有 Chat 共享，只放适合跨 Chat 共享的信息。
+  插件启用时，Chat 每轮开始读取一次；修改在下一轮生效，进行中的 turn 保持原快照。Task 前缀不加载此文件。
+  下列业务操作维护 JSON 记录；revise、feel、promote 等操作之后，需要影响 Chat 人设时须显式编辑此文件。
+  初始化仅为缺失文件复制“小鱼”的初始人设模板；已有内容（含空文件）保留。
+  请保持精炼；载入内容超过 2,048 字符时会收到整理提醒，正文仍完整载入。
+
+  multi-freehand plugin persona prefix-read chat
+    返回 {"content":"当前完整内容","sha256":"当前版本"}；文件缺失时返回 {"content":"","sha256":null}。
+  multi-freehand plugin persona prefix-write chat < update.json
+    update.json: {"expectedSha256":"刚读到的 sha256","content":"完整的新 Markdown"}
+    仅在文件缺失时使用 expectedSha256: null；content: "" 清空文件，空文件仍有版本哈希。
+    写入带版本校验并原子替换，返回新 content 和 sha256；版本冲突时重新读取、合并后重试。
+  这两个命令由运行时统一提供，只支持 chat，通过 multi-freehand plugin 调用。
+  也可直接编辑文件；直接编辑不参与版本校验。共享文件与插件目录里的初始模板分开，日常维护应修改共享文件。
+
+Operation details:
   所有操作参数为一个 JSON 对象（也可用 "-" 从 stdin 读取）；结果为 stdout JSON，出错时 stderr 输出 error 并以 1 退出。
-  以下操作只维护 JSON 记录，不修改 Chat 共享 CHAT_PREFIX.md；Task 前缀不加载插件内容。
-  共享状态由运行时 prefix-read chat / prefix-write chat 读写；
-  prefix-write 从 stdin 读取 {"expectedSha256":"读到的版本，缺失为 null","content":"完整新内容"}。
 
   read
     args: {}；返回完整状态 {"profile": {...}, "feelings": [...]}。

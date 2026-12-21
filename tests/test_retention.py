@@ -118,7 +118,6 @@ class RetentionTests(unittest.TestCase):
         reader = calltrace.Reader(trace_dir)
         self.assertNotIn(numbers[0], reader.requests)
         self.assertIn(numbers[1], reader.requests)
-        self.assertTrue(reader.check(numbers[1]))
         self.assertEqual(reader.body(numbers[1])["input"], [old_item, recent_item])
         blobs = (trace_dir / "blobs.jsonl").read_text(encoding="utf-8")
         self.assertNotIn("OLD_OUTPUT", blobs)
@@ -200,7 +199,6 @@ class RetentionTests(unittest.TestCase):
         reader = calltrace.Reader(trace_dir)
         self.assertNotIn(numbers[0], reader.requests)
         self.assertIn(numbers[1], reader.requests)
-        self.assertTrue(reader.check(numbers[1]))
         self.assertEqual(report["archives"], 2)
         self.assertEqual(report["outputs"], 2)
 

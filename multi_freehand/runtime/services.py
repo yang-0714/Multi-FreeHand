@@ -10,7 +10,7 @@ import threading
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from . import credentials, viewer, plugin_registry
+from . import credentials, viewer, plugin_registry, plugin_prefix, plugins
 from .channel_workers import ChannelWorkerSupervisor
 from .control import control_server
 from .instance import RuntimeController
@@ -63,10 +63,15 @@ def run_runtime(home: Path, host: str, port: int, *, watch_web: bool = False) ->
 
 def run_web(home: Path, port: int, runtime_port: int, *, management_only: bool = False) -> None:
     home = home.resolve()
+    registered = plugin_registry.list_plugins(home)
+    # Shared state must also be ready when the workbench opens with runtime stopped.
+    for plugin in registered:
+        if plugin["kind"] == "internal" and plugin["enabled"]:
+            plugin_prefix.initialize(home, plugin, plugins.BUNDLED_PLUGINS_ROOT)
     controller = RuntimeController(home, runtime_port)
     with shutdown_event() as stopped:
         remote = not management_only and any(p['kind'] == 'backend' and p['enabled']
-                                             for p in plugin_registry.list_plugins(home))
+                                             for p in registered)
         state = "connecting" if remote else controller.status()
         with viewer.start_viewer(home, port, router=controller, instance=controller, management_only=management_only) as server:
             print(json.dumps({"web": f"http://127.0.0.1:{server.server_port}/", "runtime": controller.url, "instance": state}), flush=True)

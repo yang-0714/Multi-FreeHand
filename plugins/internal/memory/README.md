@@ -35,4 +35,4 @@ multi-freehand plugin memory find '{"kind":"promise","openOnly":true}'
 
 `share_practice {"memoryId":"…","action":"publish","practice":{"when":"…","action":"…","check":"…"}}` 保留为显式存档 API：本地编辑 Chat 可为已评审、来源有效的全局经验存一条工作检查。它不改写共享 Markdown，也不自动进入普通回话。旧 `chat_turn_prefix` 命令可以人工预览当前存档的三个字段、完整条件和编号；不输出源正文或私线数据。
 
-`share_practice {"memoryId":"…","action":"withdraw"}` 可撤回存档；重评、删除或来源到期会停止旧投影预览，无旧规则自动回退。相同发布重试保持原版本，撤回或换版后重发会生成新版本。手工写入 Markdown 的状态不受这些操作自动更新，需显式维护其有效期和适用范围。Markdown 的实际模型注入版本以请求回执中的文件哈希为准；真实使用和效果仍需核实产物与反馈。
+`share_practice {"memoryId":"…","action":"withdraw"}` 可撤回存档；重评、删除或来源到期会停止旧投影预览，无旧规则自动回退。相同发布重试保持原版本，撤回或换版后重发会生成新版本。手工写入 Markdown 的状态不受这些操作自动更新，需显式维护其有效期和适用范围。Markdown 的实际模型注入内容为本轮读取的当前共享文件；真实使用和效果仍需核实产物与反馈。

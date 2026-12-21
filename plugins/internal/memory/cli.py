@@ -3,9 +3,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import copy
-import json
 import math
 import re
 import sys
@@ -33,7 +31,24 @@ OPS = {
     "share_practice": "显式发布或撤回一条有当前全局来源的工作检查（不是人设试行）。",
     "forget": "删除一条可见记忆。",
 }
-HELP_EXTRA = """Operation details:
+HELP_EXTRA = """Shared Markdown（Chat 共享状态）:
+  文件: <home>/shared/plugins/memory/CHAT_PREFIX.md；<home> 由 --home / MULTI_FREEHAND_HOME 指定，默认 .multi-freehand。
+  内容由 Agent 维护，可写需要跨会话保留的简短状态；同一实例的所有 Chat 共享，只放适合跨 Chat 共享的信息。
+  插件启用时，Chat 每轮开始读取一次；修改在下一轮生效，进行中的 turn 保持原快照。Task 前缀不加载此文件。
+  下列业务操作维护 JSON 记录；需要影响共享 Markdown 时，须显式编辑此文件。
+  初始化仅为缺失文件复制模板；Memory 初始模板为空，已有内容（含空文件）保留。
+  请保持精炼；载入内容超过 2,048 字符时会收到整理提醒，正文仍完整载入。
+
+  multi-freehand plugin memory prefix-read chat
+    返回 {"content":"当前完整内容","sha256":"当前版本"}；文件缺失时返回 {"content":"","sha256":null}。
+  multi-freehand plugin memory prefix-write chat < update.json
+    update.json: {"expectedSha256":"刚读到的 sha256","content":"完整的新 Markdown"}
+    仅在文件缺失时使用 expectedSha256: null；content: "" 清空文件，空文件仍有版本哈希。
+    写入带版本校验并原子替换，返回新 content 和 sha256；版本冲突时重新读取、合并后重试。
+  这两个命令由运行时统一提供，只支持 chat，通过 multi-freehand plugin 调用。
+  也可直接编辑文件；直接编辑不参与版本校验。共享文件与插件目录里的初始模板分开，日常维护应修改共享文件。
+
+Operation details:
   所有操作参数为一个 JSON 对象（也可用 "-" 从 stdin 读取）；结果为 stdout JSON，出错时 stderr 输出 error 并以 1 退出。
   可见范围：当前 agent 的 line（由 MULTI_FREEHAND_AGENT 指定）和 global。
   plugins/internal/memory/state/config.json 支持 ttlDays（默认 7）和 promiseGraceDays（默认 3）；experience 不自动过期。
@@ -83,8 +98,6 @@ HELP_EXTRA = """Operation details:
     args: memoryId 必填
     returns: {"forgotten": memoryId}
 
-Chat 共享状态: prefix-read chat / prefix-write chat 由运行时提供；Task 前缀不加载插件内容。
-prefix-write 的 stdin JSON 为 {"expectedSha256":"读到的版本，缺失为 null","content":"完整新内容"}。
 事件查询: events（从 stdin 读取 {"agent": {...}}，返回可见事件元数据；不随 wake 自动投放）。
 运行时内部操作（非 agent 命令）: system。
 兼容操作: chat_turn_prefix（旧工作检查的显式预览，不自动注入）。"""
@@ -258,7 +271,7 @@ def valid_publication_id(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch(r"publication-[0-9a-f]{32}", value) is not None
 
 
-def current_shared_practice(state: dict[str, Any], ctx: c.Ctx) -> tuple[str, str, dict[str, str], str] | None:
+def current_shared_practice(state: dict[str, Any], ctx: c.Ctx) -> tuple[str, dict[str, str], str] | None:
     if ctx.agent_kind != "chat":
         return None
     prune(state, ctx.config)
@@ -278,24 +291,19 @@ def current_shared_practice(state: dict[str, Any], ctx: c.Ctx) -> tuple[str, str
         practice = checked_practice(shared.get("practice"))
     except ValueError:
         return None
-    identity = {"memoryId": mid, "reviewedAt": lesson["reviewedAt"], "boundary": boundary,
-                "evidence": lesson["evidence"], "practice": practice}
-    # Preserve pre-generation revisions until a genuine new publication.
+    # Old records without a publication id stay valid until a genuine new publication.
     # Do not silently treat a malformed new-format record as legacy.
-    if "publicationId" in shared:
-        if not valid_publication_id(shared["publicationId"]):
-            return None
-        identity["publicationId"] = shared["publicationId"]
-    revision = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    return mid, revision, practice, boundary
+    if "publicationId" in shared and not valid_publication_id(shared["publicationId"]):
+        return None
+    return mid, practice, boundary
 
 
-def render_shared_practice(selected: tuple[str, str, dict[str, str], str]) -> str:
-    mid, revision, practice, boundary = selected
+def render_shared_practice(selected: tuple[str, dict[str, str], str]) -> str:
+    mid, practice, boundary = selected
     return ("## 跨渠道工作检查（只在匹配场景使用，当前请求优先）\n"
             f"遇到：{practice['when']} → 下一句/步：{practice['action']}\n"
             f"自查：{practice['check']}；适用边界：{boundary}\n"
-            f"经验编号：{mid}。版本：{revision}。看到提醒不代表已应用或获认可；不要把本节当成用户的偏好。")
+            f"经验编号：{mid}。看到提醒不代表已应用或获认可；不要把本节当成用户的偏好。")
 
 
 def parse_due(args: dict[str, Any]) -> int | None:

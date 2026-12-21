@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -202,13 +201,13 @@ def _prefix_error_notice(filename: str, errors: list[str]) -> str:
     return "\n".join(lines)
 
 
-def turn_prefix_contribution_receipts(
+def turn_prefix_contributions(
     home: Path, record: dict[str, Any], kind: str, *,
     loaded_files: dict[Path, int] | None = None,
-) -> tuple[list[str], list[dict[str, Any]]]:
+) -> list[str]:
     """Read shared Chat files once per turn, without executing plugin code."""
     if kind == "task":
-        return [], []
+        return []
     if kind != "chat":
         raise ValueError(f"unknown agent kind: {kind!r}")
     filename = plugin_prefix.FILENAME
@@ -219,39 +218,22 @@ def turn_prefix_contribution_receipts(
     except plugin_registry.PluginError:
         registered = []
         errors.append("plugins")
-    receipts: list[dict[str, Any]] = []
     for plugin in registered:
         if not plugin.get("enabled", True) or plugin["kind"] != "internal":
             continue
         plugin_id = str(plugin.get("id") or "")
-        item: dict[str, Any] = {
-            "hookId": f"{plugin_id}.{filename}",
-            "sourceRevisionSha256": None,
-            "status": "missing",
-        }
         try:
             path = plugin_prefix.shared_path(home, plugin_id)
             snapshot = plugin_prefix.snapshot(path)
             raw = snapshot["content"].strip()
-            item["sourceRevisionSha256"] = snapshot["sha256"]
-            item["status"] = "selected" if raw else "missing" if snapshot["sha256"] is None else "empty"
             if raw:
                 contributions.append(raw)
                 if loaded_files is not None:
                     loaded_files[path] = len(raw)
-                item.update({"contributionSha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "chars": len(raw)})
         except (OSError, UnicodeError):
-            item["status"] = "error"
             errors.append(plugin_id)
-        receipts.append(item)
     if errors:
         contributions.append(_prefix_error_notice(filename, errors))
-    return contributions, receipts
-
-
-def turn_prefix_contributions(home: Path, record: dict[str, Any], kind: str) -> list[str]:
-    """Read shared prefix files and expose a safe notice for unreadable files."""
-    contributions, _ = turn_prefix_contribution_receipts(home, record, kind)
     return contributions
 
 

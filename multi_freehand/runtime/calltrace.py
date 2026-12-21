@@ -6,7 +6,7 @@ agent edits its context. Two files:
     blobs.jsonl      every distinct JSON value once, keyed by the sha256 of its JSON: {"h": ..., "v": ...}
     requests.jsonl   per attempt to call the model, a request line and then its outcome:
         {"n": 7, "kind": "request", "ts": ..., "turn": 5, "step": 3, "frame": h, "key": "input", "keep": 41,
-         "add": [h, ...], "items": 43, "hints": [h, ...], "inputs": [h, ...], "sha": ..., "bytes": ...}
+         "add": [h, ...], "items": 43, "hints": [h, ...], "inputs": [h, ...], "bytes": ...}
         {"n": 7, "kind": "response", "ts": ..., "ok": true, "latency_s": ..., "output": [h, ...], "usage": {...}}
         {"n": 8, "kind": "response", "ts": ..., "ok": false, "status": 429, "error": "<the whole error body>"}
                      per context edit, the hashes it removed, added (what the model wrote) and the list after it:
@@ -22,9 +22,8 @@ agent edits its context. Two files:
 A request is its frame (everything but the item list: model, instructions, tools, settings) with the item list put
 back under `key`; the list is the first `keep` items of the previous request's list followed by `add`. Retries and
 the usual append-only growth therefore cost a few hashes per call, and the transcript's items are stored once however
-often they are sent. `sha` is the sha256 of json.dumps(request), the bytes sent over HTTP, so rebuild() can be checked.
-`step` identifies one logical model call across retries; `hints` are the runtime-hint items and `inputs` the other
-input items injected for that step (`keep`/`add` are only storage compression).
+often they are sent. `step` identifies one logical model call across retries; `hints` are the runtime-hint items and
+`inputs` the other input items injected for that step (`keep`/`add` are only storage compression).
 
 Trace records are not injected into model requests; resumed sessions continue the same trace.
 """
@@ -120,7 +119,7 @@ class Trace:
             "n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
             "step": step if type(step) is int else self.n,
             "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
-            "keep": keep, "add": hs[keep:], "items": len(hs), "sha": _sha(raw), "bytes": len(raw),
+            "keep": keep, "add": hs[keep:], "items": len(hs), "bytes": len(raw),
             **({"cache_points": list(cache_points)} if cache_points else {}),
         }
         present = set(hs)
@@ -206,9 +205,6 @@ class Reader:
         frame = dict(self.blobs[rec["frame"]])
         frame[rec["key"]] = mark_cache_points([self.blobs[h] for h in rec["list"]], rec.get("cache_points"))
         return frame
-
-    def check(self, n: int) -> bool:
-        return _sha(json.dumps(self.body(n)).encode("utf-8")) == self.requests[n]["sha"]
 
     def output(self, n: int) -> list[Any] | None:
         for rec in self.responses.get(n, []):

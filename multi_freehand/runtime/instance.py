@@ -63,7 +63,7 @@ class RuntimeController:
     def status(self) -> str:
         return "running" if self._health() else "stopped"
 
-    def start(self, *, detached: bool = False) -> str:
+    def start(self, *, detached: bool = False, env: dict[str, str] | None = None) -> str:
         with self._transition():
             if self._closing:
                 raise RuntimeError("web is shutting down")
@@ -78,7 +78,7 @@ class RuntimeController:
                     [sys.executable, "-m", "multi_freehand", "--home", str(self.home), "serve",
                      "--port", str(self.port), *([] if detached else ["--watch-web"])],
                     stdin=subprocess.DEVNULL if detached else subprocess.PIPE,
-                    stdout=handle, stderr=handle, **fcntl.process_options(detached=detached),
+                    stdout=handle, stderr=handle, env=env, **fcntl.process_options(detached=detached),
                 )
             self._child = proc
             try:

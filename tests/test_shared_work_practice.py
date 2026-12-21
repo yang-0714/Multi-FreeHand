@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -100,23 +99,22 @@ class SharedWorkPracticeTests(unittest.TestCase):
             self.publish(lesson, practice={**self.practice, 'action':text}, error='single line')
         self.assertNotIn('跨渠道工作检查', self.prefix(EDITOR))
 
-    def test_identical_retry_keeps_version_but_republication_changes_it(self):
+    def test_identical_retry_keeps_publication_and_republish_creates_new_id(self):
         lesson, event = self.ready()
         self.review(lesson, event)
         original = self.publish(lesson)
-        first_prefix = self.preview()
+        first_preview = self.preview()
         self.assertEqual(self.publish(lesson), original)
-        self.assertEqual(self.preview(), first_prefix)
+        self.assertEqual(self.preview(), first_preview)
         self.cli('share_practice', {'memoryId': lesson, 'action': 'withdraw'})
         self.assertNotIn('跨渠道工作检查', self.preview())
         republished = self.publish(lesson)
         self.assertNotEqual(republished['publicationId'], original['publicationId'])
         self.assertEqual(self.publish(lesson), republished)
-        self.assertNotEqual(self.preview(), first_prefix)
         for text in (*self.practice.values(), 'WHOLE_BOUNDARY'):
             self.assertIn(text, self.preview())
 
-    def test_legacy_publication_keeps_revision_until_replaced(self):
+    def test_legacy_publication_remains_previewable_until_replaced(self):
         lesson, event = self.ready()
         self.review(lesson, event)
         self.publish(lesson)
@@ -124,16 +122,13 @@ class SharedWorkPracticeTests(unittest.TestCase):
         legacy = state['sharedPractice']
         legacy.pop('publicationId')
         self.state.write_text(json.dumps(state))
-        identity = {'memoryId': lesson, 'reviewedAt': legacy['reviewedAt'],
-                    'boundary': 'WHOLE_BOUNDARY', 'evidence': [event], 'practice': self.practice}
-        revision = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-        self.assertIn(revision, self.preview())
         self.assertEqual(self.publish(lesson), legacy)
-        self.assertIn(revision, self.preview())
+        for text in (*self.practice.values(), 'WHOLE_BOUNDARY', lesson):
+            self.assertIn(text, self.preview())
         replacement = self.publish(lesson, practice={**self.practice, 'action': 'NEW_ACTION'})
         self.assertIn('publicationId', replacement)
-        self.assertNotIn(revision, self.preview())
         self.assertIn('NEW_ACTION', self.preview())
+        self.assertNotIn(self.practice['action'], self.preview())
 
     def test_withdraw_rereview_and_expiring_source_stop_projection_without_fallback(self):
         a, e = self.ready()
