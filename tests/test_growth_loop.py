@@ -1161,68 +1161,37 @@ class GrowthLoopTests(unittest.TestCase):
         self.start(14,'mixed',extra=[{'source':'channel:local:default:viewer','id':'private'}])
         self.tool('audit_channel_tool_offers',{'olderFrames':True},error='local Router-only')
 
-    def test_one_concrete_pending_comparison_needs_the_actual_formal_prefix(self):
-        from multi_freehand.runtime import messages
+    def test_legacy_endings_work_does_not_assign_itself_or_mutate_state(self):
+        from hashlib import sha256
 
         now = time.time()
         baseline = self.artifact.with_name('growth-channel-endings-20261220.json')
-        baseline.write_text(json.dumps({'cutoffAt':now-25,'channels':{'local':{'latestCompleted':{
-            'workerTurn':4,'endedAt':now-30,'wholeTurnToolResults':0,'finalOutput':'text_no_tool_calls'}}}}))
-        self.event('turn_start',turn=5,ts=now-20,inputs=[{'id':'old','source':'plugin:router'}])
-        self.event('tool_end',tool='bash',ts=now-19)
-        self.event('turn_end',turn=5,ts=now-18,status='replied',summary='PRIVATE')
-        base = self.event_file.parent
-        journal = base/'session/log/journal.jsonl'
-        journal.parent.mkdir(parents=True)
-        cfg.append_jsonl(journal,{'kind':'model_call','turn':5,'request':5,'ts':now-19.5,'status':'completed'})
-        cfg.append_jsonl(journal,{'kind':'assistant','turn':5,'ts':now-19.4,'text':'PRIVATE'})
-        self.event('turn_start',turn=6,ts=now-10,inputs=[{'id':'register','source':'plugin:router'}])
-        cfg.running_path(self.home,LOCAL).write_text(json.dumps({'turn':6}))
-        armed = self.tool('arm_endings_comparison')
-        self.assertEqual(armed['status'],'ready')
-        self.assertEqual(armed,self.tool('arm_endings_comparison'))
-        args = {'workId':armed['workId']}
-        self.assertNotIn(armed['workId'],prompts.turn_prefix(self.home,self.record))
-        self.tool('finish_endings_comparison',args,error='No matching ready')
-        self.event('turn_end',turn=6,ts=now-9,status='replied')
-        trace = Trace(base/'trace')
-        inbound = {'source':SELF,'id':'follow','description':'完成已登记的渠道收尾对照','message':args}
-        fixture = {'source':'agent:task-42','id':'unrelated-done','message':{'done':True}}
-
-        def step(n, stamp, mix=None):
-            rows = [fixture,inbound]+([mix] if mix else [])
-            self.event('turn_start',turn=n,ts=stamp,inputs=rows)
-            cfg.running_path(self.home,LOCAL).write_text(json.dumps({'turn':n}))
-            applied = prompts.turn_prefix(self.home,self.record)
-            return applied, rows
-
-        pending, _ = step(7,now-7,mix={'source':'channel:local:default:viewer','id':'person'})
-        self.assertNotIn(armed['workId'],pending)
-        self.event('turn_end',turn=7,ts=now-6,status='replied')
-        pending,rows = step(6,now-5)
-        self.assertIn(armed['workId'],pending)
-        self.assertNotIn('PRIVATE',pending)
-        kept = baseline.read_bytes()
-        baseline.write_bytes(kept+b' ')
-        self.assertNotIn(armed['workId'],prompts.turn_prefix(self.home,self.record))
-        self.tool('finish_endings_comparison',args,error='No matching ready')
-        baseline.write_bytes(kept)
-        self.tool('finish_endings_comparison',args,error='Cannot verify')
-        user = [{'role':'user','content':messages.render_delivery_text({**r,'target':SELF})} for r in rows]
-        note = {'role':'developer','content':'[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)\n\n'+pending}
-        initial = trace.request({'messages':[note,*user]},'messages',7,step=7,inputs=user)
-        trace.response(initial,True,status='completed',output=[])
-        response = json.loads(trace.requests.read_text().splitlines()[-1])
-        cfg.append_jsonl(journal,{'kind':'model_call','turn':7,'request':initial,'ts':response['ts'],'status':'completed'})
-        done = self.tool('finish_endings_comparison',args)
-        self.assertEqual(done['status'],'completed')
-        self.assertEqual(done['verifiedIn']['request'],initial)
-        self.assertEqual(done['verifiedIn']['workerTurn'],6)
-        self.assertEqual(done['verifiedIn']['deliveryKey'],'unrelated-done')
-        self.assertEqual(done['verifiedIn']['workTriggerDeliveryKey'],'follow')
-        self.assertEqual(done['changes'][0]['classification'],'work_recorded')
-        self.assertEqual(done,self.tool('finish_endings_comparison',args))
-        self.assertNotIn(armed['workId'],prompts.turn_prefix(self.home,self.record))
+        baseline.write_text(json.dumps({'cutoffAt': now - 30, 'channels': {}}))
+        saved = self.plugin / 'state' / 'state.json'
+        saved.parent.mkdir(exist_ok=True)
+        work_id = 'work-' + '1' * 32
+        saved.write_text(json.dumps({'endingsWork': {
+            'status': 'ready', 'workId': work_id, 'sourceAt': now - 10, 'sourceTurn': 8,
+            'sourceKey': 'registered', 'expiresMs': int(now * 1000) + 60_000,
+            'baselineSha256': sha256(baseline.read_bytes()).hexdigest(),
+        }}))
+        before = saved.read_bytes()
+        self.event('turn_start', turn=8, ts=now - 10, inputs=[{'id': 'registered', 'source': 'plugin:router'}])
+        self.event('turn_end', turn=8, ts=now - 9, status='replied')
+        for n, source, description in [(9, 'plugin:router', 'budget high wake'),
+                                        (10, SELF, '完成已登记的渠道收尾对照')]:
+            self.event('turn_start', turn=n, ts=now + n - 12, inputs=[{
+                'id': f'after-{n}', 'source': source, 'description': description,
+                'message': {'workId': work_id},
+            }])
+            cfg.running_path(self.home, LOCAL).write_text(json.dumps({'turn': n}))
+            self.assertNotIn(work_id, prompts.turn_prefix(self.home, self.record))
+            self.assertEqual(saved.read_bytes(), before)
+            self.event('turn_end', turn=n, ts=now + n - 11.5, status='replied')
+        self.tool('arm_endings_comparison', error='unknown operation')
+        self.tool('finish_endings_comparison', {'workId': work_id}, error='unknown operation')
+        self.assertEqual(self.tool('inspect')['latestRouterTurn']['turn'], 9)
+        self.assertEqual(saved.read_bytes(), before)
 
     def test_shared_read_checks_real_request_and_never_uses_user_echo_as_prefix(self):
         watch = self.install_shared()

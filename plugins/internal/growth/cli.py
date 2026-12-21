@@ -22,7 +22,6 @@ import work
 import transfer
 import channel_reply
 import channel_feedback
-import work_item
 
 PDIR = Path(__file__).resolve().parent
 # The real pilot is local only. Other conversations do not inherit the pilot or its records.
@@ -53,8 +52,6 @@ OPS = {
     'channel_feedback_candidate': '仅飞书本渠道调度工作轮，找与已登记回复有关的后续原生引用；只提供定位，不判断评价。',
     'review_channel_feedback': '在飞书本渠道调度工作轮读原话后，只登记明确正负评语；引用后追问可用 skip。',
     'verify_shared_read': '在本渠道明确工作轮核对当前共享实践是否进入真实首请求，只返回版本和定位。',
-    'arm_endings_comparison': '在本地调度工作轮取新截面，登记一项可执行、限时的收尾对照。',
-    'finish_endings_comparison': '用实际工作前缀中的编号验证并完成两份截面的对照。',
     'audit_channel_endings': '限本地调度工作轮；对照六渠道在本轮开始前最近完整轮与最近调度轮的可核终止分类，仅返回运行元数据。',
     'audit_channel_tool_offers': '仅本地调度轮；核对原生首末请求的工具声明，只读；olderFrames:true 显式扩大 frame 尾窗。',
     'verify_ending': '用模型前缀提供的当前观测对照上一完整轮的终止证据。',
@@ -638,82 +635,6 @@ def projection(state: dict[str, Any], ctx: c.Ctx) -> str:
     return ''
 
 
-def endings_baseline(ctx):
-    blob = _small_file(ctx.home,ctx.home/'agents'/PILOT/'notes'/work.BASELINE)
-    return work.baseline(blob),work.signature(blob)
-
-
-def work_ready(ctx, state, start):
-    item = state.get('endingsWork')
-    trigger = work.trigger_key(item,start,inputs(start),f'agent:{PILOT}',is_router(start))
-    if not trigger:
-        return None
-    _, digest = endings_baseline(ctx)
-    if digest != item['baselineSha256']:
-        return None
-    # Require the source Router work to have really closed; do not bind by
-    # Worker counter alone (that counter can repeat across restarts).
-    rows = tail_rows(ctx.home/'states'/PILOT/'events.jsonl',f'agent:{PILOT}',
-                     kinds={'turn_start','turn_end'})
-    anchor = [i for i,r in enumerate(rows) if r.get('kind')=='turn_start' and r.get('ts')==item['sourceAt']
-              and r.get('turn')==item['sourceTurn'] and delivery_key(r)==item['sourceKey'] and is_router(r)]
-    if len(anchor)!=1 or len(rows)<=anchor[0]+1:
-        return None
-    end = rows[anchor[0]+1]
-    if (end.get('kind')!='turn_end' or end.get('turn')!=item['sourceTurn'] or end.get('status')!='replied'
-            or type(end.get('ts')) not in (int,float) or not item['sourceAt']<end['ts']<start['ts']):
-        return None
-    return item, trigger
-
-
-def endings_work(op, args, state, ctx):
-    if ctx.agent_id!=PILOT or ctx.agent_kind!='chat':
-        raise ValueError('Endings comparison is scoped to the local work pilot')
-    _, start = live(ctx)
-    item = state.get('endingsWork')
-    if op=='arm_endings_comparison':
-        if args or not is_router(start):
-            raise ValueError('Arm comparison requires a local Router-only work turn and no arguments')
-        before, digest = endings_baseline(ctx)
-        if before is None or type(start.get('ts')) not in (int,float) or not work.cutoff(before)<start['ts']:
-            raise ValueError('An earlier checked baseline is required')
-        if item and item.get('status')=='completed' and item.get('baselineSha256')==digest:
-            return {'status':'baseline_already_compared','workId':item['workId']}
-        if item and item.get('status')=='ready' and item.get('baselineSha256')==digest and item['expiresMs']>c.now_ms():
-            return {k:v for k,v in item.items() if k!='snapshot'}
-        snapshot = channel_endings(ctx,start)
-        if not work.compare(before,snapshot):
-            return {'status':'no_changed_runtime_evidence_at_cutoff'}
-        item = {'workId':c.uid('work'), 'status':'ready','sourceAt':start['ts'], 'sourceTurn':start['turn'],
-                'sourceKey':delivery_key(start), 'baselineSha256':digest,
-                'expiresMs':c.now_ms()+work.TTL_MS,'snapshot':snapshot}
-        state['endingsWork'] = item
-        return {k:v for k,v in item.items() if k!='snapshot'}
-    if set(args)!={'workId'} or not item or args['workId']!=item.get('workId'):
-        raise ValueError('Pass exactly the workId from the actual work prefix')
-    if (item['status']=='completed' and item['result']['verifiedIn']['deliveryKey']==delivery_key(start)
-            and item['result']['verifiedIn']['startedAt']==(start or {}).get('ts')):
-        return item['result']
-    ready = work_ready(ctx,state,start)
-    if ready is None:
-        raise ValueError('No matching ready comparison in this work turn')
-    _, trigger = ready
-    loc = work.prefix_proof(ctx.home/'states'/PILOT,start,inputs(start),item)
-    if not loc:
-        raise ValueError('Cannot verify the pending work in this turn first model request')
-    before,digest = endings_baseline(ctx)
-    if digest!=item['baselineSha256']:
-        raise ValueError('Checked baseline has changed')
-    changes = work.compare(before,item['snapshot'])
-    result = {'workId':item['workId'],'status':'completed','baselineSha256':digest,
-              'baselineAt':before['cutoffAt'],'cutoffAt':item['sourceAt'],'changes':changes,
-              'verifiedIn':{**loc,'workerTurn':start['turn'], 'deliveryKey':delivery_key(start), 'startedAt':start['ts']}}
-    result['verifiedIn']['workTriggerDeliveryKey'] = trigger
-    item.pop('snapshot')
-    item.update(status='completed',result=result)
-    return result
-
-
 def own_channel_binding(ctx):
     base = ctx.home/'states'/ctx.agent_id
     record = base/'record.json'
@@ -903,8 +824,6 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         return audit_channel_reply(ctx,args)
     if op in ('arm_adoption_transfer','verify_adoption_transfer'):
         return transfer_work(op,ctx,args,state)
-    if op in ('arm_endings_comparison','finish_endings_comparison'):
-        return endings_work(op,args,state,ctx)
     if op in ('audit_channel_endings','audit_channel_tool_offers'):
         if ctx.agent_id!=PILOT or ctx.agent_kind!='chat':
             raise ValueError('Audit is scoped to the local Router-only work turn')
@@ -1122,13 +1041,7 @@ def main() -> int:
         if ctx.agent_id == PILOT:
             with c.state_lock(PDIR):
                 state = c.load_state(PDIR, SEED)
-            _, start = live(ctx)
-            queued = work_ready(ctx,state,start)
             text = projection(state, ctx) or own_projection(ctx)
-            if queued:
-                item = work_item.from_endings(queued[0])
-                if item is not None:
-                    text = '\n\n'.join(x for x in (work_item.render(item), text) if x)
         else:
             text = own_projection(ctx)
         verdict = ending_projection(ctx)

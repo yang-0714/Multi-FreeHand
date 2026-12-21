@@ -40,9 +40,7 @@ from multi_freehand.runtime import (  # noqa: E402
     viewertrace,
     worker as runtime_worker,
 )
-from multi_freehand.runtime.router import (  # noqa: E402
-    ModelUsageTracker, Router, _last_budget_wake_stalled,
-)
+from multi_freehand.runtime.router import ModelUsageTracker, Router  # noqa: E402
 from multi_freehand.runtime.viewer import start_viewer
 
 SCRIPTS: dict[str, deque] = defaultdict(deque)
@@ -153,43 +151,6 @@ def events_of(home: Path, agent_id: str) -> list[dict]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
-class BudgetWakeDedupeTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.events = Path(self.tmp.name) / "events.jsonl"
-
-    def write(self, *rows):
-        self.events.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
-
-    def wake(self, turn=1, text="repeat"):
-        return {"kind": "turn_start", "turn": turn, "inputs": [{
-            "source": "plugin:router", "description": "budget high wake",
-            "message": {"text": text},
-        }]}
-
-    def test_only_repeated_completed_text_only_budget_wake_is_stalled(self):
-        self.write(self.wake(1), {"kind": "turn_end", "turn": 1, "status": "replied"},
-                   self.wake(2), {"kind": "turn_end", "turn": 2, "status": "replied"})
-        self.assertTrue(_last_budget_wake_stalled(self.events, "repeat"))
-
-        self.write(self.wake(1), {"kind": "turn_end", "turn": 1, "status": "replied"},
-                   self.wake(2), {"kind": "tool_end", "turn": 2},
-                   {"kind": "turn_end", "turn": 1, "status": "replied"})
-        self.assertFalse(_last_budget_wake_stalled(self.events, "repeat"))
-
-        self.write(self.wake(), {"kind": "turn_end", "turn": 1, "status": "replied"},
-                   {"kind": "turn_start", "turn": 2, "inputs": [{
-                       "source": "channel:local:default:viewer", "description": "inbound",
-                       "message": {"text": "new user input"},
-                   }]},
-                   {"kind": "turn_end", "turn": 2, "status": "replied"})
-        self.assertFalse(_last_budget_wake_stalled(self.events, "repeat"))
-
-        self.assertFalse(_last_budget_wake_stalled(self.events, "changed"))
-
 
 
 class MultiFreehandTests(unittest.TestCase):
@@ -6506,6 +6467,32 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(self.home, config)
         self.assertEqual(self.router.poll_once(now_ms=1_400_000), [])
         self.assertEqual(self.router.pending_agent_count(alpha["id"]), 0)
+
+    def test_router_text_can_end_without_a_second_model_call(self) -> None:
+        chat = self.create_chat("local", "idle")
+        agent_id = chat["id"]
+        record = cfg.read_agent_record(self.home, agent_id)
+        record["wake_prompt"] = "Decide whether there is anything worth doing."
+        cfg.write_agent_record(self.home, record)
+        config = cfg.read_config(self.home)
+        config["budget"] = {"enabled": True, "capYuan": 100, "thresholdYuan": 80,
+                            "intervalSeconds": 300, "target": f"agent:{agent_id}"}
+        cfg.write_config(self.home, config)
+        seen = []
+        start = int(time.time() * 1000) + 310_000
+        for offset in range(3):
+            push_script(agent_id, capture_step(seen, "Nothing new this time."),
+                        capture_step(seen, "Unexpected forced continuation."))
+            deliveries = self.router.poll_once(now_ms=start + offset * 301_000)
+            self.assertEqual([row["agent"] for row in deliveries], [agent_id])
+            self.wait(agent_id)
+            self.assertEqual(len(seen), offset + 1)
+            with SCRIPTS_LOCK:
+                self.assertEqual(len(SCRIPTS[agent_id]), 1)
+                SCRIPTS[agent_id].clear()
+        events = events_of(self.home, agent_id)
+        self.assertEqual([event["status"] for event in events if event["kind"] == "turn_end"], ["replied"] * 3)
+        self.assertFalse(any(event["kind"] in {"tool_end", "work_action_nudge"} for event in events))
 
     def test_router_budget_wake_uses_agent_custom_prompt(self) -> None:
         custom = self.create_chat("local", "custom", title="Custom prompt chat")
