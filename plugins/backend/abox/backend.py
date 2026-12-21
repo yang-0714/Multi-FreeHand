@@ -1,13 +1,127 @@
 """Forward instance requests through the locally authenticated ABox CLI."""
 import json
+import hashlib
+import http.client
 import re
+import secrets
+import shlex
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
+from urllib.request import getproxies, proxy_bypass
+
+
+class BridgeUnavailable(RuntimeError):
+    pass
+
+
+class Session:
+    def __init__(self, cli, box, repo, root, port, gateway, token_file):
+        self.token_file = token_file
+        self.gateway = gateway
+        self.key = secrets.token_hex(32)
+        self.idle = []
+        self.lock = threading.Lock()
+        self.closed = False
+        self.used = time.monotonic()
+        session_id = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(6))
+        # wsh 的会话命令可能可见，只把随机密钥的摘要放进命令。
+        command = shlex.join(["env", "PYTHONPATH=" + repo, "python3", "plugins/backend/abox/bridge.py",
+                              "--serve", root, str(port), hashlib.sha256(self.key.encode()).hexdigest()])
+        result = subprocess.run([cli, "exec", "-b", box, "--", "wsh", "new", "--type", "web",
+                                 "--cwd", repo, "--id-only", "--session", session_id,
+                                 "--title", "Multi-FreeHand bridge " + session_id, "-c", command],
+                                capture_output=True, text=True, timeout=30, check=True)
+        sid = result.stdout.strip()
+        if sid != session_id:
+            raise BridgeUnavailable("Invalid ABox bridge session")
+        self.prefix = gateway.path.removesuffix("/probe/ready") + "/" + sid
+        self.call("/ready", {}, 20)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            for conn in self.idle:
+                conn.close()
+            self.idle.clear()
+
+    def call(self, endpoint, payload, timeout, *, allow_redirect=True):
+        with self.lock:
+            conn = self.idle.pop() if self.idle else http.client.HTTPSConnection(
+                self.gateway.hostname, self.gateway.port, timeout=timeout)
+        try:
+            conn.timeout = timeout
+            if conn.sock:
+                conn.sock.settimeout(timeout)
+            conn.request("POST", self.prefix + endpoint, json.dumps({**payload, "sessionKey": self.key}).encode(), {
+                "Authorization": "Bearer " + self.token_file.read_text().strip(),
+                "Content-Type": "application/json",
+            })
+            response = conn.getresponse()
+            if allow_redirect and endpoint == "/ready" and response.status in (307, 308):
+                # 网关可能将 /box/ 规范化为 /namespace_box/；只在握手时接受同会话的相对路径。
+                location = response.getheader("Location", "")
+                suffix = self.prefix[self.prefix.rindex("/_p/"):] + "/ready"
+                if re.fullmatch(r"/[a-zA-Z0-9_.-]+" + re.escape(suffix), location):
+                    self.prefix = location.removesuffix("/ready")
+                    conn.close()
+                    return self.call("/ready", payload, timeout, allow_redirect=False)
+            if response.getheader("X-MFH-Bridge-Version") != "1" or response.status in (403, 503):
+                raise BridgeUnavailable(f"ABox bridge unavailable (HTTP {response.status})")
+            result = json.loads(response.read())
+            if response.status != 200:
+                raise ValueError(result.get("error", "ABox instance request failed"))
+            with self.lock:
+                if not self.closed and conn.sock and len(self.idle) < 4:
+                    self.idle.append(conn)
+                    conn = None
+            return result
+        except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+            raise BridgeUnavailable("ABox bridge connection interrupted") from exc
+        finally:
+            if conn is not None:
+                conn.close()
+
+
+_lock = threading.Lock()
+_current = _target = None
+
+
+def session_for(cli, box, repo, root, port):
+    global _current, _target
+    target = cli, box, repo, root, port
+    with _lock:
+        if _current and target == _target and time.monotonic() - _current.used < 150:
+            _current.used = time.monotonic()
+            return _current
+        if _current:
+            _current.close()
+            _current = None
+        token_file = Path.home() / ".abox" / "tokens" / box
+        if "/" not in box or not token_file.is_file():
+            return None
+        # 网关由已登录的 CLI 选择；凭证不发往其他主机。
+        route = "/_p/probe/ready"
+        cmd = subprocess.run([cli, "-b", box, "api", "GET", route, "--dry-run"],
+                             capture_output=True, text=True, timeout=10, check=True)
+        urls = re.findall(r"^GET (https://\S+)$", cmd.stdout, re.M)
+        if len(urls) != 1:
+            return None
+        gateway = urlsplit(urls[0])
+        if (not gateway.hostname or gateway.username or gateway.query or gateway.fragment
+                or not gateway.path.endswith(route)
+                or ((getproxies().get("https") or getproxies().get("all")) and not proxy_bypass(gateway.hostname))):
+            return None
+        _current = Session(*target, gateway, token_file)
+        _target = target
+        return _current
 
 
 def request(config, method, path, body):
+    global _current
     box = config.get("box", "")
     root = config.get("instanceRoot", "")
     repo = config.get("repoPath", "/root/Desktop/xiaoyu/Multi-FreeHand")
@@ -22,6 +136,22 @@ def request(config, method, path, body):
         raise ValueError("runtimePort must be an integer between 1 and 65535")
     cli = shutil.which("abox-cli") or str(Path.home() / ".local/bin/abox-cli")
     timeout = 1830 if urlsplit(path).path == "/api/instance/start" else 90
+    for attempt in range(2):
+        session = session_for(cli, box, repo, root, port)
+        if session is None:
+            break
+        try:
+            return session.call("/rpc", dict(method=method, path=path, body=body), timeout)
+        except BridgeUnavailable as exc:
+            with _lock:
+                if _current is session:
+                    session.close()
+                    _current = None
+            if method != "GET":
+                raise RuntimeError("Connection lost; request outcome unknown. Check state before retrying.") from exc
+            if attempt:
+                raise
+    # 未配置可复用的 HTTPS 登录态时沿用 CLI 的连接方式。
     args = [cli, "exec", "-b", box, "--cwd", repo, "--",
             "python3", "plugins/backend/abox/bridge.py"]
     payload = dict(root=str(PurePosixPath(root)), port=port, method=method, path=path, body=body)
