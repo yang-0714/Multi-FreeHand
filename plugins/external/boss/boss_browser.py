@@ -346,16 +346,16 @@ class BossClient:
                 if initial:
                     tab.call("Network.deleteCookies", {"name": "wt2", "url": ORIGIN})
                 tab.navigate(ORIGIN + LOGIN_PATH)
-                tab.evaluate("""(() => {
-                  const el = [...document.querySelectorAll('a, button, .login-switch, .switch-login')]
-                    .find(x => x.innerText.trim() === '扫码登录');
-                  if (el) el.click();
-                })()""")
                 box = tab.wait("""(() => {
-                  const el = [...document.querySelectorAll('.qrcode-box img, .qrcode-box canvas, .qrcode img, .qrcode canvas, .qr-code img, .qr-code canvas, .login-qrcode img, .login-qrcode canvas, .scan-code img')]
+                  const el = [...document.querySelectorAll('.qr-code-box img, .qr-code-box canvas, .qr-img-box img, .qr-img-box canvas, .qrcode-box img, .qrcode-box canvas, .qrcode img, .qrcode canvas, .qr-code img, .qr-code canvas, .login-qrcode img, .login-qrcode canvas, .scan-code img')]
                     .find(x => x.getBoundingClientRect().width > 60 && (!('complete' in x) || x.complete && x.naturalWidth));
-                  if (!el) return null;
-                  const r=el.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};
+                  if (el) {
+                    const r=el.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};
+                  }
+                  const sw = [...document.querySelectorAll('a, button, .login-switch, .switch-login, .switch-tip')]
+                    .find(x => x.innerText.trim().includes('扫码登录') && x.getBoundingClientRect().width > 0);
+                  if (sw) sw.click();
+                  return null;
                 })()""")
                 image = tab.call("Page.captureScreenshot", {"format": "png", "clip": box})["data"]
                 return {"key": key, "image": "data:image/png;base64," + image}
@@ -376,7 +376,8 @@ class BossClient:
                 self.login_file.chmod(0o600)
                 return {"status": "done", "name": result["name"]}
             status = tab.evaluate("""(() => {
-              const text = document.querySelector('.qrcode-box, .qr-code, .login-qrcode, .qrcode')?.innerText || '';
+              const text = [...document.querySelectorAll('.qr-code-box, .qr-img-box, .scan-app-wrapper, .qrcode-box, .qr-code, .login-qrcode, .qrcode')]
+                .map(x => x.innerText || '').join(' ');
               if (/已失效|已过期/.test(text)) return 'expired';
               if (/扫描成功|扫码成功|手机.*确认/.test(text)) return 'scanned';
               return 'pending';

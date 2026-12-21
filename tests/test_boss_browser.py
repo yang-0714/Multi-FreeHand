@@ -14,7 +14,11 @@ from tests.test_boss_job import boss
 FIXTURE = """
 <!doctype html><meta charset="utf-8">
 <div class="user-name">测试账号</div>
-<div class="qr-code"><canvas width="180" height="180"></canvas></div>
+<div class="login-view"></div>
+<div class="scan-app-wrapper">
+<div class="qr-code-box" style="display:none"><div class="qr-img-box"><canvas width="180" height="180"></canvas></div>
+<div class="qr-tip"></div></div>
+</div>
 <div class="user-list">
 <div class="friend-content" data-boss-id="b1" data-job-id="j1">同名HR</div>
 <div class="friend-content" data-boss-id="b2" data-job-id="j2">同名HR</div>
@@ -22,6 +26,15 @@ FIXTURE = """
 <div class="chat-conversation"><ul></ul><textarea id="chat-input"></textarea>
 <button class="btn-send">发送</button></div>
 <script>
+setTimeout(()=>{
+ const sw=document.createElement('div');
+ sw.className='switch-tip';sw.textContent='APP扫码登录';
+ sw.onclick=()=>{
+  document.querySelector('.qr-code-box').style.display='block';
+  sw.style.display='none';
+ };
+ document.querySelector('.login-view').append(sw);
+},150);
 const root=document.querySelector('.chat-conversation');
 window.sent=[];
 window.rows=[
@@ -122,6 +135,16 @@ class BossBrowserTests(unittest.TestCase):
         saved = boss.c.read_channel_credential(boss.PDIR, "a")
         self.assertEqual(saved["provider"], "browser-cdp-v1")
         self.assertNotIn("new-cookie", json.dumps(saved))
+
+    def test_qr_status_text_is_detected_in_current_qr_box(self):
+        started = self.client.login_start()
+        with self.client.session(login=True) as tab:
+            tab.evaluate("document.querySelector('.qr-tip').innerText='二维码已失效'")
+        self.assertEqual(self.client.login_poll(started["key"])["status"], "expired")
+        started = self.client.login_start()
+        with self.client.session(login=True) as tab:
+            tab.evaluate("document.querySelector('.qr-tip').innerText='扫描成功，请在手机端确认登录'")
+        self.assertEqual(self.client.login_poll(started["key"])["status"], "scanned")
 
     def test_inbox_thread_and_send_distinguish_same_name(self):
         self.assertEqual(self.login()["status"], "done")
