@@ -147,9 +147,8 @@ def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> d
     try:
         inbox = client.inbox(page)
     except c.HttpError as exc:
-        message = str(exc)
-        if exc.rejected and ("安全验证" in message or "code=36" in message or "拒绝会话列表请求" in message):
-            own["blocked"] = {"reason": _text(message, 240), "at": c.now_ms()}
+        if exc.rejected:
+            own["blocked"] = {"reason": _text(str(exc), 240), "at": c.now_ms()}
             _checkpoint(state)
             return {"paused": True, "blocked": True, "received": 0, "observed": 0,
                     "reason": own["blocked"]["reason"]}
@@ -787,7 +786,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
 
 
 def system(_state: dict[str, Any], _data: dict[str, Any], _ctx: c.Ctx) -> str:
-    return c.channel_system("multi-freehand plugin boss inbox/thread/send/sync; use inbox target dm:<bossId>:<jobId>, never names or indices; send supports text and idempotencyKey; unknown receipts must be checked before resume. preview/import remain reference-only snapshots. See help for login and delivery rules.")
+    return c.channel_system("multi-freehand plugin boss inbox/thread/send/sync; use inbox target dm:<bossId>:<jobId>, never names or indices; send supports text and idempotencyKey; unknown receipts must be checked before resume. preview/import remain reference-only snapshots. Read skills/boss-risk-control/SKILL.md before replying or handling verification. See help for login and delivery rules.")
 
 
 def main() -> int:

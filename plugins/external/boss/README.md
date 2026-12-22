@@ -28,6 +28,13 @@ Web 从 `plugin.json` 读取 `channel.login = "qr"` 和账号信息，**无需 B
 }
 ```
 
+## Agent Skill
+
+`skills/boss-risk-control/SKILL.md` 是随插件分发的防风控操作规范。创建或扫描绑定 Boss 的 Chat 时，
+`agentInit` 会把它复制到 `agents/<chat-id>/skills/boss-risk-control/SKILL.md`；已有文件保留用户编辑。
+Chat 的渠道提示也会指向该 skill。规范覆盖 code=36/安全验证处理、发送节奏与每日配额、会话身份与回执核对、
+敏感话题人工接管和专用浏览器资料隔离。
+
 Linux 自动查找 `google-chrome`、`chromium`、`chromium-browser`；macOS 支持标准
 Chrome/Chromium 安装位置。其他安装位置配置 `browserPath`。浏览器须以支持其沙箱的普通用户运行。
 无显示器服务器使用默认 `headless: true`。浏览器以普通桌面 Chrome 指纹启动（覆盖

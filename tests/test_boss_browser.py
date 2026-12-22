@@ -158,6 +158,14 @@ class BossBrowserTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "identity|会话"):
             self.client.send("missing", "j2", "不能发出")
 
+    def test_page_text_risk_signal_is_rejected(self):
+        self.assertEqual(self.login()["status"], "done")
+        with self.client.session() as tab:
+            tab.navigate(self.origin + self.browser.CHAT_PATH)
+            tab.evaluate("document.body.insertAdjacentHTML('beforeend', '<div id=\"risk\">操作过于频繁，请稍后再试</div>')")
+        with self.assertRaisesRegex(boss.c.HttpError, "人工验证|频率限制"):
+            self.client.inbox(1)
+
     def test_click_without_ack_is_unknown_and_never_clicked_twice(self):
         self.login()
         self.client.thread("b1", "j1")

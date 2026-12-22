@@ -283,6 +283,13 @@ class BossClient:
           if (visible(document.querySelector('.header-login-btn'))) return '登录态已失效';
           if ([...document.querySelectorAll('.geetest_panel, .verify-wrap, iframe[src*="captcha"]')].some(visible))
             return '平台要求人工验证，请在本账号浏览器完成验证';
+          let text = document.body ? document.body.innerText : '';
+          for (const selector of ['.chat-conversation', '.user-list']) {
+            const part = document.querySelector(selector);
+            if (part && part.innerText) text = text.replace(part.innerText, '');
+          }
+          if (/安全验证|请完成验证|验证身份|滑块验证|账号异常|操作过于频繁|行为异常|今日沟通.{0,8}上限|已达今日上限|沟通过多|次数已用完/.test(text))
+            return '平台要求人工验证或触发频率限制，请暂停自动操作并完成验证';
           return '';
         })()""")
         if problem:
