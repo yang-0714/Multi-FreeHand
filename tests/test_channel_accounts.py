@@ -93,7 +93,7 @@ class ChannelStoreTests(unittest.TestCase):
         self.assertEqual(channel["accounts"], [])
         self.assertEqual(plugin["config"], {})
 
-        path = self.home / "plugins" / "channel" / "qq" / "state" / "config.json"
+        path = self.home / "states" / "plugins" / "qq" / "config.json"
         path.write_text("{broken", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Invalid JSON"):
             plugin_registry.plugin_inventory(self.home)
@@ -130,7 +130,7 @@ class ChannelStoreTests(unittest.TestCase):
             {"appId": " cli_x ", "appSecret": "sec_x", "verificationToken": "verify_x"},
         )
         self.assertEqual(result, {"plugin": "lark", "account": "default", "configured": True})
-        credential_file = self.home / "plugins" / "channel" / "lark" / "state" / "accounts" / "default.json"
+        credential_file = self.home / "states" / "plugins" / "lark" / "accounts" / "default.json"
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(
             json.loads(credential_file.read_text(encoding="utf-8")),
@@ -192,7 +192,7 @@ class ChannelStoreTests(unittest.TestCase):
         channels.set_channel_credential(
             self.home, "lark", "work", {"appId": "cli_w", "appSecret": "sec_w"}
         )
-        credential_file = self.home / "plugins" / "channel" / "lark" / "state" / "accounts" / "work.json"
+        credential_file = self.home / "states" / "plugins" / "lark" / "accounts" / "work.json"
         self.assertTrue(credential_file.exists())
         self.assertEqual(
             channels.delete_channel_account(self.home, "lark", "work"),
@@ -206,7 +206,7 @@ class ChannelStoreTests(unittest.TestCase):
 
     def test_bili_credential_hint_and_bound_chat(self) -> None:
         channels.add_channel_account(self.home, "bili", "default")
-        credential_file = self.home / "plugins" / "channel" / "bili" / "state" / "accounts" / "default.json"
+        credential_file = self.home / "states" / "plugins" / "bili" / "accounts" / "default.json"
         credential_file.parent.mkdir(parents=True, exist_ok=True)
         credential_file.write_text(
             json.dumps({"sessdata": "sess", "dedeuserid": "12345"}),
@@ -251,7 +251,7 @@ class ChannelVerifyTests(unittest.TestCase):
         })
         self.addCleanup(server.close)
         cfg.write_json(
-            self.home / "plugins" / "channel" / "lark" / "state" / "config.json",
+            self.home / "states" / "plugins" / "lark" / "config.json",
             {"accounts": {"default": {"baseURL": f"{server.base}/lark"}}},
         )
         channels.set_channel_credential(
@@ -281,7 +281,7 @@ class ChannelVerifyTests(unittest.TestCase):
             "飞书:测试机器人",
         )
 
-        (self.home / "plugins" / "channel" / "lark" / "state" / "accounts" / "default.json").unlink()
+        (self.home / "states" / "plugins" / "lark" / "accounts" / "default.json").unlink()
         with self.assertRaisesRegex(ValueError, "Lark App ID is required"):
             channels.verify_channel_account(self.home, "lark", "default")
 
@@ -302,7 +302,7 @@ class ChannelVerifyTests(unittest.TestCase):
         })
         self.addCleanup(server.close)
         cfg.write_json(
-            self.home / "plugins" / "channel" / "qq" / "state" / "config.json",
+            self.home / "states" / "plugins" / "qq" / "config.json",
             {"accounts": {"default": {
                 "baseURL": f"{server.base}/qq",
                 "tokenURL": f"{server.base}/qq/token",
@@ -329,7 +329,7 @@ class ChannelVerifyTests(unittest.TestCase):
         server = MockServer({("GET", "/bili/nav"): nav})
         self.addCleanup(server.close)
         cfg.write_json(
-            self.home / "plugins" / "channel" / "bili" / "state" / "config.json",
+            self.home / "states" / "plugins" / "bili" / "config.json",
             {"accounts": {"default": {"navURL": f"{server.base}/bili/nav"}}},
         )
         channels.set_channel_credential(
@@ -376,7 +376,7 @@ class ChannelVerifyTests(unittest.TestCase):
         })
         self.addCleanup(server.close)
         cfg.write_json(
-            self.home / "plugins" / "channel" / "bili" / "state" / "config.json",
+            self.home / "states" / "plugins" / "bili" / "config.json",
             {"accounts": {"default": {
                 "passportURL": server.base,
                 "python": str(fake_python),
@@ -400,7 +400,7 @@ class ChannelVerifyTests(unittest.TestCase):
             channels.poll_channel_login(self.home, session),
             {"status": "done", "uid": "456"},
         )
-        credential_file = self.home / "plugins" / "channel" / "bili" / "state" / "accounts" / "default.json"
+        credential_file = self.home / "states" / "plugins" / "bili" / "accounts" / "default.json"
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
         self.assertEqual(stored["sessdata"], "sess%2Cx")
@@ -475,7 +475,7 @@ class ChannelViewerApiTests(unittest.TestCase):
             "/api/channels/lark/accounts/work/credential", "PUT",
             {"appId": "cli_work", "appSecret": "sec_work", "verificationToken": "verify"},
         )
-        credential_file = self.home / "plugins" / "channel" / "lark" / "state" / "accounts" / "work.json"
+        credential_file = self.home / "states" / "plugins" / "lark" / "accounts" / "work.json"
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         with urllib.request.urlopen(self.base + "/api/workbench", timeout=20) as response:
             raw = response.read().decode("utf-8")
@@ -659,7 +659,7 @@ class RuntimeCredentialReconcileTests(unittest.TestCase):
             encoding="utf-8",
         )
         cfg.write_json(
-            self.home / "plugins" / "channel" / "demo" / "state" / "config.json",
+            self.home / "states" / "plugins" / "demo" / "config.json",
             {"accounts": {"default": {"title": "演示"}}},
         )
         self.core_port = self._free_port()
@@ -766,7 +766,7 @@ class RuntimeCredentialReconcileTests(unittest.TestCase):
         self._wait(lambda: not self._alive(first), "old worker survived credential change")
         self.assertTrue(self._alive(second))
 
-        (self.home / "plugins" / "channel" / "demo" / "state" / "accounts" / "default.json").unlink()
+        (self.home / "states" / "plugins" / "demo" / "accounts" / "default.json").unlink()
         self._wait(
             lambda: "demo-default" not in self._channels() and not self._alive(second),
             "worker did not stop after credential was removed",

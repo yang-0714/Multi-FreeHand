@@ -3,15 +3,15 @@
 ## 依赖
 
 - Python 3.10+，且 `python3` 在 `PATH` 中；插件只使用 Python 标准库，网关 WebSocket 由仓库内置的 `plugins/_shared/ws.py` 实现，不需要额外 pip 包或外部 CLI。
-- 需要 QQ 开放平台机器人的 App ID 和 App Secret（通过 Web 账号弹窗配置，保存在插件的 `state/accounts/<account>.json`，权限 `0600`）。
+- 需要 QQ 开放平台机器人的 App ID 和 App Secret（通过 Web 账号弹窗配置，保存在 `<home>/states/plugins/qq/accounts/<account>.json`，权限 `0600`）。
 - 机器人需启用私聊/群聊能力，并订阅 `C2C_MESSAGE_CREATE`、`GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE` 等网关事件。
 - 需要网络访问 `https://bots.qq.com/app/getAppAccessToken` 和 `https://api.sgroup.qq.com`（可通过账号配置的 `tokenURL`、`baseURL` 修改）。
 
-插件通过 QQ 网关接收私聊和群聊消息，支持发送文本与媒体、查看群成员和撤回机器人消息。账号配置见 [config.schema.json](config.schema.json)，命令用法见 `multi-freehand plugin qq --help`。
+插件通过 QQ 网关接收私聊和群聊消息，支持发送文本与媒体、查看群成员和撤回机器人消息。账号配置见 [config.schema.json](config.schema.json)，操作说明与脚本见 `skills/qq/SKILL.md`（创建 Chat 时复制到 Chat 的 `skills/` 与 `scripts/`）。
 
 ## 普通消息投递
 
-编辑 QQ Chat 的 agent 文件夹（`AGENT.md` 同目录）下的 `delivery.md`。`agentInit` 准备 `agents/<id>/delivery.md`，供 Chat 编辑；`agentStateInit` 准备 `states/<id>/recent-sends.json`，供插件记录最近 24 小时联系过的发送者。文件是一张 Markdown 表格，三列依次是会话 peer、发送者和投递方式：群聊依次填 `group_openid`、发送者的 `member_openid`；私聊两列都填对方的 `user_openid`：
+编辑 QQ Chat 的 agent 文件夹（`current.md` 同目录）下的 `delivery.md`。核心在创建 Chat 时生成 `agents/<id>/delivery.md`（供 Chat 编辑）和 `states/<id>/recent-sends.json`（供插件记录最近 24 小时联系过的发送者）。`delivery.md` 是一张 Markdown 表格，三列依次是会话 peer、发送者和投递方式：群聊依次填 `group_openid`、发送者的 `member_openid`；私聊两列都填对方的 `user_openid`：
 
 ```markdown
 | peer | sender | mode |

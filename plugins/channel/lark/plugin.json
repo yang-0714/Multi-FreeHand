@@ -1,6 +1,5 @@
 {
   "storage": "../../_shared/storage.py",
-  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
   "kind": "external",
   "description": "Lark bot messages, reaction events, group chats, and inbound via lark-cli standard event long connection or native webhook; full capabilities through lark-cli.",
   "dependencies": [
@@ -10,22 +9,20 @@
       "command": "lark-cli"
     }
   ],
-  "cli": [
+  "runtime": [
     "python3",
-    "cli.py"
+    "runtime.py"
   ],
   "system": [
     "python3",
-    "cli.py",
+    "runtime.py",
     "system"
   ],
   "account": [
     "python3",
-    "cli.py",
+    "runtime.py",
     "_account"
   ],
-  "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
-  "agentInit": ["python3", "../../_shared/agent_init.py"],
   "bin": {
     "lark-cli": ["python3", "auth.py"]
   },

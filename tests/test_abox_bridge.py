@@ -34,7 +34,6 @@ class LauncherShellTests(unittest.TestCase):
             with self.subTest(running=running), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
                 home = root / "home"
-                (home / "plugins").mkdir(parents=True)
                 original = {
                     "model": "keep-model",
                     "workdir": str(home / "workspace"),
@@ -89,7 +88,6 @@ class LauncherShellTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             home = root / "home"
-            (home / "plugins").mkdir(parents=True)
             runtime = Mock(home=home, url="http://127.0.0.1:4318")
             runtime.status.return_value = "stopped"
             runtime._health.return_value = {"pid": 123}

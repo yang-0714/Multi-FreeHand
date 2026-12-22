@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('lark_event_plugin', REPO / 'plugins/channel/lark/cli.py')
+spec = importlib.util.spec_from_file_location('lark_event_plugin', REPO / 'plugins/channel/lark/runtime.py')
 lark = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lark)
 

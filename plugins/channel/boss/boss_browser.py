@@ -169,7 +169,7 @@ class BossClient:
         if not c.ACCOUNT_RE.fullmatch(account):
             raise ValueError("Invalid account identifier")
         self.pdir, self.account, self.config = pdir, account, config
-        self.directory = c.installed_dir(pdir) / "state" / "browser" / account
+        self.directory = c.plugin_state_dir(pdir) / "browser" / account
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.directory.chmod(0o700)
         self.profile = self.directory / "profile"

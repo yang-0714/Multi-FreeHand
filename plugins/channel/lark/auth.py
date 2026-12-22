@@ -42,7 +42,7 @@ def _resolve_real_cli(environ: dict[str, str]) -> str:
 
 
 def _channel_credential(home: Path, account: str) -> dict[str, object]:
-    path = home / "plugins" / "channel" / "lark" / "state" / "accounts" / f'{account}.json'
+    path = home / "states" / "plugins" / "lark" / "accounts" / f'{account}.json'
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
     except FileNotFoundError:
@@ -86,7 +86,7 @@ def account_command(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]
         return [_resolve_real_cli(env)], env
     if not isinstance(account, str) or not ACCOUNT_RE.fullmatch(account):
         raise ValueError('Invalid Lark account identifier')
-    config = json.loads((home / 'plugins/channel/lark/state/config.json').read_text(encoding="utf-8"))
+    config = json.loads((home / 'states/plugins/lark/config.json').read_text(encoding="utf-8"))
     settings = config.get('accounts', {}).get(account)
     if not isinstance(settings, dict):
         raise ValueError('Lark account is not configured; refusing to use a different default app')

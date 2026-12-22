@@ -5,7 +5,7 @@
 > 模型-> DNA，Harness ->驱干，Runtime Artifacts->灵魂。
 
 
-Multi-FreeHand 把 [FreeHand](https://github.com/microsoft/FreeHand) 的最小 Agent 循环扩展为多 Agent 协作系统。你可以在工作台或桌宠中通过内置的 Local 渠道聊天，也可以接入 GitHub、飞书等外部渠道。每个渠道账号有各自的 Chat Agent；遇到复杂请求时，Chat 可以用 `fork` 从指定模型 step 的上下文派生 Task Agent，再用 `message` 把任务交给它。每个 Agent 都有自己的 `transcript.json`、`AGENT.md` 和 `skills/`。
+Multi-FreeHand 把 [FreeHand](https://github.com/microsoft/FreeHand) 的最小 Agent 循环扩展为多 Agent 协作系统。你可以在工作台或桌宠中通过内置的 Local 渠道聊天，也可以接入 GitHub、飞书等外部渠道。每个渠道账号有各自的 Chat Agent；遇到复杂请求时，Chat 可以用 `fork` 从指定模型 step 的上下文派生 Task Agent，再用 `message` 把任务交给它。每个 Agent 都有自己的 `transcript.json`、`current.md` 和 `skills/`。
 
 **Chat 对接渠道，Task 承接复杂工作，Router 负责消息流转。**
 
@@ -44,7 +44,7 @@ py -m multi_freehand web
 
 数据目录由 `--home` 或 `MULTI_FREEHAND_HOME` 指定，默认是当前目录下的 `.multi-freehand`，三平台布局相同；路径包含空格时请加引号。Windows 使用原生文件锁和 Job Object 管理 runtime/渠道进程，runtime 退出时清理其子进程；从渠道启动的独立浏览器也属于该生命周期。Windows 的 `persistent` stdio MCP 配置使用每次连接单独启动的客户端；macOS/Linux 保留 Unix socket 常驻模式。
 
-已有实例的 `plugins/` 是独立副本，`init` 不覆盖其代码。迁移到 Windows 前应备份实例，把本仓库更新过的插件代码（包括 `plugins/_shared/platform_compat.py`）同步到实例；保留各插件的 `state/`、自定义修改和 `agents/shared/`。也可先用新的 `--home` 验证，避免旧版插件仍导入 Unix 专用模块。
+内置插件直接从仓库 `plugins/` 加载，`init` 不复制插件代码、也不创建 `<home>/plugins/`。插件配置、凭证和运行状态保存在实例的 `<home>/states/plugins/<plugin-id>/`；迁移到 Windows 时随仓库更新插件代码（包括 `plugins/_shared/platform_compat.py`），并保留实例的 `states/`、自定义插件和 `agents/shared/`。也可先用新的 `--home` 验证，避免旧版插件仍导入 Unix 专用模块。
 
 桌宠需要 Node.js/npm、Electron 和可用图形桌面；Boss 浏览器渠道需要 Chrome/Chromium（Windows 也可自动发现 Edge），或设置 `browserPath`。外部渠道还需要各自的 CLI、依赖和登录态，其上游工具的系统限制仍然适用。
 
@@ -79,7 +79,7 @@ Multi-FreeHand 不在核心运行时里预置任务流程，而是把 FreeHand �
 
 ### Task
 
-Task 由 Chat 在某个模型 step 的分支点创建，继承该分支点之前的对话快照；Chat 的 turn prefix 和本轮临时内容不会带入 Task。Task 拥有独立的会话、`skills/` 和 `AGENT.md`。
+Task 由 Chat 在某个模型 step 的分支点创建，继承该分支点之前的对话快照；Chat 的 turn prefix 和本轮临时内容不会带入 Task。Task 拥有独立的会话、`skills/` 和 `current.md`。
 
 Task 被创建后不会自动启动，直到收到 Chat 发来的消息。Task 通过 `message` 向委派者汇报里程碑、问题或最终结果；它不能再次 `fork`，角色指令要求它不要直接向用户渠道发消息。
 
@@ -94,8 +94,8 @@ Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、�
 
 ### 技能与笔记
 
-- 每个 Agent 的 `skills/<技能名>/SKILL.md` 可与附件放在一起。可创建多个技能，也可留空。
-- 动态笔记在 Agent 根目录的 `AGENT.md`，每轮重新读取并注入。删除 Agent 会一并删除 `agents/<id>/` 和 `states/<id>/`。
+- 每个 Agent 的 `skills/<技能名>/SKILL.md` 可与附件放在一起，采用 Agent Skills 标准格式：YAML front matter 至少包含 `name`（与目录同名）和 `description`，可选 `license`、`compatibility`、`metadata`、`allowed-tools`。可创建多个技能，也可留空。
+- 每个 Agent 创建时都会生成空的 `scripts/` 目录，用于存放可复用脚本。动态笔记在 Agent 根目录的 `current.md`，每轮重新读取并注入。删除 Agent 会一并删除 `agents/<id>/` 和 `states/<id>/`。
 - Chat 可主动整理自己已完成 Task 的笔记与技能，然后调用 `merge(task_id)`。Task 结束满 `task_archive_grace_hours`（默认 24 小时，即 1 天）时立即归档 record、事件和完整调用轨迹并删除 Task（包括 session）；不足该时间时先标记为待归档并返回 `pending`，Task 仍保留在可视化中，由 runtime 到期后自动归档，不需要 Agent 等待或再次调用。`merge` 不改写 Chat 上下文；有未投递消息或仍在运行时不可合并。已结束超过该时间且可合并的 Task 超过 32 个时，Chat 在模型调用前收到提示，优先整理最早结束的那个；不阻止 fork。
 
 ## 消息与上下文
@@ -127,17 +127,17 @@ Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、�
 
 每个 turn 开始时，框架会重建动态的 turn prefix，并加入本次投递的消息、`attachment` 和 `expect`。这些临时块在 turn 结束时折叠；harness note（例如压缩提示、前缀文件过长提示、Task 过多整理提醒、`expect` 提醒和状态行）也按临时内容处理。
 
-前缀长度检查覆盖本轮实际载入的每个文件，包括自己的 `AGENT.md` 和 Chat 载入的共享 Markdown。单文件去除首尾空白后超过 2,048 字符，每个模型 step 前通过 harness note 列出超长文件的路径与字符数，提醒精简；不截断正文。长度来自本轮加载快照，中途修改在下一轮重新检查；未载入的文件不检查，Task 只检查自己的 `AGENT.md`。
+前缀长度检查覆盖本轮实际载入的每个文件，包括自己的 `current.md` 和 Chat 载入的共享 Markdown。单文件去除首尾空白后超过 2,048 字符，每个模型 step 前通过 harness note 列出超长文件的路径与字符数，提醒精简；不截断正文。长度来自本轮加载快照，中途修改在下一轮重新检查；未载入的文件不检查，Task 只检查自己的 `current.md`。
 
-Chat 前缀顺序为：角色与当前渠道插件说明、Other Chats、共享 `agents/shared/current.md`、自己的 `AGENT.md`。Task 前缀只保留 Task 角色和自己的 `AGENT.md`。两者共用的系统提示词包含固定工作区说明和 MCP 服务说明（如有）。MCP 配置变更会更新系统提示词中的对应说明，不进入每轮前缀。共享文件为空或缺失时跳过；每轮读取不生成或重写文件。详见[共享状态协议](plugins/_shared/PREFIX_STATE.md)。
+Chat 前缀顺序为：角色与当前渠道插件说明、Other Chats、共享 `agents/shared/current.md`、自己的 `current.md`。Task 前缀只保留 Task 角色和自己的 `current.md`。两者共用的系统提示词包含固定工作区说明和 MCP 服务说明（如有）。MCP 配置变更会更新系统提示词中的对应说明，不进入每轮前缀。共享文件为空或缺失时跳过；每轮读取不生成或重写文件。
 
-共享短期状态放在 `agents/shared/current.md`，长期记忆放在 `agents/shared/memory/`，Agent 直接用 bash 读写，不再经过 internal plugin CLI 或结构化状态。初始化仅在 `agents/shared/current.md` 不存在时复制内置默认人设模板；已有内容即使为空也保持原样，此后由 Agent 自行修改维护。备份、迁移实例需包含 `agents/shared/`。
+共享短期状态放在 `agents/shared/current.md`（仅 Chat 每轮读取），长期记忆放在 `agents/shared/memory/`，共享技能和脚本分别放在 `agents/shared/skills/`、`agents/shared/scripts/`，Agent 直接用 bash 读写，不再经过 internal plugin CLI 或结构化状态。初始化仅在 `agents/shared/current.md` 不存在时复制内置默认人设模板；已有内容即使为空也保持原样，此后由 Agent 自行修改维护。备份、迁移实例需包含 `agents/shared/`。
 
 上下文压缩默认关闭。开启后按 `threshold_tokens` 或 `context_window - reserve_tokens` 触发摘要，保留最近约 `keep_recent_tokens`；即使关闭主动压缩，临近窗口也会兜底压缩，真实溢出时会强制压缩并重试。压缩前会移除当前 turn 的临时块，压缩后按原顺序恢复 turn prefix、仍有效的 `attachment` 和尚未满足的 `expect`，放在当前 turn 保留内容之前。
 
 ## 插件与渠道
 
-核心服务不依赖插件也能启动；插件提供可选扩展。`multi-freehand init` 会把仓库 `plugins/` 下的内置插件安装到 `<home>/plugins/`，插件配置保存在各自插件目录的 `state/config.json`（例如 `<home>/plugins/channel/lark/state/config.json`），也可以在 Web 工作台的 Plugins 页面编辑。修改插件或配置后，后续 turn 会使用新内容。
+核心服务不依赖插件也能启动；插件提供可选扩展。内置插件直接从仓库 `plugins/` 加载，实例不复制插件代码；自定义插件可放在仓库 `plugins/` 或 `<home>/plugins/`（存在时才扫描）。插件配置保存在 `<home>/states/plugins/<plugin-id>/config.json`（例如 `<home>/states/plugins/lark/config.json`），也可以在 Web 工作台的 Plugins 页面编辑；启用状态和依赖错误记录在 `<home>/runtime/plugins.json`。修改插件或配置后，后续 turn 会使用新内容。
 
 插件可在 `plugin.json` 的 `dependencies` 数组声明外部依赖：
 - `{"type": "python", "package": "包名与版本", "module": "导入模块名", "command": "可选命令"}`：`pip install -e .` 会读取仓库内置插件的 Python 依赖一并安装；启用插件时缺少该包也会通过当前 Python 的 `pip` 自动安装。
@@ -146,13 +146,13 @@ Chat 前缀顺序为：角色与当前渠道插件说明、Other Chats、共享 
 
 runtime 启动时会对所有已启用插件执行与手动启用相同的依赖检查。缺少可安装的依赖会先补装，再运行插件；失败只停用该插件，原因见工作台 Plugins，修正环境后可重新启用。只打开 Web 不会触发安装。
 
-各插件的具体能力、配置、CLI 和投递规则都维护在插件自己的 `README.md` 中：
+各插件的具体能力、配置、脚本和投递规则都维护在插件自己的 `README.md` 中：
 
 | 类型 | 插件文档 |
 | --- | --- |
 | 内置渠道 | Local 随 runtime 启用，供工作台和桌宠共用 |
 | 外部渠道 | [飞书](plugins/channel/lark/README.md)、[QQ](plugins/channel/qq/README.md)、[B 站](plugins/channel/bili/README.md)、[百度贴吧](plugins/channel/tieba/README.md)、[GitHub](plugins/channel/github/README.md) |
-| 共享状态 | `agents/shared/current.md` 保存每轮注入的短期共享状态，`agents/shared/memory/` 保存长期记忆；由 runtime 直接管理，无插件 CLI |
+| 共享状态 | `agents/shared/current.md` 保存仅 Chat 每轮注入的短期共享状态，`agents/shared/memory/` 保存长期记忆，`agents/shared/skills/` 和 `agents/shared/scripts/` 保存共享技能与脚本；由 runtime 直接管理，无插件 CLI |
 | 运行后端 | [ABox 连接与部署](plugins/backend/abox/README.md) |
 
 MCP Server 配置在 `<home>/config.json` 的 `mcp_servers` 中；它们不增加模型工具，而是通过 `multi-freehand mcp` 从 `bash` 调用：
@@ -204,7 +204,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 - `context_warning_percent` 默认 `50`，设为 `0` 关闭上下文占用提醒。
 - `task_archive_grace_hours` 默认 `24`（1 天），同时控制 Task 清理提醒的结束时间阈值和 `merge` 延迟归档的宽限时间；设为 `0` 时结束即可归档。
 - `budget` 控制高余额定期唤醒：只有目标 Chat 空闲且余额高于 `thresholdYuan` 时才发送唤醒消息；`enabled` 为布尔值，其余金额和秒数为数字。
-- wake 附件仅含预算和该 Agent 的自定义提示词，不自动读取或附带插件 events；Chat 每轮读取 `agents/shared/current.md`，长期记忆由 Agent 直接用 bash 读写 `agents/shared/memory/`。带 `events` 命令的外部插件仍可主动查询事件，`pluginEvents.retain` 控制每个插件保留条数（默认 10000）；旧 `perWake` 配置兼容忽略，不再维护事件已投放标记。详见[事件查询协议](plugins/_shared/EVENTS.md)。
+- wake 附件仅含预算和该 Agent 的自定义提示词，不自动读取或附带插件 events；Chat 每轮读取 `agents/shared/current.md`，长期记忆由 Agent 直接用 bash 读写 `agents/shared/memory/`。带 `events` 命令的外部插件仍可主动查询事件，`pluginEvents.retain` 控制每个插件保留条数（默认 10000）；旧 `perWake` 配置兼容忽略，不再维护事件已投放标记。
 - `retention` 控制自动清理：`trace_days` 保留模型调用 trace 和 `events.jsonl`（默认 14 天），`archive_days` 保留 `merged/` 归档（默认 14 天），`outputs_days` 保留工具完整输出（默认 7 天）；`max_home_gb` 是整个 home 目录的大小硬上限（默认 10GB），超过时依次清理最旧的合并归档、工具输出和调用轨迹。启动时和运行中每小时检查一次，Viewer 的 Runtime 设置可直接修改。
 - Viewer 的 Agent 设置可调整 `model`、`reasoningEffort`、`wakeEnabled` 和 `wakePrompt`。
 - 模型凭证可用 `api_key_env` 指向环境变量，或在 Web 工作台保存到 `<home>/runtime/credentials.json`（权限 `0600`）。
@@ -233,26 +233,32 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 ├── agents/
 │   ├── <agent-id>/
 │   │   ├── transcript.json     # Agent 可编辑的当前上下文
-│   │   ├── AGENT.md
-│   │   ├── skills/<技能名>/SKILL.md
-│   │   └── <插件>/              # agentInit 准备的可编辑内容
+│   │   ├── current.md          # 每个 Agent 的动态笔记
+│   │   ├── delivery.md         # Chat 的入站投递规则，核心创建 Chat 时生成
+│   │   ├── scripts/            # 可复用脚本，创建 Agent 时生成
+│   │   └── skills/<技能名>/SKILL.md
 │   └── shared/
 │       ├── current.md          # 所有 Chat 每轮读取的短期共享状态
-│       └── memory/             # Agent 用 bash 自由读写的长期记忆
-├── states/<agent-id>/          # 按维护职责分区，不限制 Agent 读写
-│   ├── record.json、events.jsonl、running
-│   ├── session/、trace/、merged/
-│   └── <插件>/                  # agentStateInit 准备的运行数据
-├── plugins/                    # 插件代码和各自的 state/
-├── runtime/                    # 实例队列、日志、Web 会话索引、模型凭证和预算
-└── workspace/
+│       ├── memory/             # Agent 用 bash 自由读写的长期记忆
+│       ├── scripts/            # 共享可复用脚本，初始化时生成
+│       └── skills/             # 共享技能，初始化时生成
+├── states/
+│   ├── <agent-id>/             # 按维护职责分区，不限制 Agent 读写
+│   │   ├── record.json、events.jsonl、running
+│   │   ├── recent-sends.json   # Chat 最近 24 小时联系过的发送者，核心创建 Chat 时生成
+│   │   ├── messages.jsonl      # 渠道入站原始消息归档（保留 24 小时）
+│   │   └── session/、trace/、merged/
+│   └── plugins/<plugin-id>/    # 插件配置、凭证、账号状态、浏览器资料等全局状态
+└── runtime/                    # 实例队列、日志、Web 会话索引、模型凭证和预算
 ```
 
-首次安装调用 `pluginInit`，启用和启动时也会调用。创建 Agent 或扫描已有 Agent 时，`agentInit` 收到 `agentDir`，`agentStateInit` 收到 `stateDir`；两者都收到 `agent_id` 和 `agent` 记录。hook 从 stdin 读 JSON，重复执行应保留已有内容。插件可在 manifest 用 `storage` 声明 Python 文件，导出 `exchange(plugin_dir, op, data)` 提供配置、凭证或发件箱操作。插件目录中的 `skills/` 保留在插件自己的目录内（`plugins/.../<plugin>/skills/`），供 Agent 读取。Web 和 runtime 不依赖插件内部的文件名。
+Agent 的 `bash` 工作目录固定为 `<home>` 本身，不通过配置修改。
+
+每个 Chat（包括 Local）创建时，核心自动补齐 `agents/<id>/delivery.md` 和 `states/<id>/recent-sends.json`，已存在的文件不覆盖；启动扫描已有 Chat 时也会补齐缺失文件。渠道 Chat 创建时，核心还会把对应渠道插件目录中的 `scripts/` 和 `skills/` 复制到 `agents/<id>/scripts/` 和 `skills/`，只复制不存在的文件、不覆盖已有内容；Local、Task 不复制，Chat 可以自由修改自己的副本，插件更新不会覆盖已有 Chat。渠道插件通过 manifest 的 `runtime` 命令供 runtime 内部调用 worker、登录和账号 hook，不再向 Agent 暴露插件 CLI；Agent 使用复制后的脚本和 skill。自定义插件仍可在 manifest 中声明 hook：启用或启动时调用 `pluginInit`，传入 `pluginDir` 和 `pluginStateDir`；创建或扫描 Agent 时调用 `agentInit` 和 `agentStateInit`，分别传入 `agentDir` 和 `stateDir`。hook 从 stdin 读 JSON，重复执行应保留已有内容。插件可在 manifest 用 `storage` 声明 Python 文件，导出 `exchange(state_dir, op, data)` 提供配置、凭证或发件箱操作，`state_dir` 为 `<home>/states/plugins/<plugin-id>/`。Web 和 runtime 不依赖插件内部的文件名。
 
 渠道插件收到的每条原始入站消息（包括投递结果为 `none` 的消息）都会归档到绑定 Chat 的 `states/<id>/messages.jsonl`，每行一条 JSON，字段为 `at`、`account`、`id`、`peer`、`sender`、`scope`、`delivery`、`raw`，便于 Agent 快速查看历史消息；记录最多保留 24 小时，超过 1 天的消息会在下次写入归档时丢弃。
 
-升级已有实例时，先停止 Web 和 runtime 并备份 home（含 `agents/shared/`）。更新运行时代码后执行 `multi-freehand --home <home> init`，缺失的 `agents/shared/current.md` 会从内置默认模板补齐；如需保留旧版 `shared/plugins/persona/CHAT_PREFIX.md` 中的人设，先手工复制到 `agents/shared/current.md`。随后更新实例内的插件代码、manifest 和 `_shared`，保留自定义内容、插件 `state/` 和实例 `agents/shared/`。执行 `multi-freehand --home <home> migrate` 搬迁旧 Agent 布局数据，再启动服务。迁移不覆盖冲突文件；正常启动不读取旧 Agent 布局。
+升级已有实例时，先停止 Web 和 runtime 并备份 home（含 `agents/shared/`）。更新运行时代码后执行 `multi-freehand --home <home> init`，缺失的 `agents/shared/current.md` 会从内置默认模板补齐；如需保留旧版 `shared/plugins/persona/CHAT_PREFIX.md` 中的人设，先手工复制到 `agents/shared/current.md`。执行 `multi-freehand --home <home> migrate` 搬迁旧 Agent 布局数据和旧插件状态（`<home>/plugins/.../state`、旧 `state/<plugin>` 等会迁入 `states/plugins/<plugin-id>/`），再启动服务。迁移不覆盖冲突文件；旧实例遗留的 `<home>/plugins/` 目录不会被自动删除，但内置插件优先从仓库加载。正常启动不读取旧 Agent 布局。
 
 ## 安全
 

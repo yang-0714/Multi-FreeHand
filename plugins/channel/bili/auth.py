@@ -58,11 +58,11 @@ def _pick(data: dict[str, object], *names: str) -> str:
 
 
 def _credential_path(home: Path, account: str) -> Path:
-    return home / "plugins" / "channel" / "bili" / "state" / "accounts" / f"{account}.json"
+    return home / "states" / "plugins" / "bili" / "accounts" / f"{account}.json"
 
 
 def account_settings(home: Path, account: str) -> dict[str, object]:
-    settings_path = home / "plugins" / "channel" / "bili" / "state" / "config.json"
+    settings_path = home / "states" / "plugins" / "bili" / "config.json"
     try:
         config = json.loads(settings_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -96,7 +96,16 @@ def _sandbox_credential(home: Path, account: str, settings: dict[str, object] | 
         "dedeuserid": _pick(data, "dedeuserid", "DedeUserID", "dede_user_id", "user_id", "uid"),
         "saved_at": time.time(),
     }
-    sandbox_home = home / "plugins" / "channel" / "bili" / "state" / "cli-home" / account
+    try:
+        device = json.loads(source.with_suffix(".device.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        device = {}
+    if isinstance(device, dict):
+        for key in ("buvid3", "buvid4", "b_nut", "_uuid", "bili_ticket", "bili_ticket_expires"):
+            value = device.get(key)
+            if isinstance(value, (str, int)) and str(value).strip() and not payload.get(key):
+                payload[key] = str(value).strip()
+    sandbox_home = home / "states" / "plugins" / "bili" / "cli-home" / account
     credential_dir = sandbox_home / ".bilibili-cli"
     credential_dir.mkdir(parents=True, exist_ok=True)
     credential_file = credential_dir / "credential.json"

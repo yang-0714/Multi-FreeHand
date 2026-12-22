@@ -38,7 +38,7 @@ class DeliveryListTests(unittest.TestCase):
         return config.agent_file(self.home, chat['id']).parent
 
     def test_create_and_restart_preserve_channel_specific_files(self):
-        for channel, other in [('qq', 'lark'), ('lark', 'qq')]:
+        for channel, other in [('qq', 'lark'), ('lark', 'qq'), ('local', 'qq')]:
             folder = self.create(channel)
             path = folder / 'delivery.md'
             recent = config.state_dir(self.home, folder.name) / 'recent-sends.json'
@@ -49,7 +49,7 @@ class DeliveryListTests(unittest.TestCase):
             self.assertFalse((config.state_dir(self.home, folder.name) / 'delivery.md').exists())
             self.assertFalse((folder / channel).exists())
             self.assertFalse((config.state_dir(self.home, folder.name) / channel).exists())
-            self.assertTrue((folder / 'AGENT.md').is_file())
+            self.assertTrue((folder / 'current.md').is_file())
             task = self.router.create_task("agent:" + folder.name)
             for root in (config.agent_dir, config.state_dir):
                 for plugin in ('lark', 'qq', 'bili'):
@@ -121,7 +121,7 @@ class DeliveryListTests(unittest.TestCase):
             send_one.assert_called_once()
             recent = json.loads((config.state_dir(self.home, folder.name) / 'recent-sends.json').read_text())
             self.assertEqual(recent, {'sent': {'ou_author': base}})
-            self.assertFalse((self.home / "plugins" / "channel" / "lark" / "state" / 'recent-sends.json').exists())
+            self.assertFalse((self.home / "states" / "plugins" / "lark" / 'recent-sends.json').exists())
             self.assertEqual(lark.deliver_event('main', {}, lark.MESSAGE_EVENT, message, {}), {'id': 'turn'})
             route.assert_called_once_with('lark', 'main', 'oc_group', message, delivery='remind')
             route.reset_mock()

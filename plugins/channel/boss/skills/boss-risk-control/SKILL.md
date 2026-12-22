@@ -1,8 +1,6 @@
 ---
 name: boss-risk-control
 description: Boss 直聘渠道的防风控与安全操作规范：code=36/安全验证页处理、暂停与恢复、发送节奏与每日配额、会话身份与回执核对、敏感话题人工接管、专用浏览器资料隔离。处理 Boss 收件、回复或 verify 报错时先读本 skill。
-author: Multi-FreeHand
-contact: chat-boss
 ---
 
 # Boss 直聘渠道防风控规范
@@ -47,21 +45,21 @@ contact: chat-boss
 
 ```bash
 # 查看账号登录态；成功后清除 blocked 并恢复轮询
-multi-freehand plugin boss verify '{"account":"account1"}'
+python3 agents/<chat-id>/scripts/boss_verify.py '{"account":"account1"}'
 
 # 查看收件箱与会话
-multi-freehand plugin boss inbox '{"account":"account1","page":1}'
-multi-freehand plugin boss thread '{"account":"account1","target":"dm:<bossId>:<jobId>"}'
+python3 agents/<chat-id>/scripts/boss_inbox.py '{"account":"account1","page":1}'
+python3 agents/<chat-id>/scripts/boss_thread.py '{"account":"account1","target":"dm:<bossId>:<jobId>"}'
 
 # 发送文本（单条，支持 idempotencyKey；敏感话题需人工确认后加 confirmSensitive）
-multi-freehand plugin boss send '{"account":"account1","target":"dm:<bossId>:<jobId>","text":"...","idempotencyKey":"reply-001"}'
+python3 agents/<chat-id>/scripts/boss_send.py '{"account":"account1","target":"dm:<bossId>:<jobId>","text":"...","idempotencyKey":"reply-001"}'
 
 # 无桌面环境查看/操作账号浏览器中的安全验证页
-multi-freehand plugin boss verification-shot '{"account":"account1"}'
-multi-freehand plugin boss verification-click '{"account":"account1","x":640,"y":420}'
+python3 agents/<chat-id>/scripts/boss_verification_shot.py '{"account":"account1"}'
+python3 agents/<chat-id>/scripts/boss_verification_click.py '{"account":"account1","x":640,"y":420}'
 
 # 发送结果不确定、人工核对会话后恢复
-multi-freehand plugin boss resume '{"account":"account1","acknowledgeUnknown":true}'
+python3 agents/<chat-id>/scripts/boss_resume.py '{"account":"account1","acknowledgeUnknown":true}'
 ```
 
 ## 与 dsh-boss-job 对齐的参考参数

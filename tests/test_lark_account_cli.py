@@ -20,13 +20,13 @@ class LarkAccountCliTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
         (self.home / 'states/chat-lark-default').mkdir(parents=True)
-        (self.home / 'plugins/channel/lark/state').mkdir(parents=True)
+        (self.home / 'states/plugins/lark').mkdir(parents=True)
         (self.home / 'states/chat-lark-default/record.json').write_text(json.dumps(
             {'channel': 'lark', 'account': 'default'}))
-        (self.home / 'plugins/channel/lark/state/config.json').write_text(json.dumps({'accounts': {
+        (self.home / 'states/plugins/lark/config.json').write_text(json.dumps({'accounts': {
             'default': {'cli': ['/configured/lark-cli'], 'cliEnv': {'HOME': '/account/home', 'TEST_APP': 'correct'}},
             'other': {'cli': ['lark-cli'], 'cliEnv': {'TEST_APP': 'other'}}}}))
-        credentials = self.home / 'plugins/channel/lark/state/accounts'
+        credentials = self.home / 'states/plugins/lark/accounts'
         credentials.mkdir(parents=True)
         (credentials / 'default.json').write_text(json.dumps({'appId': 'cli_default', 'appSecret': 'secret-default'}))
         (credentials / 'other.json').write_text(json.dumps({'appId': 'cli_other', 'appSecret': 'secret-other'}))
@@ -73,7 +73,7 @@ class LarkAccountCliTests(unittest.TestCase):
         self.assertEqual(self.ensure_store.call_args.args[4:], ('cli_default', 'secret-default'))
 
     def test_missing_credential_refuses_global_fallback(self):
-        (self.home / 'plugins/channel/lark/state/accounts/other.json').unlink()
+        (self.home / 'states/plugins/lark/accounts/other.json').unlink()
         with self.assertRaises(ValueError):
             launcher.account_command({**self.env, 'MULTI_FREEHAND_CHANNEL': 'lark',
                                       'MULTI_FREEHAND_ACCOUNT': 'other'})
@@ -153,7 +153,7 @@ class LarkCliStoreTests(unittest.TestCase):
 
     def test_bind_runs_once_and_again_after_secret_changes(self):
         config_dir, home_dir = self._bind('cli_one', 'secret-one')
-        base = self.home / "plugins" / "channel" / "lark" / "state" / 'cli' / 'default'
+        base = self.home / "states" / "plugins" / "lark" / 'cli' / 'default'
         self.assertTrue(config_dir.is_symlink())
         self.assertEqual(config_dir.resolve(), (base / 'config').resolve())
         self.assertLessEqual(

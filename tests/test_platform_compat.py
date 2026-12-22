@@ -31,7 +31,7 @@ class PlatformCompatTests(unittest.TestCase):
                               {"kind": "external", "cli": ["python3", "worker.py"],
                                "storage": "../../_shared/storage.py"})
             (folder / "worker.py").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
-            config.write_json(folder / "state/config.json", {"accounts": {"alice": {}}})
+            config.write_json(home / "states/plugins/probe/config.json", {"accounts": {"alice": {}}})
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
@@ -79,7 +79,7 @@ class PlatformCompatTests(unittest.TestCase):
             config.ensure_layout(home)
             plugins.install_bundled(home)
             env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
-            for path in sorted((home / "plugins").glob("*/*/cli.py")):
+            for path in sorted(list((ROOT / "plugins").glob("*/*/cli.py")) + list((ROOT / "plugins").glob("*/*/runtime.py"))):
                 with self.subTest(plugin=path.parent.name):
                     result = subprocess.run([sys.executable, str(path), "--help"], cwd=home,
                                             env=env, capture_output=True, text=True,
@@ -147,7 +147,7 @@ class PlatformCompatTests(unittest.TestCase):
     def test_cli_and_all_plugin_help_import(self):
         commands = [[sys.executable, "-m", "multi_freehand", "--help"]]
         commands.extend([sys.executable, str(path), "--help"]
-                        for path in sorted((ROOT / "plugins").glob("*/*/cli.py")))
+                        for path in sorted(list((ROOT / "plugins").glob("*/*/cli.py")) + list((ROOT / "plugins").glob("*/*/runtime.py"))))
         for command in commands:
             with self.subTest(command=command):
                 result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=20)

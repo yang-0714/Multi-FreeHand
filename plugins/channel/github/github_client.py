@@ -417,7 +417,7 @@ class GithubClient:
         return c.channel_credential_path(self.pdir, self.account)
 
     def state_dir(self) -> Path:
-        return c.installed_dir(self.pdir) / "state"
+        return c.plugin_state_dir(self.pdir)
 
     def cooldown_path(self) -> Path:
         return self.state_dir() / "cooldown.json"

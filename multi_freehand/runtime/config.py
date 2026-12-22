@@ -127,6 +127,14 @@ def shared_memory_dir(home: Path) -> Path:
     return shared_dir(home) / "memory"
 
 
+def shared_skill_dir(home: Path) -> Path:
+    return shared_dir(home) / "skills"
+
+
+def shared_script_dir(home: Path) -> Path:
+    return shared_dir(home) / "scripts"
+
+
 def agent_dir(home: Path, agent_id: str) -> Path:
     return home / "agents" / agent_id
 
@@ -159,11 +167,50 @@ def skill_dir(home: Path, agent_id: str) -> Path:
     return agent_dir(home, agent_id) / "skills"
 
 
+def script_dir(home: Path, agent_id: str) -> Path:
+    return agent_dir(home, agent_id) / "scripts"
+
+
 def agent_file(home: Path, agent_id: str) -> Path:
-    return agent_dir(home, agent_id) / "AGENT.md"
+    return agent_dir(home, agent_id) / "current.md"
+
+
+def migrate_agent_file(home: Path, agent_id: str) -> None:
+    legacy = agent_dir(home, agent_id) / "AGENT.md"
+    path = agent_file(home, agent_id)
+    if legacy.is_file() and not path.exists():
+        legacy.rename(path)
+
+
+def chat_delivery_path(home: Path, agent_id: str) -> Path:
+    return agent_dir(home, agent_id) / "delivery.md"
+
+
+def recent_sends_path(home: Path, agent_id: str) -> Path:
+    return state_dir(home, agent_id) / "recent-sends.json"
+
+
+CHAT_DELIVERY_TEMPLATE = """# Delivery rules
+
+Inbound delivery overrides for this Chat. Add one row per conversation and sender.
+Modes: `steer`, `remind`, `queue`, `none`. Remove a row to restore defaults.
+
+| peer | sender | mode |
+| --- | --- | --- |
+"""
+
+
+def ensure_chat_files(home: Path, agent_id: str) -> None:
+    delivery = chat_delivery_path(home, agent_id)
+    if not delivery.exists():
+        write_text(delivery, CHAT_DELIVERY_TEMPLATE)
+    recent = recent_sends_path(home, agent_id)
+    if not recent.exists():
+        write_json(recent, {"sent": {}})
 
 
 def ensure_agent_file(home: Path, agent_id: str) -> Path:
+    migrate_agent_file(home, agent_id)
     path = agent_file(home, agent_id)
     if not path.exists():
         write_text(path, "")
@@ -201,12 +248,19 @@ def write_bin_shim(home: Path) -> Path:
     )
 
 
+def plugin_state_dir(home: Path, plugin_id: str) -> Path:
+    validate_agent_id(plugin_id)
+    return Path(home) / "states" / "plugins" / plugin_id
+
+
 def ensure_layout(home: Path) -> None:
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True)
-    for name in ("agents", "states", "plugins", "runtime", "workspace", "bin"):
+    for name in ("agents", "states", "runtime", "bin"):
         (home / name).mkdir(parents=True, exist_ok=True)
     shared_memory_dir(home).mkdir(parents=True, exist_ok=True)
+    shared_skill_dir(home).mkdir(parents=True, exist_ok=True)
+    shared_script_dir(home).mkdir(parents=True, exist_ok=True)
     current = shared_current_path(home)
     if not current.exists():
         template = Path(__file__).with_name("current_template.md")
@@ -455,7 +509,7 @@ def ensure_session_config(home: Path, session_root: Path, agent_id: str | None =
         # Missing or temporarily unreadable home config: keep the session's last valid settings.
         data = existing
         data.setdefault("status_line", True)
-    data.setdefault("workdir", str(home / "workspace"))
+    data["workdir"] = str(home)
     if agent_id:
         settings = agent_runtime_settings(home, agent_id)
         if settings["model"]:

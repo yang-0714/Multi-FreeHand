@@ -35,7 +35,7 @@ from multi_freehand.runtime import channels, config as cfg, plugins  # noqa: E40
 from multi_freehand.runtime.router import Router  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
-    "github_cli_tested", REPO / "plugins/channel/github/cli.py"
+    "github_cli_tested", REPO / "plugins/channel/github/runtime.py"
 )
 github = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(github)
@@ -295,7 +295,7 @@ class GithubHomeCase(unittest.TestCase):
         poll.update(extra.pop("poll", {}))
         account = {"title": "GitHub:default", "apiURL": server.base, "poll": poll, **extra}
         cfg.write_json(
-            self.home / "plugins" / "channel" / "github" / "state" / "config.json",
+            self.home / "states" / "plugins" / "github" / "config.json",
             {"accounts": {"default": account}},
         )
         value = {"token": self.token}
@@ -378,15 +378,15 @@ class GithubHomeCase(unittest.TestCase):
 
 class GithubVerifyAndSendTests(GithubHomeCase):
     def test_help_is_self_contained(self) -> None:
-        help_text = plugins.run_cli(self.home, "github", ["--help"])
+        help_text = (REPO / "plugins/channel/github/skills/github/SKILL.md").read_text(encoding="utf-8")
         for needle in (
-            "Arguments are one JSON object",
+            "Each script takes one JSON object argument",
             "issue:<owner>/<repo>#<number>",
             "review:<owner>/<repo>#<number>:<comment_id>",
             '"sent": true|false|"unknown"',
             "poll.replayUnread",
-            "plugins/channel/github/state/accounts/<account>.json",
-            "plugins/channel/github/state/cooldown.json",
+            "states/plugins/github/accounts/<account>.json",
+            "states/plugins/github/cooldown.json",
             "states/<chat-id>/messages.jsonl",
             "states/<chat-id>/followings.json",
             "followed by this account -> remind; everyone else -> queue",
@@ -400,10 +400,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
             "worker",
         ):
             self.assertIn(needle, help_text)
-        self.assertIn(
-            "CLI: `multi-freehand plugin github --help`",
-            plugins.run_cli(self.home, "github", ["system"]),
-        )
+        self.assertEqual(plugins.run_cli(self.home, "github", ["system"]).strip(), "")
         manifest = json.loads(
             (REPO / "plugins/channel/github/plugin.json").read_text(encoding="utf-8")
         )
@@ -412,7 +409,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
         self.assertEqual([field["key"] for field in manifest["channel"]["fields"]], ["token"])
         self.assertTrue(manifest["channel"]["fields"][0]["secret"])
         self.assertIn("scopes=notifications,repo", manifest["channel"]["create"]["url"])
-        self.assertEqual(manifest["account"], ["python3", "cli.py", "_account"])
+        self.assertEqual(manifest["account"], ["python3", "runtime.py", "_account"])
 
     def test_verify_checks_user_and_notifications_and_stores_hint(self) -> None:
         server = RawServer()
@@ -444,7 +441,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
             self.assertNotIn(self.token, str(call["query"]))
         self.assertIn("per_page=1", server.calls[1]["query"])
         credential_file = (
-            self.home / "plugins" / "channel" / "github" / "state" / "accounts" / "default.json"
+            self.home / "states" / "plugins" / "github" / "accounts" / "default.json"
         )
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
@@ -498,7 +495,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
         self.assertIn("fine-grained", message)
         self.assertNotIn(self.token, message)
         credential_file = (
-            self.home / "plugins" / "channel" / "github" / "state" / "accounts" / "default.json"
+            self.home / "states" / "plugins" / "github" / "accounts" / "default.json"
         )
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
         self.assertNotIn("login", stored)
@@ -684,7 +681,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
         self.assertFalse(receipt["sent"])
         self.assertIn("rate limit", receipt["error"])
         cooldown_file = (
-            self.home / "plugins" / "channel" / "github" / "state" / "cooldown.json"
+            self.home / "states" / "plugins" / "github" / "cooldown.json"
         )
         self.assertEqual(cooldown_file.stat().st_mode & 0o777, 0o600)
         cooldown = json.loads(cooldown_file.read_text(encoding="utf-8"))
@@ -848,7 +845,7 @@ class GithubPollTests(GithubHomeCase):
         state_dir = cfg.state_dir(self.home, chat["id"])
         delivery_rules = agent_dir / "delivery.md"
         self.assertIn("| peer | sender | mode |", delivery_rules.read_text(encoding="utf-8"))
-        self.assertFalse((state_dir / "recent-sends.json").exists())
+        self.assertEqual(json.loads((state_dir / "recent-sends.json").read_text(encoding="utf-8")), {"sent": {}})
 
         calls: list[tuple] = []
 

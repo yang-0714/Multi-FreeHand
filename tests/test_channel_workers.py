@@ -317,14 +317,14 @@ class PluginBinShimTests(unittest.TestCase):
 
     def test_bili_shim_uses_account_sandbox_credential_and_skips_self(self) -> None:
         fake = self._fake_cli("bili")
-        credential_file = self.home / "plugins" / "channel" / "bili" / "state" / "accounts" / "me.json"
+        credential_file = self.home / "states" / "plugins" / "bili" / "accounts" / "me.json"
         credential_file.parent.mkdir(parents=True, exist_ok=True)
         credential_file.write_text(
             json.dumps({"SESSDATA": "sess-1", "biliJct": "csrf-1", "buvid3": "bv-1", "DedeUserID": "999"}),
             encoding="utf-8",
         )
         cfg.write_json(
-            self.home / "plugins" / "channel" / "bili" / "state" / "config.json",
+            self.home / "states" / "plugins" / "bili" / "config.json",
             {"accounts": {"me": {}}},
         )
         cfg.write_json(
@@ -346,7 +346,7 @@ class PluginBinShimTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
-        sandbox_home = (self.home / "plugins" / "channel" / "bili" / "state" / "cli-home" / "me").resolve()
+        sandbox_home = (self.home / "states" / "plugins" / "bili" / "cli-home" / "me").resolve()
         self.assertEqual(result["home"], str(sandbox_home))
         self.assertEqual(result["argv"], ["status"])
         self.assertEqual(result["cred"]["sessdata"], "sess-1")
@@ -373,7 +373,7 @@ class PluginBinShimTests(unittest.TestCase):
     def test_bili_shim_refuses_fallback_when_bound_credential_missing(self) -> None:
         fake = self._fake_cli("bili")
         cfg.write_json(
-            self.home / "plugins" / "channel" / "bili" / "state" / "config.json",
+            self.home / "states" / "plugins" / "bili" / "config.json",
             {"accounts": {"me": {}}},
         )
         cfg.write_json(
@@ -402,11 +402,11 @@ class PluginBinShimTests(unittest.TestCase):
 
     def test_bili_python_shim_uses_account_sandbox_and_sdk_credential(self) -> None:
         cfg.write_json(
-            self.home / "plugins" / "channel" / "bili" / "state" / "config.json",
+            self.home / "states" / "plugins" / "bili" / "config.json",
             {"accounts": {"me": {"python": sys.executable}}},
         )
         cfg.write_json(
-            self.home / "plugins" / "channel" / "bili" / "state" / "accounts" / "me.json",
+            self.home / "states" / "plugins" / "bili" / "accounts" / "me.json",
             {
                 "SESSDATA": "sess-1",
                 "biliJct": "csrf-1",
@@ -467,7 +467,7 @@ class PluginBinShimTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
-        sandbox_home = (self.home / "plugins" / "channel" / "bili" / "state" / "cli-home" / "me").resolve()
+        sandbox_home = (self.home / "states" / "plugins" / "bili" / "cli-home" / "me").resolve()
         self.assertEqual(result["home"], str(sandbox_home))
         self.assertEqual(
             result["credential_file"],
@@ -482,7 +482,7 @@ class PluginBinShimTests(unittest.TestCase):
 
     def test_bili_python_shim_refuses_missing_credential_and_non_bili_agent(self) -> None:
         cfg.write_json(
-            self.home / "plugins" / "channel" / "bili" / "state" / "config.json",
+            self.home / "states" / "plugins" / "bili" / "config.json",
             {"accounts": {"me": {"python": sys.executable}}},
         )
         cfg.write_json(
@@ -548,11 +548,11 @@ class PluginBinShimTests(unittest.TestCase):
     def test_lark_shim_does_not_recurse_into_itself(self) -> None:
         fake = self._fake_cli("lark-cli")
         cfg.write_json(
-            self.home / "plugins" / "channel" / "lark" / "state" / "config.json",
+            self.home / "states" / "plugins" / "lark" / "config.json",
             {"accounts": {"default": {"cli": ["lark-cli"]}}},
         )
         cfg.write_json(
-            self.home / "plugins" / "channel" / "lark" / "state" / "accounts" / "default.json",
+            self.home / "states" / "plugins" / "lark" / "accounts" / "default.json",
             {"appId": "cli_default", "appSecret": "secret-default"},
         )
         cfg.write_json(
@@ -577,7 +577,7 @@ class PluginBinShimTests(unittest.TestCase):
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["argv"], ["im", "+messages-send", "--chat-id", "oc_1", "--text", "hi"])
-        store = self.home.resolve() / "plugins" / "channel" / "lark" / "state" / "cli" / "default"
+        store = self.home.resolve() / "states" / "plugins" / "lark" / "cli" / "default"
         self.assertEqual(Path(calls[0]["home"]).resolve(), store / "home")
         self.assertEqual(Path(calls[0]["lark_config_dir"]).resolve(), store / "config")
         self.assertEqual(calls[0]["lark_channel"], "1")
@@ -588,11 +588,11 @@ class PluginBinShimTests(unittest.TestCase):
     def test_lark_send_cli_parses_nested_message_id_and_failure(self) -> None:
         fake = self._fake_cli("lark-cli")
         cfg.write_json(
-            self.home / "plugins" / "channel" / "lark" / "state" / "config.json",
+            self.home / "states" / "plugins" / "lark" / "config.json",
             {"accounts": {"default": {"cli": [str(fake)]}}},
         )
         cfg.write_json(
-            self.home / "plugins" / "channel" / "lark" / "state" / "accounts" / "default.json",
+            self.home / "states" / "plugins" / "lark" / "accounts" / "default.json",
             {"appId": "cli_default", "appSecret": "secret-default"},
         )
         log = self.root / "lark-cli.log"
@@ -620,7 +620,7 @@ class PluginBinShimTests(unittest.TestCase):
             calls[0]["argv"],
             ["im", "+messages-send", "--as", "bot", "--chat-id", "oc_chat", "--text", "hello"],
         )
-        store = self.home.resolve() / "plugins" / "channel" / "lark" / "state" / "cli" / "default"
+        store = self.home.resolve() / "states" / "plugins" / "lark" / "cli" / "default"
         self.assertEqual(Path(calls[0]["home"]).resolve(), store / "home")
         self.assertEqual(Path(calls[0]["lark_config_dir"]).resolve(), store / "config")
         self.assertTrue((store / "config" / "lark-channel" / "config.json").is_file())
@@ -645,11 +645,11 @@ class PluginBinShimTests(unittest.TestCase):
     def test_lark_send_supports_rich_message_payloads(self) -> None:
         fake = self._fake_cli("lark-cli")
         cfg.write_json(
-            self.home / "plugins" / "channel" / "lark" / "state" / "config.json",
+            self.home / "states" / "plugins" / "lark" / "config.json",
             {"accounts": {"default": {"cli": [str(fake)]}}},
         )
         cfg.write_json(
-            self.home / "plugins" / "channel" / "lark" / "state" / "accounts" / "default.json",
+            self.home / "states" / "plugins" / "lark" / "accounts" / "default.json",
             {"appId": "cli_default", "appSecret": "secret-default"},
         )
         log = self.root / "lark-rich-cli.log"
@@ -738,7 +738,7 @@ class PluginBinShimTests(unittest.TestCase):
         env = dict(os.environ)
         env["MULTI_FREEHAND_HOME"] = str(self.home)
         cfg.write_json(
-            self.home / "plugins" / "channel" / "qq" / "state" / "config.json",
+            self.home / "states" / "plugins" / "qq" / "config.json",
             {"accounts": {"default": {"listen": False}}},
         )
         # runtime 按进程组停止渠道 worker。
@@ -803,7 +803,7 @@ class ServiceLifecycleTests(unittest.TestCase):
                 plugin_registry.set_plugin_enabled(self.home, plugin["id"], False)
         install_probe(self.home)
         cfg.write_json(
-            self.home / "plugins" / "channel" / "probe" / "state" / "config.json",
+            self.home / "states" / "plugins" / "probe" / "config.json",
             {"accounts": {"alice": {"title": "Local:alice"}}},
         )
 
@@ -1147,8 +1147,14 @@ class CliServeSupervisionTests(unittest.TestCase):
                     else:
                         self.fail("Web did not start")
                     self.assertEqual(workbench["instance"]["state"], "stopped")
-                    self.assertEqual(workbench["plugins"], [])
-                    self.assertEqual(workbench["channels"], [])
+                    self.assertTrue({"abox", "bili", "boss", "github", "lark", "qq", "tieba"}
+                                    <= {p["id"] for p in workbench["plugins"]})
+                    self.assertEqual(
+                        {channel["id"] for channel in workbench["channels"]},
+                        {"bili", "boss", "github", "lark", "qq", "tieba"},
+                    )
+                    self.assertTrue(all(channel["accounts"] == [] for channel in workbench["channels"]))
+                    self.assertFalse((home / "plugins").exists())
                     request = urllib.request.Request(
                         url + "/api/instance/start",
                         data=b"{}",
@@ -1176,7 +1182,7 @@ class CliServeSupervisionTests(unittest.TestCase):
                     plugin_registry.set_plugin_enabled(home, plugin["id"], False)
             install_probe(home)
             cfg.write_json(
-                home / "plugins" / "channel" / "probe" / "state" / "config.json",
+                home / "states" / "plugins" / "probe" / "config.json",
                 {"accounts": {"alice": {"title": "Local:alice"}}},
             )
             with socket.socket() as sock:

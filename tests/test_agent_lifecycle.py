@@ -45,7 +45,7 @@ class LifecycleTests(unittest.TestCase):
         from multi_freehand.runtime.migration import migrate_layout
         migrate_layout(self.home)
         migrate_layout(self.home)
-        self.assertEqual((self.home / "agents/t/AGENT.md").read_text(), "notes")
+        self.assertEqual((self.home / "agents/t/current.md").read_text(), "notes")
         self.assertEqual((self.home / "agents/t/transcript.json").read_text(), "history")
         self.assertEqual((self.home / "states/t/recent-sends.json").read_text(), "recent")
         self.assertFalse((self.home / "agents/t/record.json").exists())
@@ -198,7 +198,7 @@ class LifecycleTests(unittest.TestCase):
         plugins.install_bundled(self.home)
         from multi_freehand.runtime import plugin_settings
         plugin_settings.write(self.home, "qq", {"accounts": {}})
-        self.assertTrue((self.home / "plugins/channel/qq/state/config.json").exists())
+        self.assertTrue((self.home / "states/plugins/qq/config.json").exists())
 
     def test_offline_credential_migration(self):
         from multi_freehand.runtime import channels, migration
@@ -209,7 +209,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(channels.read_channel_credential(self.home, "qq", "main"), {})
         migration.migrate_layout(self.home)
         self.assertEqual(channels.read_channel_credential(self.home, "qq", "main"), {"appId": "sample"})
-        dest = self.home / "plugins/channel/qq/state/accounts/main.json"
+        dest = self.home / "states/plugins/qq/accounts/main.json"
         self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
         self.assertFalse(old.exists())
 
@@ -235,6 +235,7 @@ else:
 def exchange(root, operation, data):
     path = root / 'private' / 'settings'
     if operation == 'config.write':
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data['value']))
     elif operation == 'config.read':
         return json.loads(path.read_text())

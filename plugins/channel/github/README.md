@@ -1,12 +1,12 @@
 # GitHub 插件
 
-Multi-FreeHand 的 GitHub 渠道插件。插件通过 GitHub REST API 校验 classic Personal Access Token（PAT）、读取/轮询 Issue 与 Pull Request 通知、读取会话评论、在 Issue/PR 下发表评论或回复 PR 行内 Review 评论，并将增量通知投递到绑定 Chat。命令用法见 `multi-freehand plugin github --help`，账号配置见 [config.schema.json](config.schema.json)。
+Multi-FreeHand 的 GitHub 渠道插件。插件通过 GitHub REST API 校验 classic Personal Access Token（PAT）、读取/轮询 Issue 与 Pull Request 通知、读取会话评论、在 Issue/PR 下发表评论或回复 PR 行内 Review 评论，并将增量通知投递到绑定 Chat。操作说明与脚本见 `skills/github/SKILL.md`（创建 Chat 时复制到 Chat 的 `skills/` 与 `scripts/`），账号配置见 [config.schema.json](config.schema.json)。
 
 运行环境要求 Python 3.10+，只使用 Python 标准库，不需要安装 `gh`、`curl` 或第三方包。
 
 ## 配置
 
-配置文件：`plugins/channel/github/state/config.json`
+配置文件：`states/plugins/github/config.json`
 
 ```json
 {
@@ -51,7 +51,7 @@ Multi-FreeHand 的 GitHub 渠道插件。插件通过 GitHub REST API 校验 cla
 凭证保存在：
 
 ```text
-<home>/plugins/channel/github/state/accounts/<account>.json   (0600)
+<home>/states/plugins/github/accounts/<account>.json   (0600)
 ```
 
 字段：`token`、`login`、`uid`、`name`、`scopes`、`verified_at`。token 只用于内存中的 `Authorization: Bearer` 请求头，不会写入日志、prompt、命令行参数或错误信息；`verify` 会把登录名缓存到凭证，供 Web 账号卡片显示为“当前登录”。
@@ -59,22 +59,22 @@ Multi-FreeHand 的 GitHub 渠道插件。插件通过 GitHub REST API 校验 cla
 执行校验：
 
 ```bash
-multi-freehand plugin github verify '{"account":"default"}'
+python3 agents/<chat-id>/scripts/github_verify.py '{"account":"default"}'
 ```
 
 `verify` 会调用 `GET /user`，再调用一次 `GET /notifications?per_page=1` 确认 Notifications API 可访问；失败时返回明确错误。
 
 ## 使用
 
-### 插件 CLI
+### 渠道脚本
 
 ```bash
-multi-freehand plugin github --help
-multi-freehand plugin github whoami '{"account":"default"}'
-multi-freehand plugin github verify '{"account":"default"}'
-multi-freehand plugin github list '{}'
-multi-freehand plugin github thread '{"target":"issue:octocat/Hello-World#7"}'
-multi-freehand plugin github poll '{}'
+cat agents/<chat-id>/skills/github/SKILL.md
+python3 agents/<chat-id>/scripts/github_whoami.py '{"account":"default"}'
+python3 agents/<chat-id>/scripts/github_verify.py '{"account":"default"}'
+python3 agents/<chat-id>/scripts/github_list.py '{}'
+python3 agents/<chat-id>/scripts/github_thread.py '{"target":"issue:octocat/Hello-World#7"}'
+python3 agents/<chat-id>/scripts/github_poll.py '{}'
 ```
 
 - `whoami`：实时调用 `GET /user`，返回 `loggedIn`、`login`、`uid`、`name`、`scopes`。
@@ -97,8 +97,8 @@ multi-freehand plugin github poll '{}'
 | `review:<owner>/<repo>#<number>:<comment_id>` | 回复 PR 行内 Review 评论（`POST /repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies`） |
 
 ```bash
-multi-freehand plugin github send '{"target":"issue:octocat/Hello-World#7","text":"hello"}'
-multi-freehand plugin github send '{"target":"review:octocat/Hello-World#7:55","text":"thanks"}'
+python3 agents/<chat-id>/scripts/github_send.py '{"target":"issue:octocat/Hello-World#7","text":"hello"}'
+python3 agents/<chat-id>/scripts/github_send.py '{"target":"review:octocat/Hello-World#7:55","text":"thanks"}'
 ```
 
 返回统一回执：
@@ -112,7 +112,7 @@ multi-freehand plugin github send '{"target":"review:octocat/Hello-World#7:55","
 - `sent=false`：确定未发出（参数校验、熔断/冷却、4xx 权限或校验失败）。
 - `sent="unknown"`：传输失败或服务端 5xx，结果未确认，**不会自动重试**。
 
-平台返回 4xx 时直接判 `sent=false`；传输失败或服务端 5xx 判 `sent="unknown"`。只有限流响应（429，或带限流头的 403）会按 `Retry-After` / `X-RateLimit-Reset` 写入 `plugins/channel/github/state/cooldown.json`；冷却期间所有请求直接拒绝，避免继续打 GitHub API。
+平台返回 4xx 时直接判 `sent=false`；传输失败或服务端 5xx 判 `sent="unknown"`。只有限流响应（429，或带限流头的 403）会按 `Retry-After` / `X-RateLimit-Reset` 写入 `states/plugins/github/cooldown.json`；冷却期间所有请求直接拒绝，避免继续打 GitHub API。
 
 ### 通知轮询与收信
 
@@ -131,7 +131,7 @@ worker 按 `poll.intervalMs` 调用 `GET /notifications`：
 
 ### 普通消息投递（对照 bili 规则）
 
-要改变某条对话里某位发信人的投递方式，编辑绑定 Chat 的 agent 文件夹（`AGENT.md` 同目录）下的 `delivery.md`。文件是一张 Markdown 表格，三列依次是 peer、发信人 GitHub login 和投递方式：
+要改变某条对话里某位发信人的投递方式，编辑绑定 Chat 的 agent 文件夹（`current.md` 同目录）下的 `delivery.md`。文件是一张 Markdown 表格，三列依次是 peer、发信人 GitHub login 和投递方式：
 
 ```markdown
 | peer | sender | mode |
@@ -142,7 +142,7 @@ worker 按 `poll.intervalMs` 调用 `GET /notifications`：
 
 名单优先：`steer` 在运行中的下一步插入消息；`remind` 入队并在 Chat 忙时提醒有待处理消息；`queue` 安静入队；`none` 不入队、不唤醒。
 
-名单中没有的发信人按是否被当前账号关注决定默认投递：发信人在账号的关注列表中（`GET /user/following`）默认走 `remind`，其他默认走 `queue`。`agentStateInit` 准备 `states/<id>/`，插件将关注列表保存为其中的 `followings.json`，每 24 小时最多刷新一次；刷新失败时保留旧副本并在 1 小时后重试。尚未绑定 Chat 时未配置发信人按 `queue` 投递且不刷新关注列表。`agentInit` 准备 `agents/<id>/delivery.md`，新建时只有表头；修改从下一条通知生效，删除对应行即恢复默认规则。
+名单中没有的发信人按是否被当前账号关注决定默认投递：发信人在账号的关注列表中（`GET /user/following`）默认走 `remind`，其他默认走 `queue`。插件将关注列表保存为 `states/<id>/followings.json`，每 24 小时最多刷新一次；刷新失败时保留旧副本并在 1 小时后重试。尚未绑定 Chat 时未配置发信人按 `queue` 投递且不刷新关注列表。`agents/<id>/delivery.md` 由核心在创建 Chat 时生成，新建时只有表头；修改从下一条通知生效，删除对应行即恢复默认规则。
 
 与 bili 一致，本插件不使用 `recent-sends.json`。
 
@@ -154,7 +154,7 @@ worker 按 `poll.intervalMs` 调用 `GET /notifications`：
 
 ## 限流与安全
 
-- 每次请求前检查 `plugins/channel/github/state/cooldown.json`；遇到 `429` 或带限流头的 `403` 时根据 `Retry-After` / `X-RateLimit-Reset` 记录冷却时间（默认 60 秒），期间不发起新请求（包括 `send`）。
+- 每次请求前检查 `states/plugins/github/cooldown.json`；遇到 `429` 或带限流头的 `403` 时根据 `Retry-After` / `X-RateLimit-Reset` 记录冷却时间（默认 60 秒），期间不发起新请求（包括 `send`）。
 - `401` 提示 token 无效/过期；`403` 非限流提示权限不足或 classic PAT scope 问题。
 - token 只存在 0600 凭证文件和请求头里；`whoami` / `verify` / 错误信息都不会返回 token。
 - 测试离线运行，使用本地 mock HTTP 服务器，不会访问真实 GitHub。

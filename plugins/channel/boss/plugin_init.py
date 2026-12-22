@@ -14,8 +14,12 @@ def main() -> int:
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
-    plugin_dir = Path(payload.get("pluginDir") or Path(__file__).resolve().parent)
-    (plugin_dir / "state").mkdir(parents=True, exist_ok=True)
+    state_dir = payload.get("pluginStateDir")
+    if state_dir:
+        Path(state_dir).mkdir(parents=True, exist_ok=True)
+    else:
+        plugin_dir = Path(payload.get("pluginDir") or Path(__file__).resolve().parent)
+        (plugin_dir / "state").mkdir(parents=True, exist_ok=True)
     return 0
 
 

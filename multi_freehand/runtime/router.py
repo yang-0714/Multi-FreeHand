@@ -291,6 +291,10 @@ class Router:
                     continue
                 plugins.init_plugin(self.home, plugin)
         records = cfg.list_agent_records(self.home)
+        for record in records:
+            cfg.migrate_agent_file(self.home, str(record["id"]))
+            if record.get("kind") == "chat":
+                cfg.ensure_chat_files(self.home, str(record["id"]))
         if records:
             with ThreadPoolExecutor(max_workers=min(8, len(records))) as pool:
                 list(pool.map(lambda record: plugins.init_agent(self.home, record), records))
@@ -752,7 +756,7 @@ class Router:
                     if (at := self._completed_at(r)) is not None and at < cutoff]
         if len(eligible) <= 32:
             return ""
-        return (f"You have {len(eligible)} completed Tasks finished more than 1 hour ago. Review the AGENT.md and skills/ of "
+        return (f"You have {len(eligible)} completed Tasks finished more than 1 hour ago. Review the current.md and skills/ of "
                 f"{min(eligible)[1]}, the earliest completed Task, retain useful material, then call merge.")
 
     def archive_pending_tasks(self, now: float | None = None) -> list[str]:
@@ -1270,7 +1274,11 @@ class Router:
         if requester:
             record["created_by"] = requester
         cfg.skill_dir(self.home, chat_id).mkdir(parents=True, exist_ok=True)
+        cfg.script_dir(self.home, chat_id).mkdir(parents=True, exist_ok=True)
         cfg.ensure_agent_file(self.home, chat_id)
+        cfg.write_json(cfg.transcript_path(self.home, chat_id), {"items": []})
+        cfg.ensure_chat_files(self.home, chat_id)
+        plugins.install_chat_assets(self.home, record)
         plugins.init_agent(self.home, record)
         cfg.write_agent_record(self.home, record)
         return record
@@ -1315,6 +1323,7 @@ class Router:
         positioning = str(title or "").strip() or _skill_name(skill_text) or new_id
         skills = cfg.skill_dir(self.home, new_id)
         skills.mkdir(parents=True, exist_ok=True)
+        cfg.script_dir(self.home, new_id).mkdir(parents=True, exist_ok=True)
         if skill_text:
             name = re.sub(r"[^\w-]+", "-", _skill_name(skill_text) or positioning).strip("-")[:64] or "initial"
             cfg.write_text(skills / name / "SKILL.md", skill_text.rstrip() + "\n")
@@ -1339,6 +1348,8 @@ class Router:
                 session_root / ".state" / "meta.json",
                 {"turn": 0, "status": "idle", "finish_summary": None, "step_boundaries": []},
             )
+        else:
+            cfg.write_json(cfg.transcript_path(self.home, new_id), {"items": []})
         return record
 
     # ---- channel send/expect runtime -------------------------------------------------------------------------------- #

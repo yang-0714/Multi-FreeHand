@@ -197,6 +197,7 @@ class Worker:
         env = {
             "MULTI_FREEHAND_HOME": str(self.home),
             "MULTI_FREEHAND_AGENT": self.address,
+            "MULTI_FREEHAND_PLUGINS": str(REPO_ROOT / "plugins"),
             "PATH": str(self.home / "bin") + ((os.pathsep + existing_path) if existing_path else ""),
             "PYTHONPATH": str(REPO_ROOT)
             + ((os.pathsep + existing_pythonpath) if existing_pythonpath else ""),
@@ -259,6 +260,7 @@ class Worker:
                 agent.transcript_path = cfg.transcript_path(self.home, self.id)
                 agent.prompt_path = prompt_path
                 agent.bash_env = self._bash_env()
+                agent.workdir = self.home
                 agent.tool_handlers = {"message": self._tool_message, "fork": self._tool_fork, "merge": self._tool_merge}
                 self._last_merge_hint = ""
                 agent.before_step = self._before_step

@@ -9,8 +9,8 @@ import tempfile
 from pathlib import Path
 
 
-def exchange(plugin_dir: Path, op: str, data: dict):
-    root = plugin_dir / "state"
+def exchange(state_dir: Path, op: str, data: dict):
+    root = Path(state_dir)
     if op == "init":
         root.mkdir(parents=True, exist_ok=True)
         return
@@ -54,5 +54,12 @@ def atomic_write(path, text):
 
 
 if __name__ == "__main__":
-    payload = json.load(sys.stdin)
-    exchange(Path(payload["pluginDir"]), "init", {})
+    payload = json.load(sys.stdin) if not sys.stdin.isatty() else {}
+    state_dir = payload.get("pluginStateDir") if isinstance(payload, dict) else None
+    if not state_dir:
+        home = Path(os.environ.get("MULTI_FREEHAND_HOME") or (Path.cwd() / ".multi-freehand")).expanduser()
+        plugin = payload.get("plugin") if isinstance(payload, dict) else None
+        if not plugin:
+            plugin = Path(payload.get("pluginDir") or ".").name
+        state_dir = home / "states" / "plugins" / plugin
+    exchange(Path(state_dir), "init", {})

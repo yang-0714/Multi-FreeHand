@@ -22,6 +22,6 @@ python3 plugins/backend/abox/start.py stop /root/multi-freehand-live
 
 `start` 创建 runtime 时，通过子进程环境传入 `ABOX_INIT=1` 和 `ABOX_NO_UPDATE_CHECK=1`，关闭 Agent 执行 bash 时的 ABox 欢迎横幅和升级提醒；保留登录环境加载、命令 stdout/stderr 和退出码。这两个变量仅随进程继承，不写入实例配置，也不修改启动器自身环境。普通启动入口不添加 ABox 变量。已运行的 runtime 继续复用原有环境，需停止后通过 ABox `start` 启动才会采用新设置。自定义 `shell_environment_policy` 仍按其规则过滤或覆盖继承的变量。
 
-升级旧管理服务：在无进行中任务时，先使用旧版 `start.py stop <实例根目录>` 停止旧 Web 及它拥有的 runtime，再更新源码，从本机 Start 或上述命令启动新版 runtime。本机插件安装副本也需更新；原 `app` 配置不再使用，改用源码目录和 runtime 端口。`manager` 命令已移除。旧的 ABox Web 应用可停用，新的流程不访问它。
+升级旧管理服务：在无进行中任务时，先使用旧版 `start.py stop <实例根目录>` 停止旧 Web 及它拥有的 runtime，再更新本机与 ABox 远端仓库的源码，从本机 Start 或上述命令启动新版 runtime。原 `app` 配置不再使用，改用源码目录和 runtime 端口。`manager` 命令已移除。旧的 ABox Web 应用可停用，新的流程不访问它。
 
-如果本机还有 `<home>/plugins/workspace/abox`，先将其移到 plugins 目录外备份，再运行 `multi-freehand --home <home> init` 安装新版。ABox 后端默认禁用，不会因安装自动切换实例。
+内置插件直接从仓库 `plugins/` 加载，不再使用实例内的安装副本。如果本机还有 `<home>/plugins/workspace/abox`，可将其移到 plugins 目录外备份；旧实例的插件状态可用 `multi-freehand --home <home> migrate` 迁入 `states/plugins/<plugin-id>/`。ABox 后端默认禁用，不会因安装自动切换实例。

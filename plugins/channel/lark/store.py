@@ -52,7 +52,7 @@ def ensure_lark_cli_store(
     app_id: str,
     app_secret: str,
 ) -> tuple[Path, Path]:
-    base = Path(home) / "plugins" / "channel" / "lark" / "state" / "cli" / account
+    base = Path(home) / "states" / "plugins" / "lark" / "cli" / account
     config_dir = base / "config"
     home_dir = base / "home"
     marker = base / "bound.json"

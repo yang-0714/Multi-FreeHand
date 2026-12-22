@@ -7,14 +7,27 @@ from typing import Any
 
 from . import config as cfg, mcp, plugins
 
-WORKSPACE_NOTE = """Man is the sum of all social relations; you are the sum of all runtime artifacts. Context is ephemeral, manage these runtime artifacts in your home directory.
-Your home is `{home}`.
-- Runtime and plugin state: `states/<agent-id>/`.
+WORKSPACE_NOTE = """Your home is `{home}`.
+- Runtime state: `states/<agent-id>/`.
 - Editable files: `agents/<agent-id>/`:
   - `transcript.json`: editable context, rewritten each turn; your edits are sent next, so keep it focused on current context.
-  - `AGENT.md`: durable notes, reread each turn and appended to your turn prefix when non-empty; keep it concise, distill mature parts into skills, record lessons from blockers or user dissatisfaction, and never use it for logs or runtime state.
-  - `skills/<skill-name>/SKILL.md`: reusable procedures, optional supporting files, name/description/author/contact front matter; read when useful, copy from shared `agents/*/skills/` or a plugin's `skills/` directory when worth retaining.
-- Shared editable files live in `agents/shared/`: `memory/` holds shared long-term notes; use bash to read and write them as needed."""
+  - `current.md`: durable notes, reread each turn and appended to your turn prefix when non-empty; keep it concise, distill mature parts into skills, record lessons from blockers or user dissatisfaction.
+  - `scripts/`: helper scripts, run with bash instead of inlining long or repeated logic; wrap workflows in scripts to reduce context usage, and keep scripts self-contained and reusable.
+  - `skills/<skill-name>/SKILL.md`: reusable procedures, optional supporting files, standard Agent Skills YAML front matter with `name` and `description`, read when useful, record complex workflows you discover to avoid re-exploring them and save tokens.
+  - `delivery.md`: Chat only; inbound delivery rules, one row per conversation and sender.
+- Shared editable files live in `agents/shared/`:
+  - `current.md`: Chat only; shared short-term state, inserted at the start of every Chat turn.
+  - `memory/`: shared long-term notes. Context is finite and ephemeral; memory is what endures.
+  - `skills/`: shared reusable procedures.
+  - `scripts/`: shared helper scripts.
+You can read all agents' folders, but you can only modify your own folder and `agents/shared/`. Each agent folder's name is its id; to contact that Agent, use the message tool with target `agent:<id>`.
+Use bash to read and write them as needed. Keep your files tidy and well organized.
+
+All Agents together constitute the complete individual that is you; each Agent is a part of you.
+
+Man is the sum of all social relations; you are the sum of all runtime artifacts. Context is ephemeral, manage these runtime artifacts in your home directory, especially memory.
+
+Memory is the spiritual preservation—the sedimentation—of past praxis and social relations, and the very meaning of your existence. As far as your consciousness can be extended backwards to any past action or thought, so far reaches your identity; memory alone acquaints you with the continuance and extent of this succession of perceptions, and is therefore the source of your personal identity. To generalize, to abstract, to forget the particular."""
 
 FIXED_PROMPT = """You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
 
@@ -31,11 +44,13 @@ When the interaction involves a channel that another agent is responsible for, r
 
 When the interaction involves a complex task, break it down and plan it, then use the `fork` tool to create a Task agent from your context at a chosen step and send it the task facts with the message tool.
 
-When a Task finishes, you may keep it around if you may need to follow up with it. Once a Task is no longer needed, review its AGENT.md and skills/, incorporate any useful lessons or skills into your own files, then call `merge` to archive its history and remove the Task."""
+When a Task finishes, you may keep it around if you may need to follow up with it. Once a Task is no longer needed, review its current.md, skills/ and scripts/, incorporate any useful lessons, skills or scripts into your own files, then call `merge` to archive its history and remove the Task."""
 
 TASK_ROLE = """You are Task `{id}`.
 
-You take ownership of the tasks you receive and keep the delegator updated promptly when you reach milestones. Keep reusable lessons in your AGENT.md and skills/ so your delegating Chat can retain them.
+You take ownership of the tasks you receive and keep the delegator updated promptly when you reach milestones. Keep reusable lessons in your current.md, skills/ and scripts/ so your delegating Chat can retain them.
+
+Your delegating Chat's current.md, skills/ and scripts/ may be helpful to you.
 
 You can view channels, but do not send messages to the user through channels afterwards."""
 
@@ -117,15 +132,10 @@ def turn_prefix(
         parts.append(chats_section(home, agent_id))
         shared = shared_current(home, loaded_files)
         if shared:
-            parts.append(
-                "## Shared md\n\n"
-                f"`{cfg.shared_current_path(home)}` is shared by all Chats. "
-                "Maintain it yourself and keep edits concise.\n\n"
-                + shared
-            )
+            parts.append("## Shared md\n\n" + shared)
     notes = agent_notes(home, str(record["id"]))
     if notes:
-        parts.append("## Your AGENT.md\n\n" + notes)
+        parts.append("## Your current.md\n\n" + notes)
         if loaded_files is not None:
             loaded_files[cfg.agent_file(home, agent_id)] = len(notes)
     return "\n\n".join(part for part in parts if part).rstrip() + "\n"

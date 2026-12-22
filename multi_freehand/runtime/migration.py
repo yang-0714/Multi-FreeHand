@@ -42,7 +42,8 @@ def _move_files(home: Path):
                 if file.is_dir() and (file / "SKILL.md").is_file():
                     relocate(file, dest / "skills" / file.name)
                 else:
-                    relocate(file, dest / ("skills/initial/SKILL.md" if file.name == "SKILL.md" else file.name))
+                    name = "current.md" if file.name == "AGENT.md" else file.name
+                    relocate(file, dest / ("skills/initial/SKILL.md" if file.name == "SKILL.md" else name))
             entry.rmdir()
         if not any(skills.iterdir()):
             skills.rmdir()
@@ -60,13 +61,25 @@ def _move_files(home: Path):
                                   ("bili/.followings.lock", ".followings.lock")):
             relocate(folder / name, state / target_name)
         relocate(record, state / "record.json")
-    from . import plugin_registry
+    if agents.is_dir():
+        for folder in agents.iterdir():
+            if folder.is_dir() and folder.name != "shared":
+                legacy = folder / "AGENT.md"
+                if legacy.is_file() and not (folder / "current.md").exists():
+                    legacy.rename(folder / "current.md")
+    from . import config as cfg, plugin_registry
+
+    plugins_root = home / "plugins"
     for plugin in plugin_registry.list_plugins(home):
-        dest = plugin["path"] / "state"
         name = plugin["id"]
+        dest = cfg.plugin_state_dir(home, name)
         relocate(old / name, dest)
         relocate(old / "channels" / name, dest / "accounts")
         relocate(home / "channels" / name, dest)
+        if plugin["root"] == plugins_root.resolve():
+            relocate(plugin["path"] / "state", dest)
+        else:
+            relocate(plugins_root / plugin["relative"] / "state", dest)
     for path in (old / "channels", old, home / "channels"):
         if path.is_dir() and not any(path.iterdir()):
             path.rmdir()

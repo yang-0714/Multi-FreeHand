@@ -1,9 +1,8 @@
 {
   "storage": "../../_shared/storage.py",
-  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
   "kind": "external",
-  "description": "Bilibili private messages, comments and comment replies across video/dynamic/article and other comment resources, and incremental receiving of private messages, comment replies, and @ mentions through the plugin CLI; videos, users, dynamics, search, favorites, and interactions through `bili` (bilibili-cli); other SDK capabilities through `bili-python` + `bilibili_api`.",
-  "cli": ["python3", "cli.py"],
+  "description": "Bilibili private messages, comments and comment replies across video/dynamic/article and other comment resources, and incremental receiving of private messages, comment replies, and @ mentions through channel scripts; videos, users, dynamics, search, favorites, and interactions through `bili` (bilibili-cli); other SDK capabilities through `bili-python` + `bilibili_api`.",
+  "runtime": ["python3", "runtime.py"],
   "dependencyEnvironments": ["python3", "auth.py", "--dependency-environments"],
   "dependencies": [
     {
@@ -23,10 +22,8 @@
       "module": "qrcode"
     }
   ],
-  "system": ["python3", "cli.py", "system"],
-  "account": ["python3", "cli.py", "_account"],
-  "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
-  "agentInit": ["python3", "../../_shared/agent_init.py"],
+  "system": ["python3", "runtime.py", "system"],
+  "account": ["python3", "runtime.py", "_account"],
   "bin": {
     "bili": ["python3", "auth.py"],
     "bili-python": ["python3", "sdk.py"]

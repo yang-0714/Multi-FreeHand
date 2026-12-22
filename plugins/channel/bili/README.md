@@ -2,7 +2,7 @@
 
 Multi-FreeHand 的 B 站渠道插件。插件自身提供 B 站私信、视频/动态/专栏等资源的评论与评论回复发送，以及私信、评论回复与 @ 通知的增量轮询、账号校验和聊天账号接入；更完整的 B 站能力依赖下面两个外部能力，并用同一份渠道账号凭证统一授权。
 
-运行环境要求 Python 3.10+，且 `python3` 在 `PATH` 中；插件的 CLI、私信收发和轮询逻辑只使用 Python 标准库。以下外部能力按功能需要准备：扫码登录需要 `qrcode`，回复 `comment:*` 目标需要 `bilibili_api`，完整 `bili` CLI 能力需要 `bilibili-cli`。
+运行环境要求 Python 3.10+，且 `python3` 在 `PATH` 中；插件的运行时脚本、私信收发和轮询逻辑只使用 Python 标准库。以下外部能力按功能需要准备：扫码登录需要 `qrcode`，回复 `comment:*` 目标需要 `bilibili_api`，完整 `bili` CLI 能力需要 `bilibili-cli`。
 
 ## 外部依赖
 
@@ -56,7 +56,7 @@ ABox 当前实例的对应路径：
 - 外部 CLI：`/usr/local/bin/bili` → `/opt/uv-tools/bilibili-cli/bin/bili`
 - SDK Python：`/root/xiaoyu-runtime-live/bili-python/bin/python`
 
-### 3. 配置账号（`plugins/channel/bili/state/config.json`）
+### 3. 配置账号（`states/plugins/bili/config.json`）
 
 ```json
 {
@@ -85,28 +85,28 @@ ABox 当前实例的对应路径：
 在 Web 的 B 站账号弹窗扫码登录后，插件只写一份凭证文件：
 
 ```text
-<home>/plugins/channel/bili/state/accounts/<account>.json   (0600)
+<home>/states/plugins/bili/accounts/<account>.json   (0600)
 ```
 
-字段：`sessdata`、`bili_jct`、`ac_time_value`、`buvid3`、`buvid4`、`dedeuserid`、`saved_at`。
+字段：`sessdata`、`bili_jct`、`ac_time_value`、`buvid3`、`buvid4`、`dedeuserid`、`saved_at`。设备标识单独保存在同目录的 `<account>.device.json`（0600），由评论发送或 `bili-python` 首次需要时自动补齐。
 
 这一次登录会同时授权两个外部能力，不需要再单独执行 `bili login`：
 
 1. **外部 `bili` CLI**：`<home>/bin/bili` 是插件 shim（`auth.py`）。运行时会解析当前 Chat 的 B 站账号，把同一份凭证写到账号沙箱
-   `<home>/plugins/channel/bili/state/cli-home/<account>/.bilibili-cli/credential.json`（0600），设置 `HOME` 为该沙箱后执行真实 `bilibili-cli`。外部 CLI 从 `~/.bilibili-cli/credential.json` 读取凭证。
+   `<home>/states/plugins/bili/cli-home/<account>/.bilibili-cli/credential.json`（0600），设置 `HOME` 为该沙箱后执行真实 `bilibili-cli`。外部 CLI 从 `~/.bilibili-cli/credential.json` 读取凭证。
 2. **`bilibili_api` SDK**：`<home>/bin/bili-python` 是插件 shim（`sdk.py`）。运行时同样解析账号并准备上述沙箱，设置 `HOME`、`BILI_CREDENTIAL_FILE` 和 `PYTHONPATH` 后执行账号配置的 `python` 解释器。脚本里通过 `bili_auth.credential()` 获取当前账号的 `bilibili_api.utils.network.Credential`，不需要也不应该把密钥写进命令行或源码。
 
-插件自身的私信收发/轮询、账号校验和二维码生成也读取同一份 `plugins/channel/bili/state/accounts/<account>.json`。
+插件自身的私信收发/轮询、账号校验和二维码生成也读取同一份 `states/plugins/bili/accounts/<account>.json`。
 
 如果登录失效，在 Web 账号弹窗重新扫码即可同时刷新上述两边；不要在 agent 里另行执行 `bili login` 覆盖沙箱凭证。
 
 ## 使用
 
-### 插件 CLI
+### 渠道脚本
 
 ```bash
-multi-freehand plugin bili --help
-multi-freehand plugin bili verify '{"account":"<account>"}'
+cat agents/<chat-id>/skills/bili/SKILL.md
+python3 agents/<chat-id>/scripts/bili_verify.py '{"account":"<account>"}'
 ```
 
 `send` 的 `target` 支持：
@@ -122,11 +122,19 @@ multi-freehand plugin bili verify '{"account":"<account>"}'
 
 `<video>` 支持 BVID（`BV...`）、`av` 号和数字 aid。非视频资源的 `<kind>` 支持 `dynamic`（17）、`dynamic_draw`（11）、`article`（12）、`audio`（14）、`audio_list`（19）、`activity`（4）、`black_room`（6）、`manga`（22）、`cheese`（33）或 `type<business_id>`；`<id>` 是对应的数字资源 ID（如动态/opus ID、cvid、auid）。评论与评论回复通过账号 `python` 环境中的 `bilibili_api.comment.send_comment` 发送，只支持文本。
 
+评论发送会做以下保护：
+
+- 发送前检查账号等级；LV0 账号直接拒绝并提示先完成 B 站等级测试。
+- 自动把 `@` 后的空白去掉（`@ 昵称` → `@昵称`），避免 @ 只成为普通文字。
+- 发完后通过 `x/v2/reply/detail` 复核评论状态：`state=0` 为公开；`state=17` 等非零状态视为仅自己可见，回执 `sent` 记为 `"unknown"` 并暂停评论写操作 2 小时。
+- 遇到 B 站风控错误码 `-352`、`-412`、`-509`、`12015` 时暂停评论写操作 30 分钟；连续评论之间至少间隔 10 秒。
+- 设备标识（`buvid3`、`buvid4`、`b_nut`、`_uuid`、`bili_ticket`）持久化在 `states/plugins/bili/accounts/<account>.device.json`，评论发送、`bili` CLI 沙箱和 `bili-python` 共用同一套设备标识。
+
 ```bash
-multi-freehand plugin bili send '{"target":"<uid>","text":"hello"}'
-multi-freehand plugin bili send '{"target":"comment:BV1...","text":"hello"}'
-multi-freehand plugin bili send '{"target":"comment:BV1...:<root>:<parent>","text":"hello"}'
-multi-freehand plugin bili send '{"target":"comment:dynamic:<id>:<root>","text":"hello"}'
+python3 agents/<chat-id>/scripts/bili_send.py '{"target":"<uid>","text":"hello"}'
+python3 agents/<chat-id>/scripts/bili_send.py '{"target":"comment:BV1...","text":"hello"}'
+python3 agents/<chat-id>/scripts/bili_send.py '{"target":"comment:BV1...:<root>:<parent>","text":"hello"}'
+python3 agents/<chat-id>/scripts/bili_send.py '{"target":"comment:dynamic:<id>:<root>","text":"hello"}'
 ```
 
 ### 收信与对称回复
@@ -143,7 +151,7 @@ multi-freehand plugin bili send '{"target":"comment:dynamic:<id>:<root>","text":
 
 ### 普通消息投递
 
-要改变某个会话里某位发信人的投递方式，编辑 B 站 Chat 的 agent 文件夹（`AGENT.md` 同目录）下的 `delivery.md`。文件是一张 Markdown 表格，三列依次是会话 peer（私信为对方 UID，评论为 `comment:<...>` 对称地址）、发信人 UID 和投递方式：
+要改变某个会话里某位发信人的投递方式，编辑 B 站 Chat 的 agent 文件夹（`current.md` 同目录）下的 `delivery.md`。文件是一张 Markdown 表格，三列依次是会话 peer（私信为对方 UID，评论为 `comment:<...>` 对称地址）、发信人 UID 和投递方式：
 
 ```markdown
 | peer | sender | mode |
@@ -154,7 +162,7 @@ multi-freehand plugin bili send '{"target":"comment:dynamic:<id>:<root>","text":
 
 名单优先。`steer` 在运行中的下一步插入消息；`remind` 入队并在 Chat 忙时提醒有待处理消息；`queue` 安静入队；`none` 不入队、不唤醒。
 
-名单中没有的发信人按是否被当前账号关注决定默认投递：发信人在账号的关注列表中（`/x/relation/followings`）默认走 `remind`，其他默认走 `queue`。`agentStateInit` 准备 `states/<id>/`，插件将关注名单保存为其中的 `followings.json`，每 24 小时最多刷新一次；多页刷新会记录断点以便轮询进程重启后继续，刷新失败时保留旧副本并在 1 小时后重试。尚未绑定 Chat 时未配置发信人按 `queue` 投递且不刷新关注名单。`agentInit` 准备 `agents/<id>/delivery.md`，新建时只有表头；修改从下一条消息生效，删除对应行即恢复默认规则。
+名单中没有的发信人按是否被当前账号关注决定默认投递：发信人在账号的关注列表中（`/x/relation/followings`）默认走 `remind`，其他默认走 `queue`。插件将关注名单保存为 `states/<id>/followings.json`，每 24 小时最多刷新一次；多页刷新会记录断点以便轮询进程重启后继续，刷新失败时保留旧副本并在 1 小时后重试。尚未绑定 Chat 时未配置发信人按 `queue` 投递且不刷新关注名单。`agents/<id>/delivery.md` 由核心在创建 Chat 时生成，新建时只有表头；修改从下一条消息生效，删除对应行即恢复默认规则。
 
 B 站插件收到的每条原始入站消息（私信、评论回复、@ 通知，包括投递结果为 `none` 的消息）都会以一行 JSON 追加到 `states/<id>/messages.jsonl`。每行字段为 `at`（毫秒时间戳）、`account`、`id`、`peer`、`sender`、`scope`、`delivery`（最终投递方式）和 `raw`（B 站接口返回的原始消息行）。Agent 可直接读取该文件查看历史消息；并发写入由同目录的 `.messages.lock` 保护。记录最多保留 24 小时，超过 1 天的消息会在下次写入归档时被丢弃。
 

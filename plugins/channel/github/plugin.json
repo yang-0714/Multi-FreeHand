@@ -1,13 +1,10 @@
 {
   "storage": "../../_shared/storage.py",
-  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
   "kind": "external",
-  "description": "GitHub notifications and issue/PR comments: verify a classic personal access token, list and read notifications, comment on issues or pull requests, reply to inline review comments, and incrementally receive GitHub notifications through the plugin CLI.",
-  "cli": ["python3", "cli.py"],
-  "system": ["python3", "cli.py", "system"],
-  "account": ["python3", "cli.py", "_account"],
-  "agentStateInit": ["python3", "../../_shared/agent_init.py", "state"],
-  "agentInit": ["python3", "../../_shared/agent_init.py"],
+  "description": "GitHub notifications and issue/PR comments: verify a classic personal access token, list and read notifications, comment on issues or pull requests, reply to inline review comments, and incrementally receive GitHub notifications through channel scripts.",
+  "runtime": ["python3", "runtime.py"],
+  "system": ["python3", "runtime.py", "system"],
+  "account": ["python3", "runtime.py", "_account"],
   "channel": {
     "label": "GitHub",
     "create": {

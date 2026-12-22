@@ -776,7 +776,7 @@ class TiebaClient:
         return self.credential_path().with_suffix(".jar")
 
     def state_dir(self) -> Path:
-        return c.installed_dir(self.pdir) / "state"
+        return c.plugin_state_dir(self.pdir)
 
     def cache_path(self) -> Path:
         return self.state_dir() / "cache" / f"{self.account}.json"

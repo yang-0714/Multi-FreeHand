@@ -147,7 +147,7 @@ def help_text(channel: str, ids: str, example: str) -> str:
     return f"""
 
 Inbound message delivery:
-  Edit delivery.md (a Markdown table) in the bound Chat's agent folder (beside AGENT.md).
+  Edit delivery.md (a Markdown table) in the bound Chat's agent folder (beside current.md).
   Table columns: | peer | sender | mode |. Keys: {ids}.
   Example row: {example}
   The sender rule takes priority even over an explicit @ of this bot: steer (inject at the next step),

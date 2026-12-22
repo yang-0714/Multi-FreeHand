@@ -12,13 +12,13 @@
 - 需要飞书机器人应用的 App ID 和 App Secret（使用原生 Webhook 时可选 Verification Token）；机器人需具备收发消息、读取消息/会话和接收事件订阅的权限。
 - 需要网络访问飞书 API（默认 `https://open.feishu.cn`，可通过账号 `baseURL` 修改）以及 `lark-cli` 事件长连接所需服务。
 
-插件通过 `lark-cli` 长连接接收消息和用户的表情回应，也支持通过原生 webhook 接收消息。Chat 以绑定的机器人账号向飞书会话发送消息。账号配置见 [config.schema.json](config.schema.json)，命令用法见 `multi-freehand plugin lark --help`。
+插件通过 `lark-cli` 长连接接收消息和用户的表情回应，也支持通过原生 webhook 接收消息。Chat 以绑定的机器人账号向飞书会话发送消息。账号配置见 [config.schema.json](config.schema.json)，操作说明与脚本见 `skills/lark/SKILL.md`（创建 Chat 时复制到 Chat 的 `skills/` 与 `scripts/`）。
 
 ## 普通消息投递
 
-要改变某人在某个会话里的投递方式，编辑飞书 Chat 的 agent 文件夹（`AGENT.md` 同目录）下的 `delivery.md`。文件是一张 Markdown 表格，三列依次是会话 `chat_id`、发送者 `open_id` 和投递方式：
+要改变某人在某个会话里的投递方式，编辑飞书 Chat 的 agent 文件夹（`current.md` 同目录）下的 `delivery.md`。文件是一张 Markdown 表格，三列依次是会话 `chat_id`、发送者 `open_id` 和投递方式：
 
-`agentInit` 准备 `agents/<id>/delivery.md`，供 Chat 编辑；`agentStateInit` 准备 `states/<id>/recent-sends.json`，供插件记录最近 24 小时联系过的发送者。
+核心在创建 Chat 时生成 `agents/<id>/delivery.md`（供 Chat 编辑）和 `states/<id>/recent-sends.json`（供插件记录最近 24 小时联系过的发送者）。
 
 ```markdown
 | peer | sender | mode |

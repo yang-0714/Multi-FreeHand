@@ -52,12 +52,6 @@ def one_of(value: Any, values: list[str], label: str) -> str:
     return value
 
 
-def integer_arg(value: Any, label: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{label} must be an integer")
-    return value
-
-
 def read_json(path: Path, default: Any) -> Any:
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -73,13 +67,12 @@ def write_json(path: Path, value: Any) -> None:
     os.replace(tmp, path)
 
 
-def installed_dir(pdir: Path) -> Path:
-    relative = pdir.resolve().relative_to(Path(__file__).resolve().parents[1])
-    return home() / "plugins" / relative
+def plugin_state_dir(pdir: Path) -> Path:
+    return home() / "states" / "plugins" / Path(pdir).resolve().name
 
 
 def state_path(pdir: Path) -> Path:
-    return installed_dir(pdir) / "state" / "state.json"
+    return plugin_state_dir(pdir) / "state.json"
 
 
 def load_state(pdir: Path, seed: Any) -> Any:
@@ -106,7 +99,7 @@ def save_state(pdir: Path, state: Any) -> None:
 
 
 def load_config(pdir: Path) -> dict[str, Any]:
-    path = installed_dir(pdir) / "state" / "config.json"
+    path = plugin_state_dir(pdir) / "config.json"
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -195,16 +188,6 @@ def print_help(plugin: str, operations: dict[str, str], extra: str = "") -> None
     print(help_text(plugin, operations, extra))
 
 
-def plugin_system(plugin: str, pdir: Path, operations: dict[str, str], extra_help: str = "") -> str:
-    manifest = read_json(Path(pdir) / "plugin.json", {})
-    description = str(manifest.get("description") or "").strip() if isinstance(manifest, dict) else ""
-    parts = [f"## Plugin `{plugin}`"]
-    if description:
-        parts.append(description)
-    parts.append(help_text(plugin, operations, extra_help))
-    return "\n\n".join(parts)
-
-
 def run_domain(
     plugin: str,
     pdir: Path,
@@ -258,6 +241,54 @@ def run_domain(
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 1
+
+
+def run_operation(
+    plugin: str,
+    pdir: Path,
+    seed: Any,
+    op: str,
+    execute: Callable[[str, dict[str, Any], Any, Ctx], Any],
+    *,
+    persist: Callable[[Any], None] | None = None,
+) -> int:
+    """Run one agent-facing channel script operation with the normal state transaction."""
+    ctx = Ctx(plugin, pdir)
+    argv = sys.argv[1:]
+    try:
+        args: dict[str, Any] = {}
+        if len(argv) > 1:
+            raise ValueError("expected one JSON object argument or '-'")
+        if argv:
+            raw = sys.stdin.read() if argv[0] == "-" else argv[0]
+            try:
+                args = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"arguments must be valid JSON: {exc}") from None
+            if not isinstance(args, dict):
+                raise ValueError("arguments must be a JSON object")
+        with state_lock(pdir):
+            state = load_state(pdir, seed)
+            result = execute(op, args, state, ctx)
+            if persist is None:
+                write_json(state_path(pdir), state)
+            else:
+                persist(state)
+        if isinstance(result, str):
+            print(result)
+        else:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def runtime_help_text(plugin: str, operations: dict[str, str]) -> str:
+    lines = [f"{plugin} channel runtime", "", "Internal operations used by Multi-FreeHand:"]
+    for op, description in operations.items():
+        lines.append(f"  {op}: {description}")
+    return "\n".join(lines)
 
 
 def parse_stdin_json() -> dict[str, Any]:
@@ -430,17 +461,17 @@ def account_of(plugin: str, args: dict[str, Any], ctx: Ctx) -> tuple[str, dict[s
 def channel_credential_path(pdir: Path, account: str) -> Path:
     if not ACCOUNT_RE.fullmatch(account):
         raise ValueError("Invalid account identifier")
-    return installed_dir(pdir) / "state" / "accounts" / f"{account}.json"
+    return plugin_state_dir(pdir) / "accounts" / f"{account}.json"
 
 
 def read_channel_credential(pdir: Path, account: str) -> dict[str, Any]:
     from _shared.storage import exchange
-    return exchange(installed_dir(pdir), "credential.read", {"account": account}) or {}
+    return exchange(plugin_state_dir(pdir), "credential.read", {"account": account}) or {}
 
 
 def write_channel_credential(pdir: Path, account: str, value: dict[str, Any]) -> None:
     from _shared.storage import exchange
-    exchange(installed_dir(pdir), "credential.write", {"account": account, "value": value})
+    exchange(plugin_state_dir(pdir), "credential.write", {"account": account, "value": value})
 
 
 def parse_channel_target(target: Any) -> dict[str, str | None]:
@@ -565,6 +596,9 @@ def send_receipt(
     except HttpError as exc:
         receipt["sent"] = False if exc.rejected else "unknown"
         receipt["error"] = str(exc)
+        code = getattr(exc, "code", None)
+        if isinstance(code, int) and not isinstance(code, bool):
+            receipt["code"] = code
     except Exception as exc:  # noqa: BLE001
         receipt["sent"] = "unknown"
         receipt["error"] = str(exc)

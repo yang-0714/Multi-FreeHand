@@ -210,14 +210,14 @@ class PluginDependencyTests(unittest.TestCase):
                 result = plugin_registry.set_plugin_enabled(home, "demo", True)
             self.assertEqual(result, {"id": "demo", "enabled": True})
             ensure.assert_called_once()
-            updated = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+            updated = plugin_registry.get_plugin(home, "demo")
             self.assertTrue(updated["enabled"])
 
             plugin_registry.set_plugin_enabled(home, "demo", False)
             with patch.object(plugin_deps, "ensure_plugin_dependencies", side_effect=RuntimeError("boom")):
                 with self.assertRaisesRegex(plugin_registry.PluginError, "plugin demo: .*demo-pkg.*boom"):
                     plugin_registry.set_plugin_enabled(home, "demo", True)
-            still_disabled = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+            still_disabled = plugin_registry.get_plugin(home, "demo")
             self.assertFalse(still_disabled["enabled"])
 
 

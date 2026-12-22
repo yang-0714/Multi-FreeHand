@@ -31,9 +31,10 @@ Web 从 `plugin.json` 读取 `channel.login = "qr"` 和账号信息，**无需 B
 
 ## Agent Skill
 
-`skills/boss-risk-control/SKILL.md` 是随插件分发的公用防风控操作规范，位于插件自己的目录内
-（`plugins/channel/boss/skills/boss-risk-control/SKILL.md`），随插件目录一起安装和更新。所有 Agent 都可读取；
-Chat 的渠道提示也会指向该 skill。规范覆盖 code=36/安全验证处理、发送节奏与每日配额、
+`skills/` 目录包含 `boss/SKILL.md`（渠道操作说明）和 `boss-risk-control/SKILL.md`（防风控与安全操作规范）。
+创建 Boss Chat 时，这两个 skill 以及 `scripts/` 下的渠道脚本会一起复制到 Chat 的 `skills/`、`scripts/` 目录，
+Agent 可直接读取并自由修改自己的副本；插件源仍保留在 `plugins/channel/boss/` 下随仓库更新，
+之后修改插件不会覆盖已有 Chat。规范覆盖 code=36/安全验证处理、发送节奏与每日配额、
 会话身份与回执核对、敏感话题人工接管和专用浏览器资料隔离。
 
 Linux 自动查找 `google-chrome`、`chromium`、`chromium-browser`；macOS 支持标准
@@ -47,27 +48,25 @@ HeadlessChrome UA 与自动化标记），仍可能触发平台风控；接口�
 `verification-click {"x":..,"y":..}` 转发点击并查看点击后的截图，完成验证后执行 `verify`。
 插件不会绕过验证码。
 
-每个账号使用私有目录 `plugins/channel/boss/state/browser/<account>/profile`，
+每个账号使用私有目录 `states/plugins/boss/browser/<account>/profile`，
 Chrome 的调试端口仅绑定回环地址。目录权限 0700；扫码 session 文件 0600。
 Cookie 留在浏览器资料中；标准 credential 只保存 `provider: browser-cdp-v1` 和显示名，
 用于 Worker 的账号发现。资料目录应当按登录凭证保护，迁移账号需同时迁移它。
 `browser-close` 关闭该账号浏览器、保留资料；删除账号配置不会自动销毁浏览器资料。
 
-## CLI
+## 渠道脚本
 
-下面各命令都支持 `account`（省略时使用绑定账号或 `default`）：
+下面各脚本都支持 `account`（省略时使用绑定账号或 `default`）；扫码登录由 Web 运行时处理。
 
 ```bash
-multi-freehand plugin boss login-start '{"account":"default"}'
-multi-freehand plugin boss login-poll '{"account":"default","key":"上一步的key"}'
-multi-freehand plugin boss verify '{"account":"default"}'
-multi-freehand plugin boss inbox '{"account":"default","page":1}'
-multi-freehand plugin boss thread '{"account":"default","target":"dm:bossId:jobId"}'
-multi-freehand plugin boss send '{"account":"default","target":"dm:bossId:jobId","text":"您好","idempotencyKey":"reply-001"}'
-multi-freehand plugin boss sync '{"account":"default"}'
-multi-freehand plugin boss browser-close '{"account":"default"}'
-multi-freehand plugin boss verification-shot '{"account":"default"}'
-multi-freehand plugin boss verification-click '{"account":"default","x":640,"y":420}'
+python3 agents/<chat-id>/scripts/boss_verify.py '{"account":"default"}'
+python3 agents/<chat-id>/scripts/boss_inbox.py '{"account":"default","page":1}'
+python3 agents/<chat-id>/scripts/boss_thread.py '{"account":"default","target":"dm:bossId:jobId"}'
+python3 agents/<chat-id>/scripts/boss_send.py '{"account":"default","target":"dm:bossId:jobId","text":"您好","idempotencyKey":"reply-001"}'
+python3 agents/<chat-id>/scripts/boss_sync.py '{"account":"default"}'
+python3 agents/<chat-id>/scripts/boss_browser_close.py '{"account":"default"}'
+python3 agents/<chat-id>/scripts/boss_verification_shot.py '{"account":"default"}'
+python3 agents/<chat-id>/scripts/boss_verification_click.py '{"account":"default","x":640,"y":420}'
 ```
 
 `inbox` 返回可直接使用的 `target`，其组成 ID 使用 URL 编码。读取和发送必须使用稳定的
@@ -109,7 +108,7 @@ Boss ID + 职位 ID；姓名、公司名、列表下标不会用来选择收件�
 该账号对应方向暂停，其他账号不受影响。人工检查实际 Boss 会话及绑定 Chat 后可执行：
 
 ```bash
-multi-freehand plugin boss resume '{"account":"default","acknowledgeUnknown":true}'
+python3 agents/<chat-id>/scripts/boss_resume.py '{"account":"default","acknowledgeUnknown":true}'
 ```
 
 恢复会跳过不确定的旧入站消息，不重试旧发送；若需补发，用新的显式请求。

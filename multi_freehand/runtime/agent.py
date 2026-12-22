@@ -206,7 +206,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "parallel_tool_calls": True,
     "keep_reasoning_items": True,
     "compaction": dict(_compaction.DEFAULTS),
-    "workdir": "/app",
     "bash_timeout_s": 120,
     "tool_output_max_chars": 40000,
     "image_max_bytes": 4000000,
@@ -241,7 +240,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
         "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
-        "workdir": "cwd of bash and the base for relative paths",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
@@ -302,7 +300,7 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "type": "function",
         "name": "bash",
         "description": (
-            f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
+            f"Run a bash command (bash -lc) as {user} in the instance home directory. Returns combined stdout+stderr and the "
             "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
             "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
         ),
@@ -969,6 +967,7 @@ class Agent:
         self.prompt_path: Path | None = None
         self.tool_handlers: dict[str, Callable[[dict[str, Any], int], str]] = {}
         self.bash_env: dict[str, str] = {}
+        self.workdir: Path | None = None
         self.before_step: Callable[["Agent"], Any] | None = None
         self.before_turn_end: Callable[["Agent", str], str | None] | None = None
         self.refresh_config: Callable[[], None] | None = None
@@ -2085,7 +2084,7 @@ class Agent:
         if isinstance(raw_max_chars, bool) or not math.isfinite(chars_value) or chars_value != int(chars_value) or chars_value < 1:
             return f"bash: max_chars must be a positive integer, got {json.dumps(raw_max_chars)[:200]}; the command was not run"
         max_chars = int(chars_value)
-        cwd = self.cfg.get("workdir") or "/app"
+        cwd = str(self.workdir or self.cfg.get("workdir") or "/app")
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))

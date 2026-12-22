@@ -35,10 +35,10 @@ def prepare(root: Path) -> None:
 
     home = root / "home"
     load_secrets(root / "secrets.env")
-    if not (home / "plugins").exists():
-        plugins.install_bundled(home)
+    cfg.ensure_layout(home)
+    plugins.install_bundled(home)
     if not cfg.config_path(home).exists():
-        cfg.write_json(cfg.config_path(home), {"workdir": str(home / "workspace"), "model_adapter": "abox"})
+        cfg.write_json(cfg.config_path(home), {"model_adapter": "abox"})
     plugin = plugin_registry.get_plugin(home, "abox")
     if plugin and not plugin["enabled"]:
         plugin_registry.set_plugin_enabled(home, "abox", True)

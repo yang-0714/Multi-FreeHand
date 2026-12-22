@@ -199,19 +199,17 @@ def cmd_plugins(_args: argparse.Namespace) -> int:
     except plugin_registry.PluginError as exc:
         raise SystemExit(f"error: {exc}") from None
     if not registered:
-        print(f"No plugins are registered under {home / 'plugins'}.")
+        print("No plugins are registered.")
         return 0
     for plugin in registered:
         line = f"{plugin['id']}  [{plugin['kind']}]  {plugin['description']}".rstrip()
         print(line)
-        print(f"  cli: multi-freehand plugin {plugin['id']} --help")
     return 0
 
 
 def cmd_plugin_run(args: argparse.Namespace) -> int:
     if not args.name or args.name in ("-h", "--help"):
         cmd_plugins(args)
-        print("Run a plugin CLI with: multi-freehand plugin <name> [args...]")
         return 0
     home = _home()
     try:
@@ -435,7 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--delivery", choices=list(messages.DELIVERIES))
     p.set_defaults(func=cmd_channel_receive)
 
-    p = sub.add_parser("plugins", help="list plugins registered under <home>/plugins")
+    p = sub.add_parser("plugins", help="list plugins from the repository and <home>/plugins")
     p.set_defaults(func=cmd_plugins)
 
     p = sub.add_parser("plugin", help="run a registered plugin's CLI: `plugin NAME [ARGS...]`", add_help=False)

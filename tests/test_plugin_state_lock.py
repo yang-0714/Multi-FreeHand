@@ -45,7 +45,7 @@ class PluginStateLockTests(unittest.TestCase):
             second_out, second_err = second.communicate(timeout=10)
             self.assertEqual(first.returncode, 0, first_err or first_out)
             self.assertEqual(second.returncode, 0, second_err or second_out)
-            state = json.loads((Path(tmp) / "plugins" / "synthetic" / "state" / "state.json").read_text(encoding="utf-8"))
+            state = json.loads((Path(tmp) / "states" / "plugins" / "synthetic" / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(sorted(state["values"]), ["first", "second"])
 
 

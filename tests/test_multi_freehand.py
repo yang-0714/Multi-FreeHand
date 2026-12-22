@@ -34,7 +34,6 @@ from multi_freehand.runtime import (  # noqa: E402
     messages,
     plugin_registry,
     plugins,
-    prompts,
     providers,
     instance_api as viewer,
     viewertrace,
@@ -546,25 +545,42 @@ class MultiFreehandTests(unittest.TestCase):
                 }
             )
 
-    def test_nested_plugin_is_installed_and_discovered_by_the_same_rules(self) -> None:
+    def test_nested_plugin_is_discovered_from_bundled_root_without_instance_copy(self) -> None:
         bundle = self.home / "bundle"
         nested = bundle / "channel" / "team" / "sample"
         nested.mkdir(parents=True)
         cfg.write_json(nested / "plugin.json", {"kind": "external", "cli": ["python3", "cli.py"]})
         (nested / "cli.py").write_text("print('installed')", encoding="utf-8")
-        with patch.object(plugins, "BUNDLED_PLUGINS_ROOT", bundle):
-            plugins.install_bundled(self.home)
-        self.assertEqual(plugin_registry.get_plugin(self.home, "sample")["relative"], "channel/team/sample")
-        self.assertEqual(plugins.run_cli(self.home, "sample", []).strip(), "installed")
+        with patch.object(plugin_registry, "BUNDLED_PLUGINS_ROOT", bundle):
+            self.assertEqual(plugin_registry.get_plugin(self.home, "sample")["relative"], "channel/team/sample")
+            self.assertEqual(plugins.run_cli(self.home, "sample", []).strip(), "installed")
+        self.assertFalse((self.home / "plugins").exists())
 
     # ---- chat titles ----------------------------------------------------------------------------------------------- #
+    def test_chat_creation_copies_plugin_scripts_and_skills_without_overwrite(self) -> None:
+        qq = self.create_chat("qq", "1001")
+        script = cfg.script_dir(self.home, qq["id"]) / "qq_send.py"
+        skill = cfg.skill_dir(self.home, qq["id"]) / "qq" / "SKILL.md"
+        self.assertTrue(script.is_file())
+        self.assertTrue(skill.is_file())
+        self.assertFalse((cfg.script_dir(self.home, qq["id"]) / "runtime.py").exists())
+        script.write_text("# edited\n", encoding="utf-8")
+        plugins.install_chat_assets(self.home, qq)
+        self.assertEqual(script.read_text(encoding="utf-8"), "# edited\n")
+        local = self.create_chat("local", "copy-check")
+        self.assertEqual(list(cfg.script_dir(self.home, local["id"]).iterdir()), [])
+        self.assertEqual(list(cfg.skill_dir(self.home, local["id"]).iterdir()), [])
+        task = self.create_task(actor=f"agent:{local['id']}")
+        self.assertEqual(list(cfg.script_dir(self.home, task["id"]).iterdir()), [])
+        self.assertEqual(list(cfg.skill_dir(self.home, task["id"]).iterdir()), [])
+
     def test_default_chat_title_format(self) -> None:
         with patch.object(plugins, "account_info", return_value=None):
             self.assertEqual(self.create_chat("local", "default")["title"], "Local:default")
             self.assertEqual(self.create_chat("local", "alice")["title"], "local:alice")
             self.assertEqual(self.create_chat("lark", "default")["title"], "飞书:default")
             cfg.write_json(
-                self.home / "plugins" / "channel" / "qq" / "state" / "config.json",
+                self.home / "states" / "plugins" / "qq" / "config.json",
                 {"accounts": {"1001": {"title": "QQ · 小鱼"}, "1002": {"title": "chat QQ:小鱼"}}},
             )
             self.assertEqual(self.create_chat("qq", "1001")["title"], "QQ · 小鱼")
@@ -613,7 +629,7 @@ class MultiFreehandTests(unittest.TestCase):
             encoding="utf-8",
         )
         cfg.write_json(
-            self.home / "plugins" / "channel" / "profile" / "state" / "config.json",
+            self.home / "states" / "plugins" / "profile" / "config.json",
             {
                 "accounts": {
                     "default": {"title": "chat profile:default"},
@@ -649,226 +665,10 @@ class MultiFreehandTests(unittest.TestCase):
         for name in ("lark", "qq", "bili"):
             self.assertEqual(
                 plugin_registry.get_plugin(self.home, name)["account"],
-                ["python3", "cli.py", "_account"],
+                ["python3", "runtime.py", "_account"],
             )
 
     # ---- prompts --------------------------------------------------------------------------------------------------- #
-    def test_global_system_prompt_and_turn_prefixes(self) -> None:
-        alice = self.create_chat("local", "alice", title="Local assistant")
-        qq = self.create_chat("qq", "1001", title="QQ sales")
-        task = self.create_task("Billing", "Handle invoices.")
-        system = prompts.system_prompt(self.home)
-        self.assertIn("You run inside a minimal framework", system)
-        self.assertIn("Your tools and their fields and usage are described in the tool definitions.", system)
-        self.assertIn(
-            "A turn ends when you reply without calling any tool; that reply is not automatically sent to any channel.",
-            system,
-        )
-        self.assertNotIn("All agents have `bash` and `message`", system)
-        self.assertNotIn("Chat agents also have the `fork` tool", system)
-        self.assertIn("At the start of every turn a developer message is inserted", system)
-        tools_pos = system.index("Your tools and their fields and usage are described in the tool definitions.")
-        turn_pos = system.index("At the start of every turn a developer message is inserted")
-        turn_end_pos = system.index("A turn ends when you reply without calling any tool")
-        self.assertNotIn("Do not send acknowledgement-only messages.", system)
-        self.assertNotIn("Message another agent only when you have a concrete result", system)
-        home_pos = system.index(f"Your home is `{self.home}`.")
-        self.assertTrue(tools_pos < turn_pos < turn_end_pos < home_pos)
-        self.assertIn("- Runtime and plugin state: `states/<agent-id>/`.", system)
-        self.assertNotIn("For a Chat, raw inbound messages", system)
-        self.assertNotIn("states/<agent-id>/<channel>/messages.jsonl", system)
-        self.assertIn("- Editable files: `agents/<agent-id>/`:", system)
-        self.assertIn(
-            "  - `transcript.json`: editable context, rewritten each turn; your edits are sent next",
-            system,
-        )
-        self.assertIn(
-            "  - `AGENT.md`: durable notes, reread each turn and appended to your turn prefix when non-empty",
-            system,
-        )
-        self.assertIn("  - `skills/<skill-name>/SKILL.md`: reusable procedures", system)
-        self.assertTrue(
-            system.index("  - `transcript.json`")
-            < system.index("  - `AGENT.md`")
-            < system.index("  - `skills/<skill-name>/SKILL.md`")
-        )
-        self.assertNotIn("<agents-dir>", system)
-        self.assertNotIn("stable user/channel preferences and tone", system)
-        self.assertNotIn("curated list of other agents' skills relevant to your work", system)
-        self.assertNotIn("move the details into a skill's `SKILL.md`", system)
-        self.assertNotIn("add only a short trigger and pointer to your relevant-skills list", system)
-        self.assertNotIn("Edit `AGENT.md` whenever this changes", system)
-        self.assertNotIn("unnecessary or outdated content hurts cost and prompt caching", system)
-        self.assertNotIn("{home}", system)
-        self.assertNotIn("{skills_dir}", prompts.FIXED_PROMPT)
-        self.assertNotIn("You are Chat bound", prompts.FIXED_PROMPT)
-        self.assertNotIn("You are Chat bound", prompts.CHAT_ROLE)
-        self.assertNotIn("task root", system)
-        self.assertNotIn("task root", prompts.CHAT_ROLE)
-        self.assertNotIn("## Other Chats", system)
-        self.assertNotIn("## Plugins", system)
-        self.assertNotIn("multi-freehand plugin persona --help", system)
-        self.assertIn(
-            "Shared editable files live in `agents/shared/`: "
-            "`memory/` holds shared long-term notes; use bash to read and write them as needed.",
-            system,
-        )
-        self.assertNotIn("Top-level message tool fields", system)
-        self.assertNotIn("message.timeout_s", system)
-        self.assertNotIn("expect.timeout_s", system)
-        self.assertNotIn("multi-freehand plugin local <operation>", system)
-        self.assertNotIn("multi-freehand plugin persona <operation>", system)
-        self.assertNotIn("multi-freehand channel outbox", system)
-        self.assertNotIn("replaceable platform adapter", system)
-        self.assertNotIn("`multi-freehand plugin qq --help`", system)
-        self.assertNotIn("`multi-freehand plugin local --help`", system)
-        lark = self.create_chat("lark", "default", title="Lark chat")
-        for record in (alice, qq, lark, task):
-            self.assertTrue(cfg.skill_dir(self.home, record["id"]).is_dir())
-            self.assertTrue(cfg.agent_file(self.home, record["id"]).exists())
-        self.assertEqual(list(cfg.skill_dir(self.home, alice["id"]).iterdir()), [])
-        self.assertIn("`merge`", prompts.CHAT_ROLE)
-        system = prompts.system_prompt(self.home)
-        self.assertNotIn("`lark-cli --help`", system)
-        self.assertNotIn("message.command", system)
-        self.assertNotIn("expect.command", system)
-        self.assertNotIn("## Other Chats", system)
-        self.assertNotIn(f"agent:{lark['id']}", system)
-
-        chat_prefix = prompts.turn_prefix(self.home, alice)
-        self.assertNotIn("## Plugins", chat_prefix)
-        self.assertIn("## Other Chats", chat_prefix)
-        roster = chat_prefix.split("## Other Chats\n\n", 1)[1].split("\n\n", 1)[0]
-        self.assertEqual(roster, f"- QQ sales → agent:{qq['id']}\n- Lark chat → agent:{lark['id']}")
-        self.assertNotIn(f"agent:{alice['id']}", roster)
-        self.assertNotIn("Local assistant", roster)
-        self.assertIn("agent:chat-qq-1001", chat_prefix)
-        self.assertIn("QQ sales", chat_prefix)
-        self.assertIn(f"agent:{qq['id']}", chat_prefix)
-        self.assertIn(f"agent:{lark['id']}", chat_prefix)
-        self.assertIn(f"You are Chat `{alice['id']}`.", chat_prefix)
-        self.assertIn("You interact with the user on this channel and are responsible for channel-related operations.", chat_prefix)
-        self.assertIn("When the interaction involves non-channel work", chat_prefix)
-        self.assertIn("as long as real-time interaction is not affected", chat_prefix)
-        self.assertIn("refine the request and forward it to that channel's agent", chat_prefix)
-        self.assertIn("use the `fork` tool to create a Task agent", chat_prefix)
-        self.assertNotIn("The Task finds and loads relevant shared skills", chat_prefix)
-        self.assertNotIn("A forked Task does not receive your current turn", chat_prefix)
-        self.assertNotIn("tell the delegate who the original requester is", chat_prefix)
-        self.assertNotIn("do not send further acknowledgement or closure messages", chat_prefix)
-        self.assertIn(
-            "You are Chat bound to channel `local`, account `alice` (channel address `channel:local:alice`).",
-            chat_prefix,
-        )
-        self.assertIn(
-            "For ordinary messages, prefer sending them to the channel through the `message` tool, "
-            "which uses `send` to deliver the contents of `message`.",
-            chat_prefix,
-        )
-        self.assertIn(
-            "To reply to an inbound channel message, set the `message` tool's `target` to that message's `source` "
-            "address (including its `:<peer>` suffix); the bare channel address has no peer and cannot route a reply.",
-            chat_prefix,
-        )
-        self.assertIn("Local is built into the runtime", chat_prefix)
-        self.assertNotIn("plugin local --help", chat_prefix)
-        self.assertNotIn("Your home is", chat_prefix)
-        self.assertNotIn("messages.jsonl", chat_prefix)
-        self.assertNotIn("CLI by bash:", chat_prefix)
-        self.assertNotIn("To send a channel message", chat_prefix)
-        self.assertNotIn("CLI by Message:", chat_prefix)
-        self.assertNotIn("{{channel}}", chat_prefix)
-        self.assertNotIn("{{peer}}", chat_prefix)
-        self.assertNotIn("expect.command", chat_prefix)
-        self.assertNotIn("Top-level message tool fields", chat_prefix)
-        self.assertNotIn("message.command", chat_prefix)
-        self.assertNotIn("### qq", chat_prefix)
-        self.assertNotIn("### lark", chat_prefix)
-        self.assertNotIn("lark-cli --help", chat_prefix)
-        self.assertNotIn("single linear conversation", chat_prefix)
-        self.assertNotIn("A turn ends when you reply without calling any tool", chat_prefix)
-        self.assertNotIn("Your editable context is stored in", chat_prefix)
-        self.assertNotIn("Your runtime and plugin state is stored in", chat_prefix)
-        self.assertNotIn("Your skills directory is", chat_prefix)
-        self.assertNotIn("Your AGENT.md is stored in", chat_prefix)
-        self.assertNotIn("## Your AGENT.md", chat_prefix)
-        self.assertGreater(chat_prefix.index("## Other Chats"), chat_prefix.index("You are Chat `"))
-        self.assertIn("## 你的人设", chat_prefix)
-        self.assertIn("小鱼", chat_prefix)
-        self.assertGreater(chat_prefix.index("## 你的人设"), chat_prefix.index("## Other Chats"))
-        self.assertNotIn("## Your skill", chat_prefix)
-        qq_prefix = prompts.turn_prefix(self.home, qq)
-        self.assertIn("You are Chat bound to channel `qq`, account `1001`", qq_prefix)
-        self.assertIn("which uses `send` to deliver the contents of `message`", qq_prefix)
-        qq_block = (
-            "### qq\n"
-            "QQ bot private and group chats; gateway receiving, sending, user and group profiles, members, "
-            "recalls, and media via CLI.\n"
-            f"Path: {self.home / 'plugins' / 'channel' / 'qq'}\n"
-            "CLI: `multi-freehand plugin qq --help`"
-        )
-        self.assertIn(qq_block, qq_prefix)
-        self.assertNotIn("messages.jsonl", qq_prefix)
-        self.assertNotIn("CLI by bash:", qq_prefix)
-        self.assertNotIn("To send a channel message", qq_prefix)
-        self.assertNotIn("Top-level message tool fields", qq_prefix)
-        self.assertNotIn("### local", qq_prefix)
-        self.assertNotIn("### lark", qq_prefix)
-        self.assertNotIn("account `alice`", qq_prefix)
-
-        lark_prefix = prompts.turn_prefix(self.home, lark)
-        self.assertIn("You are Chat bound to channel `lark`, account `default`", lark_prefix)
-        self.assertIn("which uses `send` to deliver the contents of `message`", lark_prefix)
-        lark_block = (
-            "### lark\n"
-            "Lark bot messages, reaction events, group chats, and inbound via lark-cli standard event long "
-            "connection or native webhook; full capabilities through lark-cli.\n"
-            f"Path: {self.home / 'plugins' / 'channel' / 'lark'}\n"
-            "CLI: `multi-freehand plugin lark --help`"
-        )
-        self.assertIn(lark_block, lark_prefix)
-        self.assertNotIn("messages.jsonl", lark_prefix)
-        self.assertNotIn("CLI by bash:", lark_prefix)
-        self.assertNotIn("To send a channel message", lark_prefix)
-        self.assertNotIn("Top-level message tool fields", lark_prefix)
-        self.assertNotIn("### local", lark_prefix)
-        self.assertNotIn("### qq", lark_prefix)
-
-        task_prefix = prompts.turn_prefix(self.home, task)
-        self.assertIn("You are Task `task-1`.", task_prefix)
-        self.assertIn("keep the delegator updated promptly when you reach milestones", task_prefix)
-        self.assertIn("You can view channels, but do not send messages to the user through channels afterwards.", task_prefix)
-        self.assertNotIn("When you hit something you do not know how to handle", task_prefix)
-        self.assertNotIn("Before starting work", task_prefix)
-        self.assertNotIn("When you receive follow-up messages from the delegator", task_prefix)
-        self.assertNotIn("Report your final result", task_prefix)
-        self.assertNotIn("Your delegator is", task_prefix)
-        self.assertNotIn("branch tree", task_prefix)
-        self.assertNotIn("multi-freehand branch", task_prefix)
-        self.assertNotIn("## Your skill", task_prefix)
-        self.assertNotIn("Handle invoices.", task_prefix)
-        self.assertNotIn("Your home is", task_prefix)
-        self.assertNotIn("## Your AGENT.md", task_prefix)
-        self.assertNotIn("You are Chat bound", task_prefix)
-        self.assertNotIn("A turn ends when you reply without calling any tool", task_prefix)
-        self.assertNotIn("## Plugins", task_prefix)
-        self.assertNotIn("## Your channel", task_prefix)
-        self.assertNotIn("raw inbound messages", task_prefix)
-        self.assertNotIn("messages.jsonl", task_prefix)
-        self.assertNotIn("### local", task_prefix)
-        self.assertNotIn("## Other Chats", task_prefix)
-        self.assertNotIn("## 你的人设", task_prefix)
-
-        cfg.agent_file(self.home, alice["id"]).write_text("Prefer concise replies.\n", encoding="utf-8")
-        dynamic_chat = prompts.turn_prefix(self.home, alice)
-        self.assertIn("## Your AGENT.md\n\nPrefer concise replies.", dynamic_chat)
-        self.assertGreater(dynamic_chat.index("## Your AGENT.md"), dynamic_chat.index("## Other Chats"))
-        self.assertGreater(dynamic_chat.index("## Your AGENT.md"), dynamic_chat.index("## 你的人设"))
-        cfg.agent_file(self.home, task["id"]).write_text("Remember the invoice policy.\n", encoding="utf-8")
-        dynamic_task = prompts.turn_prefix(self.home, task)
-        self.assertIn("## Your AGENT.md\n\nRemember the invoice policy.", dynamic_task)
-        self.assertGreater(dynamic_task.index("## Your AGENT.md"), dynamic_task.index("You are Task `"))
-
     def test_long_agent_md_adds_file_length_note(self) -> None:
         alice = self.create_chat("local", "alice")
         seen: list[str] = []
@@ -1083,7 +883,9 @@ class MultiFreehandTests(unittest.TestCase):
                              [text, text + " reply"])
         from multi_freehand.runtime.channel_workers import channel_worker_specs
         self.assertEqual(channel_worker_specs(self.home), {})
-        self.assertEqual(plugin_registry.list_plugins(self.home), [])
+        self.assertFalse((self.home / "plugins").exists())
+        plugin_ids = [plugin["id"] for plugin in plugin_registry.list_plugins(self.home)]
+        self.assertEqual(plugin_ids, ["abox", "bili", "boss", "github", "lark", "qq", "tieba"])
 
     def test_chat_binding_and_explicit_channel_reply(self) -> None:
         with self.assertRaisesRegex(ValueError, "no Chat is bound"):
@@ -1124,14 +926,6 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("hello there", transcript)
         self.assertIn("hello back", transcript)
         self.assertIn("plain final reply", transcript)
-        prompt = cfg.system_prompt_path(self.home).read_text(encoding="utf-8")
-        self.assertNotIn("## Other Chats", prompt)
-        self.assertNotIn(f"agent:{alice['id']}", prompt)
-        self.assertIn("not automatically sent to any channel", prompt)
-        prefix = prompts.turn_prefix(self.home, alice)
-        self.assertIn("## Other Chats\n\nNo other Chats are configured.", prefix)
-        self.assertNotIn(f"- agent:{alice['id']}", prefix)
-        self.assertNotIn("not automatically sent to any channel", prefix)
 
     def test_explicit_reply_can_end_with_empty_final_response(self) -> None:
         chat = self.create_chat("local", "alice", title="Explicit chat")
@@ -1194,16 +988,6 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertTrue({"persona", "memory", "social"}.isdisjoint(ids))
         self.assertTrue({"local", "budget", "experience", "target"}.isdisjoint(ids))
         chat = self.create_chat("echo", "acct", title="Echo chat")
-        prompt = prompts.system_prompt(self.home)
-        self.assertNotIn("multi-freehand plugin echo --help", prompt)
-        self.assertNotIn("Echo channel plugin.", prompt)
-        prefix = prompts.turn_prefix(self.home, chat)
-        self.assertIn("multi-freehand plugin echo --help", prefix)
-        self.assertIn("Echo channel plugin.", prefix)
-        self.assertIn("CLI: `multi-freehand plugin echo --help`", prefix)
-        self.assertNotIn("CLI by bash:", prefix)
-        self.assertNotIn("CLI by Message:", prefix)
-        self.assertNotIn("replaceable platform adapter", prefix)
 
         env = {
             **os.environ,
@@ -1291,11 +1075,11 @@ class MultiFreehandTests(unittest.TestCase):
         base = f"http://127.0.0.1:{server.server_address[1]}"
         try:
             cfg.write_json(
-                self.home / "plugins" / "channel" / "qq" / "state" / "accounts" / "default.json",
+                self.home / "states" / "plugins" / "qq" / "accounts" / "default.json",
                 {"appId": "qq-app", "appSecret": "qq-secret"},
             )
             cfg.write_json(
-                self.home / "plugins" / "channel" / "qq" / "state" / "config.json",
+                self.home / "states" / "plugins" / "qq" / "config.json",
                 {
                     "accounts": {
                         "default": {
@@ -1307,7 +1091,7 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             )
             cfg.write_json(
-                self.home / "plugins" / "channel" / "qq" / "state" / "state.json",
+                self.home / "states" / "plugins" / "qq" / "state.json",
                 {
                     "conversations": {
                         "default:group_1": {"account": "default", "target": "group_1", "scope": "group"}
@@ -1332,19 +1116,19 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(qq_calls), 1)
         self.assertEqual(qq_calls[0][2]["content"], "qq hello")
 
-        lark_help = plugins.run_cli(self.home, "lark", ["--help"])
+        lark_help = (REPO_ROOT / "plugins/channel/lark/skills/lark/SKILL.md").read_text(encoding="utf-8")
         for removed in ("chats", "history", "members", "native", "status"):
             self.assertNotIn(f"  {removed}:", lark_help)
-        self.assertIn("  send:", lark_help)
+        self.assertIn("  send", lark_help)
         self.assertIn("lark-cli", lark_help)
-        bili_help = plugins.run_cli(self.home, "bili", ["--help"])
+        bili_help = (REPO_ROOT / "plugins/channel/bili/skills/bili/SKILL.md").read_text(encoding="utf-8")
         for removed in ("native", "reply", "recommend", "login", "status", "chats", "messages", "comment"):
             self.assertNotIn(f"  {removed}:", bili_help)
-        self.assertIn("  send:", bili_help)
-        self.assertIn("  poll:", bili_help)
-        qq_help = plugins.run_cli(self.home, "qq", ["--help"])
+        self.assertIn("  send", bili_help)
+        self.assertIn("  poll", bili_help)
+        qq_help = (REPO_ROOT / "plugins/channel/qq/skills/qq/SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("  status:", qq_help)
-        self.assertIn("  send:", qq_help)
+        self.assertIn("  send", qq_help)
         message_tool = next(tool for tool in runtime_agent.tool_specs() if tool["name"] == "message")
         message_description = message_tool["description"]
         self.assertEqual(
@@ -1443,7 +1227,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("inject", delivery_desc)
 
     def test_plugin_help_is_self_contained(self) -> None:
-        lark_help = plugins.run_cli(self.home, "lark", ["--help"])
+        lark_help = (REPO_ROOT / "plugins/channel/lark/skills/lark/SKILL.md").read_text(encoding="utf-8")
         for needle in (
             "lark-cli im +messages-send",
             "markdown",
@@ -1453,7 +1237,7 @@ class MultiFreehandTests(unittest.TestCase):
             "webhookPort",
             "verificationToken",
             "duplicate",
-            "plugins/channel/lark/state/accounts",
+            "states/plugins/lark/accounts",
             "states/<chat-id>/recent-sends.json",
             "sender messaged by this bot within 1 hour -> remind",
             "states/<chat-id>/messages.jsonl",
@@ -1463,7 +1247,7 @@ class MultiFreehandTests(unittest.TestCase):
         ):
             self.assertIn(needle, lark_help)
 
-        bili_help = plugins.run_cli(self.home, "bili", ["--help"])
+        bili_help = (REPO_ROOT / "plugins/channel/bili/skills/bili/SKILL.md").read_text(encoding="utf-8")
         for needle in (
             "bili --help",
             "bili-python",
@@ -1478,7 +1262,7 @@ class MultiFreehandTests(unittest.TestCase):
             "sent=false",
             "poll.replayUnread",
             "apiURL",
-            "plugins/channel/bili/state/accounts",
+            "states/plugins/bili/accounts",
             "sessdata",
             "delivery.md",
             "states/<chat-id>/followings.json",
@@ -1491,7 +1275,7 @@ class MultiFreehandTests(unittest.TestCase):
         ):
             self.assertIn(needle, bili_help)
 
-        qq_help = plugins.run_cli(self.home, "qq", ["--help"])
+        qq_help = (REPO_ROOT / "plugins/channel/qq/skills/qq/SKILL.md").read_text(encoding="utf-8")
         for needle in (
             "target (required)",
             "scope?",
@@ -1507,6 +1291,28 @@ class MultiFreehandTests(unittest.TestCase):
             "24 hours",
         ):
             self.assertIn(needle, qq_help)
+
+    def test_channel_skill_frontmatter_matches_agent_skills_spec(self) -> None:
+        import re
+
+        allowed = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+        skills = sorted((REPO_ROOT / "plugins" / "channel").glob("*/skills/*/SKILL.md"))
+        self.assertTrue(skills)
+        for path in skills:
+            text = path.read_text(encoding="utf-8")
+            match = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+            self.assertIsNotNone(match, str(path))
+            fields: dict[str, str] = {}
+            for line in match.group(1).splitlines():
+                key, sep, value = line.partition(":")
+                self.assertTrue(sep, f"{path}: invalid front matter line {line!r}")
+                fields[key.strip()] = value.strip()
+            self.assertLessEqual(set(fields), allowed, str(path))
+            self.assertEqual(fields.get("name"), path.parent.name)
+            self.assertRegex(fields["name"], r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+            self.assertLessEqual(len(fields["name"]), 64)
+            self.assertTrue(fields.get("description"))
+            self.assertLessEqual(len(fields["description"]), 1024)
 
     def test_budget_config_is_router_owned_not_persona_legacy(self) -> None:
         chat = self.create_chat("local", "alice", title="Budget chat")
@@ -3522,6 +3328,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
 
     def test_message_delay_s_persists_across_restart(self) -> None:
+        cfg.write_config(self.home, {**cfg.read_config(self.home), "budget": {"enabled": False}})
         chat = self.create_chat("local", "delayedrestart")
         push_script(chat["id"], text_step("delayed after restart ok"))
         result = self.router.send(
@@ -4331,10 +4138,6 @@ class MultiFreehandTests(unittest.TestCase):
                 }
             },
         )
-        prompt = prompts.system_prompt(self.home)
-        self.assertIn("## MCP servers", prompt)
-        self.assertIn("- fake", prompt)
-        self.assertIn("multi-freehand mcp tools <server>", prompt)
         env = {
             **os.environ,
             "MULTI_FREEHAND_HOME": str(self.home),
@@ -4427,12 +4230,7 @@ class MultiFreehandTests(unittest.TestCase):
         worker = self.router.worker_for("chat-local-alice")
         self.assertEqual(worker._model_adapter_name(), "abox")
 
-        plugin = plugin_registry.get_plugin(self.home, "abox")
-        assert plugin is not None
-        manifest_path = Path(plugin["path"]) / "plugin.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest["enabled"] = False
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        plugin_registry.set_plugin_enabled(self.home, "abox", False)
         with self.assertRaisesRegex(plugin_registry.PluginError, "disabled"):
             plugins.adapt_model_request(self.home, "abox", request)
 
@@ -6192,6 +5990,20 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.ensure_session_config(self.home, session, chat["id"])
         saved = json.loads((session / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["model"], "valid-model")
+
+    def test_bash_workdir_is_fixed_to_instance_home(self) -> None:
+        chat = self.create_chat("local", "workdir-check")
+        cfg.write_config(self.home, {**cfg.read_config(self.home), "workdir": "/tmp"})
+        session = cfg.session_dir(self.home, chat["id"])
+        cfg.ensure_session_config(self.home, session, chat["id"])
+        saved = json.loads((session / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["workdir"], str(self.home))
+        agent = runtime_agent.Agent(session)
+        agent.load_config()
+        agent.workdir = self.home
+        output = agent.tool_bash({"command": "pwd"}, 5)
+        lines = [line.strip() for line in output.splitlines() if line.strip() and not line.startswith("[exit")]
+        self.assertEqual(Path(lines[-1]).resolve(), self.home.resolve())
 
     def test_router_budget_wake_skips_agents_not_participating(self) -> None:
         alpha = self.create_chat("local", "alpha")

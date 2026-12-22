@@ -35,13 +35,19 @@ def defaults(schema: dict | None) -> dict:
 
 
 def exchange(home: Path, plugin: dict, op: str, **data):
-    from . import plugin_registry
+    from . import config as cfg, plugin_registry
     module = plugin.get("storage")
     if not module:
         raise plugin_registry.PluginError(f"plugin {plugin['id']} has no storage interface")
     path = (plugin["path"] / module).resolve()
-    path.relative_to((home / "plugins").resolve())
-    return _provider(path, path.stat().st_mtime_ns)(plugin["path"], op, data)
+    root = Path(plugin.get("root") or plugin["path"]).resolve()
+    if not path.is_file():
+        bundled = Path(plugin_registry.BUNDLED_PLUGINS_ROOT).resolve()
+        fallback = (bundled / str(plugin.get("relative") or "") / module).resolve()
+        if fallback.is_file():
+            path, root = fallback, bundled
+    path.relative_to(root)
+    return _provider(path, path.stat().st_mtime_ns)(cfg.plugin_state_dir(home, plugin["id"]), op, data)
 
 
 @lru_cache(maxsize=32)

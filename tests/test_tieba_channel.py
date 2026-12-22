@@ -35,7 +35,7 @@ from _shared import common  # noqa: E402
 from multi_freehand.runtime import channels, config as cfg, plugins  # noqa: E402
 from multi_freehand.runtime.router import Router  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("tieba_cli_tested", REPO / "plugins/channel/tieba/cli.py")
+spec = importlib.util.spec_from_file_location("tieba_cli_tested", REPO / "plugins/channel/tieba/runtime.py")
 tieba = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tieba)
 tc = tieba.tc
@@ -318,7 +318,7 @@ class TiebaHomeCase(unittest.TestCase):
             **extra,
         }
         cfg.write_json(
-            self.home / "plugins" / "channel" / "tieba" / "state" / "config.json",
+            self.home / "states" / "plugins" / "tieba" / "config.json",
             {"accounts": {"default": account}},
         )
         if extra.get("_credential", True):
@@ -334,9 +334,9 @@ class TiebaHomeCase(unittest.TestCase):
 
 class TiebaVerifyAndSendTests(TiebaHomeCase):
     def test_help_is_self_contained(self) -> None:
-        help_text = plugins.run_cli(self.home, "tieba", ["--help"])
+        help_text = (REPO / "plugins/channel/tieba/skills/tieba/SKILL.md").read_text(encoding="utf-8")
         for needle in (
-            "Arguments are one JSON object",
+            "Each script takes one JSON object argument",
             "thread:<tid>",
             "floor:<tid>:<pid>",
             "floor:<tid>:<pid>:<subPid>",
@@ -345,8 +345,8 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
             "requestGapMs",
             "breakerMinutes",
             "poll.replayUnread",
-            "plugins/channel/tieba/state/accounts/<account>.json",
-            "plugins/channel/tieba/state/cooldown.json",
+            "states/plugins/tieba/accounts/<account>.json",
+            "states/plugins/tieba/cooldown.json",
             "states/<chat-id>/recent-sends.json",
             "states/<chat-id>/messages.jsonl",
             "states/<chat-id>/followings.json",
@@ -367,11 +367,11 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
             "normalized private-message map",
         ):
             self.assertIn(needle, help_text)
-        self.assertIn("CLI: `multi-freehand plugin tieba --help`", plugins.run_cli(self.home, "tieba", ["system"]))
+        self.assertEqual(plugins.run_cli(self.home, "tieba", ["system"]).strip(), "")
         manifest = json.loads((REPO / "plugins/channel/tieba/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["channel"]["label"], "百度贴吧")
         self.assertEqual(manifest["channel"]["login"], "qr")
-        self.assertEqual(manifest["account"], ["python3", "cli.py", "_account"])
+        self.assertEqual(manifest["account"], ["python3", "runtime.py", "_account"])
 
     def test_verify_uses_cookie_jar_and_stores_hint(self) -> None:
         server = RawServer()
@@ -393,7 +393,7 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
         self.assertIn(f"BDUSS={self.bduss}", cookie)
         self.assertNotIn(self.bduss, tbs_calls[0]["path"])
         credential_file = (
-            self.home / "plugins" / "channel" / "tieba" / "state" / "accounts" / "default.json"
+            self.home / "states" / "plugins" / "tieba" / "accounts" / "default.json"
         )
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
@@ -509,7 +509,7 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
         self.configure(server)
         with self.assertRaisesRegex(ValueError, "security verification"):
             channels.verify_channel_account(self.home, "tieba", "default")
-        cooldown_file = self.home / "plugins" / "channel" / "tieba" / "state" / "cooldown.json"
+        cooldown_file = self.home / "states" / "plugins" / "tieba" / "cooldown.json"
         self.assertEqual(cooldown_file.stat().st_mode & 0o777, 0o600)
         cooldown = json.loads(cooldown_file.read_text(encoding="utf-8"))
         self.assertGreater(cooldown["until"], 0)
@@ -626,7 +626,7 @@ class TiebaQrLoginTests(TiebaHomeCase):
             {"status": "done", "uid": "456"},
         )
         credential_file = (
-            self.home / "plugins" / "channel" / "tieba" / "state" / "accounts" / "default.json"
+            self.home / "states" / "plugins" / "tieba" / "accounts" / "default.json"
         )
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         stored = json.loads(credential_file.read_text(encoding="utf-8"))

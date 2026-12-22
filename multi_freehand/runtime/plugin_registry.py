@@ -1,11 +1,13 @@
 """插件清单的发现、校验、查询及管理，不执行插件代码。"""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 from . import config as cfg, plugin_deps, plugin_settings
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BUNDLED_PLUGINS_ROOT = REPO_ROOT / "plugins"
 
 
 class PluginError(RuntimeError):
@@ -29,6 +31,7 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         raise PluginError(f"backend plugin {plugin_id} must declare a transport module")
     commands = {}
     for key in (
+        "runtime",
         "cli",
         "modelAdapter",
         "modelCatalog",
@@ -43,16 +46,16 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         "dependencyEnvironments",
     ):
         command = data.get(key)
-        if kind.strip() == "internal" and key in ("cli", "events", "chatTurnPrefix", "taskTurnPrefix"):
+        if kind.strip() == "internal" and key in ("runtime", "cli", "events", "chatTurnPrefix", "taskTurnPrefix"):
             # Internal plugins are file-based only; ignore legacy command registrations,
             # including already installed copies.
             command = None
         if command is not None:
             if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
                 raise PluginError(f"plugin {plugin_id} {key} must be a non-empty command array")
-        elif key == "cli" and kind.strip() != "internal":
-            raise PluginError(f"plugin {plugin_id} {key} must be a non-empty command array")
         commands[key] = command
+    if kind.strip() != "internal" and not (commands.get("runtime") or commands.get("cli")):
+        raise PluginError(f"plugin {plugin_id} must define a runtime or cli command array")
     storage = data.get("storage")
     if storage is not None and not isinstance(storage, str):
         raise PluginError(f"plugin {plugin_id} storage must name a Python module file")
@@ -150,6 +153,7 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         "channel": resolved_channel,
         "dependencies": dependencies,
         "path": directory,
+        "root": root.resolve(),
         "relative": directory.relative_to(root).as_posix(),
     }
 
@@ -183,8 +187,50 @@ def discover(root: Path) -> list[dict[str, Any]]:
     return sorted(found, key=lambda item: item["id"])
 
 
+def _plugin_roots(home: Path) -> list[Path]:
+    roots: list[Path] = []
+    if BUNDLED_PLUGINS_ROOT.is_dir():
+        roots.append(BUNDLED_PLUGINS_ROOT)
+    extra = Path(home) / "plugins"
+    if extra.is_dir():
+        roots.append(extra)
+    return roots
+
+
+def _overrides_path(home: Path) -> Path:
+    return Path(home) / "runtime" / "plugins.json"
+
+
+def _read_overrides(home: Path) -> dict[str, dict[str, Any]]:
+    value = cfg.read_json(_overrides_path(home), {})
+    if not isinstance(value, dict):
+        return {}
+    return {
+        key: dict(item)
+        for key, item in value.items()
+        if isinstance(key, str) and isinstance(item, dict)
+    }
+
+
+def _write_overrides(home: Path, value: dict[str, dict[str, Any]]) -> None:
+    cfg.write_json(_overrides_path(home), value)
+
+
 def list_plugins(home: Path) -> list[dict[str, Any]]:
-    return discover(Path(home) / "plugins")
+    found: dict[str, dict[str, Any]] = {}
+    for root in _plugin_roots(home):
+        for plugin in discover(root):
+            found.setdefault(plugin["id"], plugin)
+    overrides = _read_overrides(home)
+    for plugin_id, plugin in found.items():
+        override = overrides.get(plugin_id)
+        if not override:
+            continue
+        if "enabled" in override:
+            plugin["enabled"] = bool(override["enabled"])
+        if "dependencyError" in override:
+            plugin["dependencyError"] = override["dependencyError"]
+    return sorted(found.values(), key=lambda item: item["id"])
 
 
 def plugin_inventory(home: Path, *, kind: str | None = None) -> list[dict[str, Any]]:
@@ -213,10 +259,9 @@ def prepare_dependencies(home: Path, plugin: dict) -> None:
     try:
         plugin_deps.prepare(home, plugin)
     except (RuntimeError, OSError, ValueError) as exc:
-        path = plugin["path"] / "plugin.json"
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        raw.update(enabled=False, dependencyError=str(exc))
-        cfg.write_json(path, raw)
+        overrides = _read_overrides(home)
+        overrides[plugin["id"]] = {"enabled": False, "dependencyError": str(exc)}
+        _write_overrides(home, overrides)
         raise PluginError(f"plugin {plugin['id']}: {exc}") from None
 
 
@@ -225,23 +270,24 @@ def set_plugin_enabled(home: Path, name: str, enabled: bool) -> dict[str, Any]:
     plugin = get_plugin(home, name)
     if plugin is None:
         raise ValueError(f"Unknown plugin: {name}")
-    manifest_path = Path(plugin["path"]) / "plugin.json"
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    raw["enabled"] = enabled
-    raw.pop("dependencyError", None)
+    was_enabled = bool(plugin.get("enabled", True))
     if enabled:
         if plugin["kind"] == "backend" and any(
             p["kind"] == "backend" and p["enabled"] and p["id"] != name for p in list_plugins(home)
         ):
             raise PluginError("Disable the other backend before enabling this one")
         prepare_dependencies(home, plugin)
-        if not plugin["enabled"]:
-            from . import plugins
-            plugin["enabled"] = True
-            plugins.init_plugin(home, plugin)
+    overrides = _read_overrides(home)
+    overrides[name] = {"enabled": enabled}
+    _write_overrides(home, overrides)
+    if enabled and not was_enabled:
+        from . import plugins
+        updated = get_plugin(home, name)
+        if updated is not None:
+            updated["enabled"] = True
+            plugins.init_plugin(home, updated)
             for record in cfg.list_agent_records(home):
-                plugins.init_agent(home, record, only=plugin)
-    cfg.write_json(manifest_path, raw)
+                plugins.init_agent(home, record, only=updated)
     return {"id": name, "enabled": enabled}
 
 
@@ -292,6 +338,6 @@ def require_channel_plugin(home: Path, name: str) -> dict[str, Any]:
     if plugin is None:
         raise PluginError(
             f"no channel plugin is registered for {name!r}; add a plugin under {Path(home) / 'plugins'} "
-            "or run `multi-freehand plugins`"
+            "or the repository plugins/ directory"
         )
     return plugin

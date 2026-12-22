@@ -13,7 +13,7 @@ from typing import Any
 from . import config as cfg, plugin_registry, plugin_settings, platform_compat
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BUNDLED_PLUGINS_ROOT = REPO_ROOT / "plugins"
+BUNDLED_PLUGINS_ROOT = plugin_registry.BUNDLED_PLUGINS_ROOT
 
 
 def _single_line(value: Any) -> str:
@@ -74,7 +74,11 @@ def _init_hook(home: Path, plugin: dict, field: str, payload: dict) -> None:
 
 
 def init_plugin(home: Path, plugin: dict) -> None:
-    _init_hook(home, plugin, "pluginInit", {"plugin": plugin["id"], "pluginDir": str(plugin["path"].resolve())})
+    _init_hook(home, plugin, "pluginInit", {
+        "plugin": plugin["id"],
+        "pluginDir": str(plugin["path"].resolve()),
+        "pluginStateDir": str(cfg.plugin_state_dir(home, plugin["id"]).resolve()),
+    })
 
 
 def init_agent(home: Path, record: dict, *, only: dict | None = None) -> None:
@@ -190,38 +194,8 @@ def model_catalog(home: Path, name: str, request: dict[str, Any] | None = None) 
     return models
 
 
-def _copy_plugin_tree(source: Path, target: Path) -> None:
-    shutil.copytree(
-        source,
-        target,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "state"),
-    )
-
-
 def install_bundled(home: Path) -> None:
-    """Install bundled plugins into <home>/plugins without overwriting existing plugin directories."""
-    if not BUNDLED_PLUGINS_ROOT.exists():
-        return
-    plugins_root = Path(home) / "plugins"
-    plugins_root.mkdir(parents=True, exist_ok=True)
-    shared_source = BUNDLED_PLUGINS_ROOT / "_shared"
-    if shared_source.is_dir() and not (plugins_root / "_shared").exists():
-        _copy_plugin_tree(shared_source, plugins_root / "_shared")
-        # Installed plugin CLIs also run directly, without the host on PYTHONPATH.
-        shutil.copyfile(Path(platform_compat.__file__), plugins_root / "_shared" / "platform_compat.py")
-    installed = {p['id']: p for p in plugin_registry.list_plugins(home)}
-    for plugin in plugin_registry.discover(BUNDLED_PLUGINS_ROOT):
-        target = plugins_root / plugin["relative"]
-        if plugin['id'] in installed and installed[plugin['id']]['path'] != target:
-            raise ValueError(f"Plugin {plugin['id']} already exists at {installed[plugin['id']]['path']}; "
-                             f"move it outside plugins/ before installing {target}")
-        if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _copy_plugin_tree(plugin["path"], target)
-
-    for plugin in plugin_registry.list_plugins(home):
-        if plugin["enabled"]:
-            init_plugin(home, plugin)
+    """Refresh executable shims for plugins loaded from the repository and instance roots."""
     install_bin_shims(home)
 
 
@@ -265,9 +239,9 @@ def install_bin_shims(home: Path) -> None:
 
 
 def _argv(plugin: dict[str, Any]) -> list[str]:
-    command = plugin.get("cli")
+    command = plugin.get("runtime") or plugin.get("cli")
     if not command:
-        raise plugin_registry.PluginError(f"plugin {plugin['id']} has no CLI")
+        raise plugin_registry.PluginError(f"plugin {plugin['id']} has no runtime entry")
     return _resolve_argv(command)
 
 
@@ -281,6 +255,7 @@ def _env(
     env = dict(os.environ)
     env.update(PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     env["MULTI_FREEHAND_HOME"] = str(home)
+    env["MULTI_FREEHAND_PLUGINS"] = str(BUNDLED_PLUGINS_ROOT)
     env["PATH"] = str(Path(home) / "bin") + os.pathsep + env.get("PATH", "")
     existing_pythonpath = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = str(REPO_ROOT) + (
@@ -391,14 +366,53 @@ def _channel_binding_text(channel: str, account: str) -> str:
 
 def _plugin_entry(plugin: dict[str, Any], body: str, *, body_gap: str = "\n\n") -> str:
     description = str(plugin.get("description") or "").strip()
-    path = str(plugin.get("path") or "")
     lines = [f"### {plugin['id']}"]
     if description:
         lines.append(description)
-    if path:
-        lines.append(f"Path: {path}")
     text = "\n".join(lines)
     return f"{text}{body_gap}{body}" if body else text
+
+
+def install_chat_assets(home: Path, record: dict[str, Any]) -> None:
+    """Copy preset channel plugin scripts and skills into a new Chat without overwriting."""
+    if record.get("kind") != "chat":
+        return
+    channel = record.get("channel")
+    agent_id = record.get("id")
+    if not isinstance(channel, str) or not channel or channel == "local" or not isinstance(agent_id, str):
+        return
+    plugin = plugin_registry.channel_plugin(home, channel)
+    if plugin is None:
+        return
+    source_root = Path(plugin["path"])
+    target_root = cfg.agent_dir(home, agent_id)
+    for name in ("scripts", "skills"):
+        source = source_root / name
+        if not source.is_dir():
+            continue
+        try:
+            files = sorted(source.rglob("*"))
+        except OSError:
+            continue
+        for source_path in files:
+            try:
+                if not source_path.is_file():
+                    continue
+                relative = source_path.relative_to(source)
+            except OSError:
+                continue
+            if any(part == "__pycache__" or part.startswith(".") for part in relative.parts):
+                continue
+            if source_path.name.endswith((".pyc", ".pyo")):
+                continue
+            target = target_root / name / relative
+            if target.exists():
+                continue
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source_path, target)
+            except OSError:
+                continue
 
 
 def _plugin_system_body(home: Path, plugin: dict[str, Any], record: dict[str, Any] | None = None) -> str:
@@ -434,4 +448,10 @@ def channel_binding_prompt(home: Path, record: dict[str, Any]) -> str:
                      "using a message map with `text` and the inbound `conversation_id` when present.")
     if plugin is not None:
         parts.append(_plugin_entry(plugin, _plugin_system_body(home, plugin, record), body_gap="\n"))
+        plugin_path = Path(str(plugin.get("path") or ""))
+        if any((plugin_path / name).is_dir() for name in ("scripts", "skills")):
+            parts.append(
+                "Channel preset scripts and skills are copied into your `scripts/` and `skills/` directories; "
+                "you may edit your copies freely."
+            )
     return "## Your channel\n\n" + "\n\n".join(parts)

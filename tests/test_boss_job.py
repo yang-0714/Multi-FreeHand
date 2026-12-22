@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / "plugins/channel/boss/cli.py"
+CLI = ROOT / "plugins/channel/boss/runtime.py"
 spec = importlib.util.spec_from_file_location("boss_job_cli", CLI)
 boss = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
@@ -177,14 +177,16 @@ class BossJobRouterImportTests(unittest.TestCase):
         profile = json.loads(self.run_cli("_account", {"account": "test-label"}).stdout)
         self.assertEqual(profile, {"name": "test-label", "title": "Boss直聘:test-label"})
 
-    def test_plugin_risk_control_skill_stays_in_plugin_directory(self):
-        skill = self.home / "plugins" / "channel" / "boss" / "skills" / "boss-risk-control" / "SKILL.md"
+    def test_plugin_preset_skills_are_copied_to_chat(self):
+        skill = ROOT / "plugins" / "channel" / "boss" / "skills" / "boss-risk-control" / "SKILL.md"
         self.assertTrue(skill.is_file())
         text = skill.read_text(encoding="utf-8")
         self.assertIn("name: boss-risk-control", text)
         self.assertIn("code=36", text)
         self.assertFalse((self.home / "agents" / "shared" / "boss").exists())
-        self.assertFalse((self.cfg.skill_dir(self.home, self.chat["id"]) / "boss-risk-control").exists())
+        copied = self.cfg.skill_dir(self.home, self.chat["id"]) / "boss-risk-control" / "SKILL.md"
+        self.assertTrue(copied.is_file())
+        self.assertTrue((self.cfg.script_dir(self.home, self.chat["id"]) / "boss_inbox.py").is_file())
 
     def test_plugin_init_creates_state_without_copying_shared_skills(self):
         with tempfile.TemporaryDirectory() as tmp:

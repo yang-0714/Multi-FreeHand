@@ -24,7 +24,7 @@ def delivery_md(rules):
     return "\n".join(lines) + "\n"
 
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('bili_poll_cli', REPO / 'plugins/channel/bili/cli.py')
+spec = importlib.util.spec_from_file_location('bili_poll_cli', REPO / 'plugins/channel/bili/runtime.py')
 bili = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bili)
 
@@ -1070,9 +1070,9 @@ class BiliRequestWallClockTests(unittest.TestCase):
 
     def test_real_subprocess_exits_without_join_and_resumes_checkpoint(self):
         with tempfile.TemporaryDirectory() as home:
-            directory = Path(home) / 'plugins/channel/bili/state'
+            directory = Path(home) / 'states/plugins/bili'
             directory.mkdir(parents=True)
-            credential = Path(home) / 'plugins/channel/bili/state/accounts/me.json'
+            credential = Path(home) / 'states/plugins/bili/accounts/me.json'
             credential.parent.mkdir(parents=True)
             credential.write_text(json.dumps({'sessdata': 'offline-mock', 'dedeuserid': '999'}))
             (directory / 'config.json').write_text(json.dumps({'accounts': {'me': {
@@ -1104,7 +1104,7 @@ except Exception as exc:
 """
             env = {**os.environ, 'MULTI_FREEHAND_HOME': home}
             command = [sys.executable, '-c', script,
-                       str(REPO / 'plugins/channel/bili/cli.py'), 'timeout']
+                       str(REPO / 'plugins/channel/bili/runtime.py'), 'timeout']
             start = time.monotonic()
             first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=3)
             self.assertLess(time.monotonic() - start, 2.5)
@@ -1134,7 +1134,7 @@ class BiliStateMergeTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {'MULTI_FREEHAND_HOME': str(self.home)})
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.path = self.home / 'plugins/channel/bili/state/state.json'
+        self.path = self.home / 'states/plugins/bili/state.json'
         self.base = copy.deepcopy(bili.SEED)
         self.base['cursors']['me:123'] = 1
         self.base['pollProgress'] = {'me': {'pending': [{'peer': '123'}]}, 'other': {'pending': []}}
@@ -1223,6 +1223,16 @@ class BiliStateMergeTests(unittest.TestCase):
         self.assertEqual(merged['cursors'], latest['cursors'])
         self.assertEqual(merged['conversations'], latest['conversations'])
 
+    def test_write_guards_merge_keeps_newest_pause_and_timestamp(self):
+        latest = copy.deepcopy(bili.SEED)
+        latest['writeGuards'] = {'me': {'lastCommentAt': 100, 'pauseUntil': 500, 'pauseReason': 'old'}}
+        candidate = copy.deepcopy(bili.SEED)
+        candidate['writeGuards'] = {'me': {'lastCommentAt': 200, 'pauseUntil': 400, 'pauseReason': 'new'}}
+        merged = bili._merge_bili_state(latest, candidate, owner='domain')
+        self.assertEqual(merged['writeGuards']['me']['lastCommentAt'], 200)
+        self.assertEqual(merged['writeGuards']['me']['pauseUntil'], 500)
+        self.assertEqual(merged['writeGuards']['me']['pauseReason'], 'old')
+
     def test_unknown_latest_fields_survive_stale_poll_and_domain_snapshots(self):
         latest = self.disk()
         latest['futureExtension'] = {'value': 'current', 'extra': [1, 2]}
@@ -1262,7 +1272,7 @@ for i in range(1,26):
 """
         # Remove setup records to make final counts exact.
         bili.c.save_state(bili.PDIR, bili.SEED)
-        command = [sys.executable, '-c', script, str(REPO / 'plugins/channel/bili/cli.py')]
+        command = [sys.executable, '-c', script, str(REPO / 'plugins/channel/bili/runtime.py')]
         first = subprocess.Popen(command + ['poll'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         second = subprocess.Popen(command + ['send'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for child in (first, second):
@@ -1524,6 +1534,12 @@ class BiliNativeCommentTests(unittest.TestCase):
             '    return {"rpid": 777, "rpid_str": "777"}\n',
             encoding='utf-8',
         )
+        (package / 'user.py').write_text(
+            'import os\n'
+            'async def get_self_info(credential):\n'
+            '    return {"level": int(os.environ.get("FAKE_LEVEL", "1"))}\n',
+            encoding='utf-8',
+        )
 
     def run_comment(self, payload, extra_env=None):
         tmp = tempfile.TemporaryDirectory()
@@ -1568,15 +1584,230 @@ class BiliNativeCommentTests(unittest.TestCase):
     def test_comment_helper_supports_non_video_resource_type(self):
         proc, log = self.run_comment({'type': 17, 'resource': '999', 'text': 'hello', 'root': 50, 'parent': 101})
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout)['messageId'], '777')
+        output = json.loads(proc.stdout)
+        self.assertEqual(output['messageId'], '777')
+        self.assertEqual(output['oid'], 999)
+        self.assertEqual(output['type'], 17)
         recorded = json.loads(log.read_text(encoding='utf-8'))
         self.assertEqual(recorded, {
             'text': 'hello', 'oid': 999, 'type': 17, 'root': 50, 'parent': 101, 'sessdata': 'sess'})
+
+    def test_comment_helper_normalizes_mention_spacing(self):
+        proc, log = self.run_comment({'resource': '123', 'text': '@ 小明 hello'})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        recorded = json.loads(log.read_text(encoding='utf-8'))
+        self.assertEqual(recorded['text'], '@小明 hello')
+
+    def test_comment_helper_rejects_level_zero_account(self):
+        proc, _ = self.run_comment({'resource': '123', 'text': 'hello'}, {'FAKE_LEVEL': '0'})
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn('level is 0', proc.stderr)
+        self.assertEqual(proc.stdout, '')
 
     def test_comment_helper_rejects_non_numeric_resource_for_non_video(self):
         proc, _ = self.run_comment({'type': 17, 'resource': 'BV1xx411c7mD', 'text': 'hello'})
         self.assertEqual(proc.returncode, 2)
         self.assertIn('positive numeric ID', proc.stderr)
+
+
+class BiliDeviceTests(unittest.TestCase):
+    def test_device_ensure_persists_and_reuses_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'me.device.json'
+            calls = []
+            now_ms = 1_700_000_000_000
+            now_s = now_ms // 1000
+
+            def fake_request(url, *, method='GET', headers=None, form=None, timeout=8.0):
+                calls.append((url, method))
+                if 'finger/spi' in url:
+                    return {'code': 0, 'data': {'b_3': 'bv3', 'b_4': 'bv4'}}
+                if 'GenWebTicket' in url:
+                    return {'code': 0, 'data': {'ticket': 'ticket-1', 'created_at': now_s, 'ttl': 259200}}
+                raise AssertionError(url)
+
+            with patch.object(bili.device_mod, '_request_json', side_effect=fake_request):
+                device = bili.device_mod.ensure(path, {'bili_jct': 'csrf'}, now_ms=now_ms)
+                self.assertEqual(device['buvid3'], 'bv3')
+                self.assertEqual(device['buvid4'], 'bv4')
+                self.assertEqual(device['b_nut'], str(now_s))
+                self.assertTrue(device['_uuid'].endswith('infoc'))
+                self.assertEqual(device['bili_ticket'], 'ticket-1')
+                self.assertEqual(len(calls), 2)
+                calls.clear()
+                again = bili.device_mod.ensure(path, {'bili_jct': 'csrf'}, now_ms=now_ms + 1000)
+                self.assertEqual(again['bili_ticket'], 'ticket-1')
+                self.assertEqual(calls, [])
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_credential_loads_persisted_device_cookies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            utils = root / 'bilibili_api' / 'utils'
+            utils.mkdir(parents=True)
+            (root / 'bilibili_api' / '__init__.py').write_text('', encoding='utf-8')
+            (utils / '__init__.py').write_text('', encoding='utf-8')
+            (utils / 'network.py').write_text(
+                'class Credential:\n'
+                '    def __init__(self, **kwargs):\n'
+                '        self.kwargs = kwargs\n',
+                encoding='utf-8',
+            )
+            credential_file = root / 'me.json'
+            credential_file.write_text(json.dumps({'sessdata': 'sess', 'bili_jct': 'csrf'}), encoding='utf-8')
+            device_file = root / 'me.device.json'
+            device_file.write_text(json.dumps({
+                'buvid3': 'bv3', 'buvid4': 'bv4', 'b_nut': '123', '_uuid': 'uuid', 'bili_ticket': 'ticket',
+            }), encoding='utf-8')
+            script = (
+                'import json, sys\n'
+                'sys.path.insert(0, sys.argv[1])\n'
+                'from bili_auth import credential\n'
+                'print(json.dumps(credential().kwargs))\n'
+            )
+            env = {
+                **os.environ,
+                'PYTHONPATH': str(root),
+                'BILI_CREDENTIAL_FILE': str(credential_file),
+                'BILI_DEVICE_FILE': str(device_file),
+            }
+            output = subprocess.check_output(
+                [sys.executable, '-c', script, str(REPO / 'plugins/channel/bili')],
+                env=env,
+                text=True,
+            )
+            values = json.loads(output)
+            self.assertEqual(values['buvid3'], 'bv3')
+            self.assertEqual(values['buvid4'], 'bv4')
+            self.assertEqual(values['b_nut'], '123')
+            self.assertEqual(values['_uuid'], 'uuid')
+            self.assertEqual(values['bili_ticket'], 'ticket')
+
+
+class BiliCommentSafetyTests(unittest.TestCase):
+    def ctx(self):
+        return SimpleNamespace(
+            config={'accounts': {'me': {'apiURL': 'https://api.invalid'}}},
+            agent={'channel': 'bili', 'account': 'me'},
+            turn=None,
+        )
+
+    def credential(self):
+        return {'sessdata': 'mock-session', 'bili_jct': 'mock-csrf', 'dedeuserid': '999'}
+
+    def test_verify_visibility_reads_root_and_reply_state(self):
+        config = {'apiURL': 'https://api.invalid'}
+        credential = self.credential()
+        with patch.dict(os.environ, {'BILI_VERIFY_DELAY_S': '0'}):
+            with patch.object(bili.c, 'http_json', return_value={'data': {'root': {'state': 0}}}) as http:
+                self.assertEqual(
+                    bili._verify_comment_visibility(config, credential, 111, 1, '777', None), 0)
+                self.assertIn('/x/v2/reply/detail?', http.call_args.args[0])
+                self.assertIn('root=777', http.call_args.args[0])
+            with patch.object(bili.c, 'http_json', return_value={'data': {'root': {'state': 17}}}):
+                self.assertEqual(
+                    bili._verify_comment_visibility(config, credential, 111, 1, '777', None), 17)
+            with patch.object(bili.c, 'http_json', side_effect=bili.c.HttpError('down')):
+                self.assertIsNone(
+                    bili._verify_comment_visibility(config, credential, 111, 1, '777', None))
+            reply_payload = {'data': {'root': {'replies': [{'rpid': 777, 'state': 17}]}, 'replies': []}}
+            with patch.object(bili.c, 'http_json', return_value=reply_payload) as http:
+                self.assertEqual(
+                    bili._verify_comment_visibility(config, credential, 111, 1, '777', 50), 17)
+                self.assertIn('root=50', http.call_args.args[0])
+
+    def test_send_comment_rejects_level_zero_before_running_sender(self):
+        target = {'type': 1, 'resource': '123', 'root': None, 'parent': None}
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili, '_comment_level', return_value=0), \
+             patch.object(bili.subprocess, 'run') as run:
+            with self.assertRaises(bili.BiliSendError) as raised:
+                bili._send_comment('me', {'apiURL': 'https://api.invalid'}, target, 'hi')
+        self.assertTrue(raised.exception.rejected)
+        self.assertIn('level is 0', str(raised.exception))
+        run.assert_not_called()
+
+    def test_send_comment_verifies_visibility_and_maps_native_error(self):
+        target = {'type': 1, 'resource': 'BV1xx411c7mD', 'root': None, 'parent': None}
+        config = {'apiURL': 'https://api.invalid'}
+        completed = SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({'messageId': '777', 'oid': 111, 'type': 1}),
+            stderr='',
+        )
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili, '_comment_level', return_value=1), \
+             patch.object(bili.subprocess, 'run', return_value=completed) as run, \
+             patch.object(bili, '_verify_comment_visibility', return_value=17) as verify:
+            result = bili._send_comment('me', config, target, 'hi')
+        self.assertEqual(result['visibility'], 'hidden')
+        self.assertEqual(result['state'], 17)
+        verify.assert_called_once()
+        self.assertTrue(run.call_args.kwargs['env']['BILI_DEVICE_FILE'].endswith('me.device.json'))
+        rejected = SimpleNamespace(
+            returncode=3,
+            stdout='',
+            stderr=json.dumps({'error': 'Bilibili API error 12015: captcha', 'code': 12015}),
+        )
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili, '_comment_level', return_value=1), \
+             patch.object(bili.subprocess, 'run', return_value=rejected):
+            with self.assertRaises(bili.BiliSendError) as raised:
+                bili._send_comment('me', config, target, 'hi')
+        self.assertEqual(raised.exception.code, 12015)
+        self.assertTrue(raised.exception.rejected)
+        self.assertIn('captcha', str(raised.exception))
+
+    def test_comment_risk_and_hidden_pause_writes(self):
+        state = copy.deepcopy(bili.SEED)
+        ctx = self.ctx()
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili, '_send_comment', side_effect=bili.BiliSendError(
+                 'Bilibili API error 12015: captcha', rejected=True, code=12015)):
+            receipt = bili.execute('send', {'target': 'comment:123', 'text': 'hi'}, state, ctx)
+        self.assertFalse(receipt['sent'])
+        self.assertEqual(receipt['code'], 12015)
+        self.assertIn('paused', receipt['error'])
+        guard = state['writeGuards']['me']
+        self.assertGreater(guard['pauseUntil'], guard['lastCommentAt'])
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili, '_send_comment') as second:
+            blocked = bili.execute('send', {'target': 'comment:123', 'text': 'again'}, state, ctx)
+        self.assertFalse(blocked['sent'])
+        self.assertIn('paused', blocked['error'])
+        second.assert_not_called()
+
+        state2 = copy.deepcopy(bili.SEED)
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili, '_send_comment', return_value={
+                 'messageId': '777', 'visibility': 'hidden', 'state': 17}):
+            hidden = bili.execute('send', {'target': 'comment:123', 'text': 'hi'}, state2, ctx)
+        self.assertEqual(hidden['sent'], 'unknown')
+        self.assertEqual(hidden['visibility'], 'hidden')
+        self.assertIn('self-only', hidden['error'])
+        self.assertEqual(state2['outbox'][-1]['sent'], 'unknown')
+        self.assertGreater(state2['writeGuards']['me']['pauseUntil'], 0)
+
+    def test_comment_spacing_limits_rapid_second_send(self):
+        state = copy.deepcopy(bili.SEED)
+        ctx = self.ctx()
+        now = 1_700_000_000_000
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili.c, 'now_ms', return_value=now), \
+             patch.object(bili, '_send_comment', return_value={
+                 'messageId': '1', 'visibility': 'public', 'state': 0}) as send:
+            first = bili.execute('send', {'target': 'comment:123', 'text': 'one'}, state, ctx)
+            second = bili.execute('send', {'target': 'comment:123', 'text': 'two'}, state, ctx)
+        self.assertTrue(first['sent'])
+        self.assertFalse(second['sent'])
+        self.assertIn('wait', second['error'])
+        self.assertEqual(send.call_count, 1)
+        with patch.object(bili, 'credentials', return_value=self.credential()), \
+             patch.object(bili.c, 'now_ms', return_value=now + bili.COMMENT_MIN_GAP_MS), \
+             patch.object(bili, '_send_comment', return_value={
+                 'messageId': '2', 'visibility': 'public', 'state': 0}):
+            third = bili.execute('send', {'target': 'comment:123', 'text': 'three'}, state, ctx)
+        self.assertTrue(third['sent'])
 
 
 class BiliMessageReplyRoutingTests(unittest.TestCase):
