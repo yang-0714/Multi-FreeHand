@@ -17,6 +17,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+
+def delivery_md(rules):
+    lines = ["| peer | sender | mode |", "| --- | --- | --- |"]
+    for peer, entries in rules.items():
+        for sender, mode in entries.items():
+            lines.append(f"| {peer} | {sender} | {mode} |")
+    return "\n".join(lines) + "\n"
+
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
@@ -27,7 +35,7 @@ from _shared import common  # noqa: E402
 from multi_freehand.runtime import channels, config as cfg, plugins  # noqa: E402
 from multi_freehand.runtime.router import Router  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("tieba_cli_tested", REPO / "plugins/external/tieba/cli.py")
+spec = importlib.util.spec_from_file_location("tieba_cli_tested", REPO / "plugins/channel/tieba/cli.py")
 tieba = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tieba)
 tc = tieba.tc
@@ -310,7 +318,7 @@ class TiebaHomeCase(unittest.TestCase):
             **extra,
         }
         cfg.write_json(
-            self.home / "plugins" / "external" / "tieba" / "state" / "config.json",
+            self.home / "plugins" / "channel" / "tieba" / "state" / "config.json",
             {"accounts": {"default": account}},
         )
         if extra.get("_credential", True):
@@ -337,11 +345,11 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
             "requestGapMs",
             "breakerMinutes",
             "poll.replayUnread",
-            "plugins/external/tieba/state/accounts/<account>.json",
-            "plugins/external/tieba/state/cooldown.json",
-            "states/<chat-id>/tieba/recent-sends.json",
-            "states/<chat-id>/tieba/messages.jsonl",
-            "states/<chat-id>/tieba/followings.json",
+            "plugins/channel/tieba/state/accounts/<account>.json",
+            "plugins/channel/tieba/state/cooldown.json",
+            "states/<chat-id>/recent-sends.json",
+            "states/<chat-id>/messages.jsonl",
+            "states/<chat-id>/followings.json",
             "followed by this account -> remind; everyone else -> queue",
             "refreshed at most once per",
             "24 hours",
@@ -360,7 +368,7 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
         ):
             self.assertIn(needle, help_text)
         self.assertIn("CLI: `multi-freehand plugin tieba --help`", plugins.run_cli(self.home, "tieba", ["system"]))
-        manifest = json.loads((REPO / "plugins/external/tieba/plugin.json").read_text(encoding="utf-8"))
+        manifest = json.loads((REPO / "plugins/channel/tieba/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["channel"]["label"], "百度贴吧")
         self.assertEqual(manifest["channel"]["login"], "qr")
         self.assertEqual(manifest["account"], ["python3", "cli.py", "_account"])
@@ -385,7 +393,7 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
         self.assertIn(f"BDUSS={self.bduss}", cookie)
         self.assertNotIn(self.bduss, tbs_calls[0]["path"])
         credential_file = (
-            self.home / "plugins" / "external" / "tieba" / "state" / "accounts" / "default.json"
+            self.home / "plugins" / "channel" / "tieba" / "state" / "accounts" / "default.json"
         )
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
@@ -501,7 +509,7 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
         self.configure(server)
         with self.assertRaisesRegex(ValueError, "security verification"):
             channels.verify_channel_account(self.home, "tieba", "default")
-        cooldown_file = self.home / "plugins" / "external" / "tieba" / "state" / "cooldown.json"
+        cooldown_file = self.home / "plugins" / "channel" / "tieba" / "state" / "cooldown.json"
         self.assertEqual(cooldown_file.stat().st_mode & 0o777, 0o600)
         cooldown = json.loads(cooldown_file.read_text(encoding="utf-8"))
         self.assertGreater(cooldown["until"], 0)
@@ -618,7 +626,7 @@ class TiebaQrLoginTests(TiebaHomeCase):
             {"status": "done", "uid": "456"},
         )
         credential_file = (
-            self.home / "plugins" / "external" / "tieba" / "state" / "accounts" / "default.json"
+            self.home / "plugins" / "channel" / "tieba" / "state" / "accounts" / "default.json"
         )
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
@@ -706,10 +714,10 @@ class TiebaPollTests(TiebaHomeCase):
         chat = self.bind_chat()
         agent_dir = cfg.agent_file(self.home, chat["id"]).parent
         state_dir = cfg.state_dir(self.home, chat["id"])
-        delivery_rules = agent_dir / "tieba" / "delivery.json"
-        self.assertEqual(json.loads(delivery_rules.read_text(encoding="utf-8")), {})
+        delivery_rules = agent_dir / "delivery.md"
+        self.assertIn("| peer | sender | mode |", delivery_rules.read_text(encoding="utf-8"))
         self.assertEqual(
-            json.loads((state_dir / "tieba" / "recent-sends.json").read_text(encoding="utf-8")),
+            json.loads((state_dir / "recent-sends.json").read_text(encoding="utf-8")),
             {"sent": {}},
         )
 
@@ -726,10 +734,10 @@ class TiebaPollTests(TiebaHomeCase):
             state = json.loads((tieba.c.state_path(tieba.PDIR)).read_text(encoding="utf-8"))
             self.assertEqual(state["cursors"]["default:atme"]["pid"], 101)
             self.assertEqual(state["cursors"]["default:atme"]["time"], 101)
-            archive = state_dir / "tieba" / "messages.jsonl"
+            archive = state_dir / "messages.jsonl"
             self.assertFalse(archive.exists())
 
-            followings = state_dir / "tieba" / "followings.json"
+            followings = state_dir / "followings.json"
             self.assertFalse(followings.exists())
 
             rows.append(self.at_row(102, timestamp=102, sender=555))
@@ -766,7 +774,7 @@ class TiebaPollTests(TiebaHomeCase):
 
             calls.clear()
             delivery_rules.write_text(
-                json.dumps({"mention:123456:103": {"777": "steer"}}), encoding="utf-8"
+                delivery_md({"mention:123456:103": {"777": "steer"}}), encoding="utf-8"
             )
             rows.append(self.at_row(103, timestamp=103, sender=777))
             tieba._poll_account("default", account)
@@ -776,7 +784,7 @@ class TiebaPollTests(TiebaHomeCase):
 
             calls.clear()
             delivery_rules.write_text(
-                json.dumps({"mention:123456:104": {"778": "none"}}), encoding="utf-8"
+                delivery_md({"mention:123456:104": {"778": "none"}}), encoding="utf-8"
             )
             rows.append(self.at_row(104, timestamp=104, sender=778))
             result = tieba._poll_account("default", account)
@@ -862,7 +870,7 @@ class TiebaPollTests(TiebaHomeCase):
         self.assertTrue(receipt["sent"])
         self.assertEqual(receipt["messageId"], "9001")
         recent = json.loads(
-            (cfg.state_dir(self.home, chat["id"]) / "tieba" / "recent-sends.json").read_text(
+            (cfg.state_dir(self.home, chat["id"]) / "recent-sends.json").read_text(
                 encoding="utf-8"
             )
         )
@@ -877,7 +885,7 @@ class TiebaPollTests(TiebaHomeCase):
         row = self.at_row(100, timestamp=100)
         account = self.configure(server)
         chat = self.bind_chat()
-        rules = cfg.agent_file(self.home, chat["id"]).parent / "tieba" / "delivery.json"
+        rules = cfg.agent_file(self.home, chat["id"]).parent / "delivery.md"
         state: dict = {}
         with patch.object(tieba.c, "account_of", return_value=("default", account)), patch.object(
             common, "ensure_chat_receive", return_value={"id": "turn-raw"}
@@ -891,7 +899,7 @@ class TiebaPollTests(TiebaHomeCase):
             self.assertEqual(second, {"duplicate": True, "id": "100"})
 
             rules.write_text(
-                json.dumps({"mention:123456:101": {"555": "steer"}}), encoding="utf-8"
+                delivery_md({"mention:123456:101": {"555": "steer"}}), encoding="utf-8"
             )
             with patch.object(
                 common, "ensure_chat_receive", return_value={"id": "turn-rule"}
@@ -903,7 +911,7 @@ class TiebaPollTests(TiebaHomeCase):
             self.assertEqual(routed.call_args.kwargs["delivery"], "steer")
 
             rules.write_text(
-                json.dumps({"mention:123456:102": {"555": "none"}}), encoding="utf-8"
+                delivery_md({"mention:123456:102": {"555": "none"}}), encoding="utf-8"
             )
             with patch.object(common, "ensure_chat_receive") as dropped:
                 self.assertEqual(
@@ -921,7 +929,7 @@ class TiebaPollTests(TiebaHomeCase):
                     {"id": "turn-other"},
                 )
             self.assertEqual(routed.call_args.kwargs["delivery"], "queue")
-        archive = cfg.state_dir(self.home, chat["id"]) / "tieba" / "messages.jsonl"
+        archive = cfg.state_dir(self.home, chat["id"]) / "messages.jsonl"
         records = [
             json.loads(line)
             for line in archive.read_text(encoding="utf-8").splitlines()
@@ -978,7 +986,7 @@ class TiebaFollowingsTests(TiebaHomeCase):
         now = 100_000_000
         self.assertEqual(
             self.cache_path(),
-            (self.home / "states" / self._chat_id() / "tieba" / "followings.json").resolve(),
+            (self.home / "states" / self._chat_id() / "followings.json").resolve(),
         )
         self.write_cache([{"id": "999", "name": "测试吧"}], now - 1000, now - 1000)
         with patch.object(
@@ -1449,7 +1457,7 @@ class TiebaDmTests(TiebaHomeCase):
         chat = self.bind_chat()
         agent_dir = cfg.agent_file(self.home, chat["id"]).parent
         state_dir = cfg.state_dir(self.home, chat["id"])
-        delivery_rules = agent_dir / "tieba" / "delivery.json"
+        delivery_rules = agent_dir / "delivery.md"
         state = {
             "messages": [
                 self.dm_message(100, sender=123),
@@ -1478,7 +1486,7 @@ class TiebaDmTests(TiebaHomeCase):
             self.assertEqual(state["pull_calls"], [1])
             saved = json.loads((tieba.c.state_path(tieba.PDIR)).read_text(encoding="utf-8"))
             self.assertEqual(saved["cursors"]["default:dm"]["msgId"], 103)
-            archive = state_dir / "tieba" / "messages.jsonl"
+            archive = state_dir / "messages.jsonl"
             self.assertFalse(archive.exists())
 
             state["messages"].append(
@@ -1519,7 +1527,7 @@ class TiebaDmTests(TiebaHomeCase):
 
             calls.clear()
             delivery_rules.write_text(
-                json.dumps({"555": {"555": "steer"}}), encoding="utf-8"
+                delivery_md({"555": {"555": "steer"}}), encoding="utf-8"
             )
             state["messages"].append(
                 self.dm_message(105, sender=555, text="steer me", time=1700000105)
@@ -1529,7 +1537,7 @@ class TiebaDmTests(TiebaHomeCase):
             self.assertEqual(calls[0][1]["delivery"], "steer")
 
             calls.clear()
-            delivery_rules.write_text(json.dumps({"555": {"555": "none"}}), encoding="utf-8")
+            delivery_rules.write_text(delivery_md({"555": {"555": "none"}}), encoding="utf-8")
             state["messages"].append(
                 self.dm_message(106, sender=555, text="dropped", time=1700000106)
             )
@@ -1538,7 +1546,7 @@ class TiebaDmTests(TiebaHomeCase):
             self.assertEqual(calls, [])
 
             calls.clear()
-            delivery_rules.write_text("{}", encoding="utf-8")
+            delivery_rules.write_text(delivery_md({}), encoding="utf-8")
             state["messages"].extend(
                 [
                     self.dm_message(107, sender=123, text="mine", time=1700000107),
@@ -1629,7 +1637,7 @@ class TiebaDmTests(TiebaHomeCase):
             self.assertEqual(receipt["target"], "555")
             self.assertEqual(state["sent"], [("555", "收到")])
             recent = json.loads(
-                (state_dir / "tieba" / "recent-sends.json").read_text(encoding="utf-8")
+                (state_dir / "recent-sends.json").read_text(encoding="utf-8")
             )
             self.assertIn("555", recent["sent"])
 
@@ -1637,7 +1645,7 @@ class TiebaDmTests(TiebaHomeCase):
             self.assertTrue(explicit["sent"])
             self.assertEqual(state["sent"][-1], ("555", "再来"))
             recent = json.loads(
-                (state_dir / "tieba" / "recent-sends.json").read_text(encoding="utf-8")
+                (state_dir / "recent-sends.json").read_text(encoding="utf-8")
             )
             self.assertEqual(set(recent["sent"]), {"555"})
 
@@ -1704,7 +1712,7 @@ class TiebaDmTests(TiebaHomeCase):
         self.addCleanup(server.close)
         account = self.configure(server)
         chat = self.bind_chat()
-        archive = cfg.state_dir(self.home, chat["id"]) / "tieba" / "messages.jsonl"
+        archive = cfg.state_dir(self.home, chat["id"]) / "messages.jsonl"
         raw = {
             "id": "387535750870",
             "type": 1,

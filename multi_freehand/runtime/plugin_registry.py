@@ -43,12 +43,15 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         "dependencyEnvironments",
     ):
         command = data.get(key)
-        if kind.strip() == "internal" and key in ("chatTurnPrefix", "taskTurnPrefix"):
-            # Ignore legacy registrations, including already installed copies.
+        if kind.strip() == "internal" and key in ("cli", "events", "chatTurnPrefix", "taskTurnPrefix"):
+            # Internal plugins are file-based only; ignore legacy command registrations,
+            # including already installed copies.
             command = None
-        if key == "cli" or command is not None:
+        if command is not None:
             if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
                 raise PluginError(f"plugin {plugin_id} {key} must be a non-empty command array")
+        elif key == "cli" and kind.strip() != "internal":
+            raise PluginError(f"plugin {plugin_id} {key} must be a non-empty command array")
         commands[key] = command
     storage = data.get("storage")
     if storage is not None and not isinstance(storage, str):

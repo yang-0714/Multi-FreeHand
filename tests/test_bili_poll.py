@@ -15,8 +15,16 @@ import tempfile
 import urllib.parse
 from unittest.mock import patch
 
+
+def delivery_md(rules):
+    lines = ["| peer | sender | mode |", "| --- | --- | --- |"]
+    for peer, entries in rules.items():
+        for sender, mode in entries.items():
+            lines.append(f"| {peer} | {sender} | {mode} |")
+    return "\n".join(lines) + "\n"
+
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('bili_poll_cli', REPO / 'plugins/external/bili/cli.py')
+spec = importlib.util.spec_from_file_location('bili_poll_cli', REPO / 'plugins/channel/bili/cli.py')
 bili = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bili)
 
@@ -53,7 +61,7 @@ class BiliListenTests(IsolatedPollHome):
             return self.code
 
     def test_manifest_has_no_router_poll_hook(self):
-        manifest = json.loads((REPO / 'plugins/external/bili/plugin.json').read_text())
+        manifest = json.loads((REPO / 'plugins/channel/bili/plugin.json').read_text())
         self.assertNotIn('poll', manifest)
         self.assertFalse(hasattr(bili, 'run_poll'))
 
@@ -562,10 +570,10 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
             'account': 'me',
             'created_at': 1,
         }), encoding='utf-8')
-        folder = home / 'agents/chat-bili-me/bili'
+        folder = home / 'agents/chat-bili-me'
         folder.mkdir(parents=True)
-        self.rule_path = folder / 'delivery.json'
-        self.rule_path.write_text('{}', encoding='utf-8')
+        self.rule_path = folder / 'delivery.md'
+        self.rule_path.write_text(delivery_md({}), encoding='utf-8')
 
     def reply_row(self):
         return {
@@ -596,7 +604,7 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
             (set(), {'comment:123:50:101': {'5': 'remind'}}, 'remind'),
         ]:
             with self.subTest(expected=expected):
-                self.rule_path.write_text(json.dumps(rules), encoding='utf-8')
+                self.rule_path.write_text(delivery_md(rules), encoding='utf-8')
                 state = copy.deepcopy(bili.SEED)
                 state['cursors']['me:replies'] = 100
                 result, inbound = self.poll_reply(state, row, followed)
@@ -616,7 +624,7 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
 
     def test_none_rule_drops_event_without_inbox_or_wakeup(self):
         self.rule_path.write_text(
-            json.dumps({'comment:123:50:101': {'5': 'none'}}), encoding='utf-8')
+            delivery_md({'comment:123:50:101': {'5': 'none'}}), encoding='utf-8')
         state = copy.deepcopy(bili.SEED)
         state['cursors']['me:replies'] = 100
         row = self.reply_row()
@@ -639,7 +647,7 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
         row_ok = {'msg_seqno': 12, 'msg_key': 'dm-ok', 'sender_uid': '5', 'content': '{"content":"b"}'}
 
         def poll(rules, batch):
-            self.rule_path.write_text(json.dumps(rules), encoding='utf-8')
+            self.rule_path.write_text(delivery_md(rules), encoding='utf-8')
             with patch.object(bili.c, 'load_state', return_value=state), \
                  patch.object(bili, '_save_poll_state'), \
                  patch.object(bili, 'credentials', return_value={'dedeuserid': '999'}), \
@@ -664,7 +672,7 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
         self.assertEqual([record['raw'] for record in records], [row_none, row_ok])
 
     def archived_records(self):
-        path = bili.c.home() / 'states/chat-bili-me/bili/messages.jsonl'
+        path = bili.c.home() / 'states/chat-bili-me/messages.jsonl'
         return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
 
     def test_receive_operation_uses_rule_then_followed_default(self):
@@ -675,7 +683,7 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
         )
         raw = {'msg_key': 'evt-1', 'talker_id': '431369758', 'sender_uid': '5'}
         self.rule_path.write_text(
-            json.dumps({'431369758': {'5': 'queue'}}), encoding='utf-8')
+            delivery_md({'431369758': {'5': 'queue'}}), encoding='utf-8')
         with patch.object(bili, 'credentials', return_value={'dedeuserid': '999'}), \
              patch.object(bili, '_followings_ids', return_value={'5'}), \
              patch.object(bili.c, 'ensure_chat_receive', return_value={'id': 'turn-1'}) as route:
@@ -684,7 +692,7 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
                 {'id': 'turn-1'},
             )
         route.assert_called_once_with('bili', 'me', '431369758', raw, delivery='queue')
-        self.rule_path.write_text('{}', encoding='utf-8')
+        self.rule_path.write_text(delivery_md({}), encoding='utf-8')
         raw2 = {**raw, 'msg_key': 'evt-2'}
         with patch.object(bili, 'credentials', return_value={'dedeuserid': '999'}), \
              patch.object(bili, '_followings_ids', return_value={'5'}), \
@@ -695,7 +703,7 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
             )
         route.assert_called_once_with('bili', 'me', '431369758', raw2, delivery='remind')
         self.rule_path.write_text(
-            json.dumps({'431369758': {'5': 'none'}}), encoding='utf-8')
+            delivery_md({'431369758': {'5': 'none'}}), encoding='utf-8')
         raw3 = {**raw, 'msg_key': 'evt-3'}
         with patch.object(bili, 'credentials', return_value={'dedeuserid': '999'}), \
              patch.object(bili, '_followings_ids', return_value={'5'}), \
@@ -749,7 +757,7 @@ class BiliFollowingsTests(IsolatedPollHome):
         now = 100_000_000
         self.assertEqual(
             self.cache_path(),
-            bili.c.home() / 'states' / 'chat-bili-me' / 'bili' / 'followings.json',
+            bili.c.home() / 'states' / 'chat-bili-me' / 'followings.json',
         )
         self.write_cache(['5', '7'], now - 1000, now - 1000)
         with patch.object(bili, '_fetch_followings_page',
@@ -867,7 +875,7 @@ class BiliFollowingsTests(IsolatedPollHome):
         self.assertEqual(ids, {'5'})
 
     def test_no_bound_chat_defaults_to_empty_without_remote_fetch(self):
-        with patch.object(bili.delivery, 'channel_dir', return_value=None), \
+        with patch.object(bili.delivery, 'chat_folder', return_value=None), \
              patch.object(bili, '_fetch_followings_page',
                           side_effect=AssertionError('must not fetch')):
             self.assertIsNone(bili.followings_path('me'))
@@ -916,11 +924,11 @@ class BiliChatFilesTests(unittest.TestCase):
         self.addCleanup(router.close)
         with patch.object(runtime_plugins, 'account_info', return_value=None):
             chat = router.create_chat('bili', 'me')
-        path = runtime_config.agent_file(home, chat['id']).parent / 'bili' / 'delivery.json'
-        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {})
+        path = runtime_config.agent_file(home, chat['id']).parent / 'delivery.md'
+        self.assertIn('| peer | sender | mode |', path.read_text(encoding='utf-8'))
         self.assertEqual(
             bili.followings_path('me'),
-            (runtime_config.state_dir(home, chat['id']) / 'bili/followings.json').resolve(),
+            (runtime_config.state_dir(home, chat['id']) / 'followings.json').resolve(),
         )
 
 
@@ -1062,9 +1070,9 @@ class BiliRequestWallClockTests(unittest.TestCase):
 
     def test_real_subprocess_exits_without_join_and_resumes_checkpoint(self):
         with tempfile.TemporaryDirectory() as home:
-            directory = Path(home) / 'plugins/external/bili/state'
+            directory = Path(home) / 'plugins/channel/bili/state'
             directory.mkdir(parents=True)
-            credential = Path(home) / 'plugins/external/bili/state/accounts/me.json'
+            credential = Path(home) / 'plugins/channel/bili/state/accounts/me.json'
             credential.parent.mkdir(parents=True)
             credential.write_text(json.dumps({'sessdata': 'offline-mock', 'dedeuserid': '999'}))
             (directory / 'config.json').write_text(json.dumps({'accounts': {'me': {
@@ -1096,7 +1104,7 @@ except Exception as exc:
 """
             env = {**os.environ, 'MULTI_FREEHAND_HOME': home}
             command = [sys.executable, '-c', script,
-                       str(REPO / 'plugins/external/bili/cli.py'), 'timeout']
+                       str(REPO / 'plugins/channel/bili/cli.py'), 'timeout']
             start = time.monotonic()
             first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=3)
             self.assertLess(time.monotonic() - start, 2.5)
@@ -1126,7 +1134,7 @@ class BiliStateMergeTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {'MULTI_FREEHAND_HOME': str(self.home)})
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.path = self.home / 'plugins/external/bili/state/state.json'
+        self.path = self.home / 'plugins/channel/bili/state/state.json'
         self.base = copy.deepcopy(bili.SEED)
         self.base['cursors']['me:123'] = 1
         self.base['pollProgress'] = {'me': {'pending': [{'peer': '123'}]}, 'other': {'pending': []}}
@@ -1254,7 +1262,7 @@ for i in range(1,26):
 """
         # Remove setup records to make final counts exact.
         bili.c.save_state(bili.PDIR, bili.SEED)
-        command = [sys.executable, '-c', script, str(REPO / 'plugins/external/bili/cli.py')]
+        command = [sys.executable, '-c', script, str(REPO / 'plugins/channel/bili/cli.py')]
         first = subprocess.Popen(command + ['poll'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         second = subprocess.Popen(command + ['send'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for child in (first, second):
@@ -1533,7 +1541,7 @@ class BiliNativeCommentTests(unittest.TestCase):
             **(extra_env or {}),
         })
         proc = subprocess.run(
-            [sys.executable, str(REPO / 'plugins/external/bili/native.py'), 'comment'],
+            [sys.executable, str(REPO / 'plugins/channel/bili/native.py'), 'comment'],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -1756,7 +1764,7 @@ class BiliNativeQrTests(unittest.TestCase):
             )
             env = dict(os.environ)
             env['PYTHONPATH'] = tmp + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
-            script = str(REPO / 'plugins/external/bili/native.py')
+            script = str(REPO / 'plugins/channel/bili/native.py')
             proc = subprocess.run(
                 [sys.executable, script, 'qr', 'https://example.invalid/qr'],
                 capture_output=True,

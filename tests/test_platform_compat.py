@@ -26,7 +26,7 @@ class PlatformCompatTests(unittest.TestCase):
             for plugin in plugin_registry.list_plugins(home):
                 if plugin["dependencies"]:
                     plugin_registry.set_plugin_enabled(home, plugin["id"], False)
-            folder = home / "plugins/external/probe"
+            folder = home / "plugins/channel/probe"
             config.write_json(folder / "plugin.json",
                               {"kind": "external", "cli": ["python3", "worker.py"],
                                "storage": "../../_shared/storage.py"})
@@ -65,8 +65,8 @@ class PlatformCompatTests(unittest.TestCase):
         from multi_freehand.runtime import config, plugins
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            folder = home / "plugins/internal/probe"
-            config.write_json(folder / "plugin.json", {"kind": "internal", "cli": ["python3", "cli.py"]})
+            folder = home / "plugins/channel/probe"
+            config.write_json(folder / "plugin.json", {"kind": "external", "cli": ["python3", "cli.py"]})
             (folder / "cli.py").write_text(
                 "import sys\nsys.stdout.write(sys.stdin.read())\n", encoding="utf-8")
             with patch.dict(os.environ, {"PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"}):

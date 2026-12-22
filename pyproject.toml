@@ -19,4 +19,4 @@ where = ["."]
 include = ["multi_freehand*"]
 
 [tool.setuptools.package-data]
-multi_freehand = ["runtime/run.sh", "web/*.html", "web/*.css", "web/*.js", "web/*.cjs", "web/pet-media/*.webm", "web/pet-media/*.md"]
+multi_freehand = ["runtime/run.sh", "runtime/current_template.md", "web/*.html", "web/*.css", "web/*.js", "web/*.cjs", "web/pet-media/*.webm", "web/pet-media/*.md"]

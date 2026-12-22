@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / "plugins/external/boss/cli.py"
+CLI = ROOT / "plugins/channel/boss/cli.py"
 spec = importlib.util.spec_from_file_location("boss_job_cli", CLI)
 boss = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
@@ -127,7 +127,7 @@ class BossJobSnapshotTests(unittest.TestCase):
             boss.execute("send", {"text": "must not leave the adapter"}, {}, self.ctx)
 
     def test_manifest_is_dynamic_external_qr_channel(self):
-        manifest = json.loads((ROOT / "plugins/external/boss/plugin.json").read_text())
+        manifest = json.loads((ROOT / "plugins/channel/boss/plugin.json").read_text())
         self.assertEqual(manifest["kind"], "external")
         self.assertNotIn("worker", manifest)
         self.assertEqual(manifest["channel"]["login"], "qr")
@@ -177,29 +177,19 @@ class BossJobRouterImportTests(unittest.TestCase):
         profile = json.loads(self.run_cli("_account", {"account": "test-label"}).stdout)
         self.assertEqual(profile, {"name": "test-label", "title": "Boss直聘:test-label"})
 
-    def test_plugin_risk_control_skill_is_shared_at_instance_start(self):
-        shared = self.home / "agents" / "shared" / "boss" / "boss-risk-control" / "SKILL.md"
-        self.assertTrue(shared.is_file())
-        text = shared.read_text(encoding="utf-8")
+    def test_plugin_risk_control_skill_stays_in_plugin_directory(self):
+        skill = self.home / "plugins" / "channel" / "boss" / "skills" / "boss-risk-control" / "SKILL.md"
+        self.assertTrue(skill.is_file())
+        text = skill.read_text(encoding="utf-8")
         self.assertIn("name: boss-risk-control", text)
         self.assertIn("code=36", text)
+        self.assertFalse((self.home / "agents" / "shared" / "boss").exists())
         self.assertFalse((self.cfg.skill_dir(self.home, self.chat["id"]) / "boss-risk-control").exists())
-        shared.write_text("stale", encoding="utf-8")
-        from multi_freehand.runtime import plugin_registry
-        self.plugins.init_plugin(self.home, plugin_registry.get_plugin(self.home, "boss"))
-        self.assertIn("name: boss-risk-control", shared.read_text(encoding="utf-8"))
 
-    def test_plugin_init_removes_stale_shared_skill_files(self):
-        shared = self.home / "agents" / "shared" / "boss"
-        stale = shared / "old-skill" / "SKILL.md"
-        stale.parent.mkdir(parents=True, exist_ok=True)
-        stale.write_text("old", encoding="utf-8")
-        current = shared / "boss-risk-control" / "SKILL.md"
-        current.write_text("custom", encoding="utf-8")
+    def test_plugin_init_creates_state_without_copying_shared_skills(self):
         with tempfile.TemporaryDirectory() as tmp:
             plugin_dir = Path(tmp) / "boss"
-            (plugin_dir / "skills" / "boss-risk-control").mkdir(parents=True)
-            (plugin_dir / "skills" / "boss-risk-control" / "SKILL.md").write_text("source", encoding="utf-8")
+            plugin_dir.mkdir()
             subprocess.run(
                 [sys.executable, str(boss.PDIR / "plugin_init.py")],
                 input=json.dumps({"plugin": "boss", "pluginDir": str(plugin_dir)}),
@@ -207,10 +197,7 @@ class BossJobRouterImportTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
             self.assertTrue((plugin_dir / "state").is_dir())
-        self.assertFalse(stale.exists())
-        self.assertFalse(stale.parent.exists())
-        self.assertTrue(current.exists())
-        self.assertEqual(current.read_text(encoding="utf-8"), "custom")
+        self.assertFalse((self.home / "agents" / "shared" / "boss").exists())
 
     def test_live_message_is_archived_and_delivered_to_real_bound_chat(self):
         messages = [{"id": "old", "sender": "hr", "text": "旧消息"}]
@@ -229,7 +216,7 @@ class BossJobRouterImportTests(unittest.TestCase):
             self.assertEqual(boss._poll_live("default", {}, state)["received"], 1)
             self.assertEqual(boss._poll_live("default", {}, state)["received"], 0)
         self.router.worker_for(self.chat["id"]).wait_idle(8)
-        archive = self.home / "states" / self.chat["id"] / "boss" / "messages.jsonl"
+        archive = self.home / "states" / self.chat["id"] / "messages.jsonl"
         rows = [json.loads(line) for line in archive.read_text().splitlines()]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["raw"]["text"], "真实渠道入站 fixture")
@@ -253,7 +240,7 @@ class BossJobRouterImportTests(unittest.TestCase):
         self.assertNotIn("boss-stable", session_text)
         self.assertNotIn("job-stable", session_text)
         self.assertEqual(self.router.pending_agent_count(self.chat["id"]), 0)
-        self.assertFalse(json.loads((ROOT / "plugins/external/boss/plugin.json").read_text()).get("worker"))
+        self.assertFalse(json.loads((ROOT / "plugins/channel/boss/plugin.json").read_text()).get("worker"))
 
 
     def test_standard_worker_syncs_controlled_provider_into_real_router(self):

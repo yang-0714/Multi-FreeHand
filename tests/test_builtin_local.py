@@ -48,7 +48,7 @@ class BuiltinLocalTests(unittest.TestCase):
     def test_only_runtime_replies_are_visible(self):
         with TemporaryDirectory() as root:
             home = Path(root)
-            legacy = home / "plugins/external/local/state/outbox.jsonl"
+            legacy = home / "plugins/channel/local/state/outbox.jsonl"
             legacy.parent.mkdir(parents=True)
             old = {"target": "channel:local:main:viewer", "at": 1000, "text": "old"}
             legacy.write_text(json.dumps(old) + "\n")

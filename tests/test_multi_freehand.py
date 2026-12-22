@@ -548,13 +548,13 @@ class MultiFreehandTests(unittest.TestCase):
 
     def test_nested_plugin_is_installed_and_discovered_by_the_same_rules(self) -> None:
         bundle = self.home / "bundle"
-        nested = bundle / "external" / "team" / "sample"
+        nested = bundle / "channel" / "team" / "sample"
         nested.mkdir(parents=True)
         cfg.write_json(nested / "plugin.json", {"kind": "external", "cli": ["python3", "cli.py"]})
         (nested / "cli.py").write_text("print('installed')", encoding="utf-8")
         with patch.object(plugins, "BUNDLED_PLUGINS_ROOT", bundle):
             plugins.install_bundled(self.home)
-        self.assertEqual(plugin_registry.get_plugin(self.home, "sample")["relative"], "external/team/sample")
+        self.assertEqual(plugin_registry.get_plugin(self.home, "sample")["relative"], "channel/team/sample")
         self.assertEqual(plugins.run_cli(self.home, "sample", []).strip(), "installed")
 
     # ---- chat titles ----------------------------------------------------------------------------------------------- #
@@ -564,7 +564,7 @@ class MultiFreehandTests(unittest.TestCase):
             self.assertEqual(self.create_chat("local", "alice")["title"], "local:alice")
             self.assertEqual(self.create_chat("lark", "default")["title"], "飞书:default")
             cfg.write_json(
-                self.home / "plugins" / "external" / "qq" / "state" / "config.json",
+                self.home / "plugins" / "channel" / "qq" / "state" / "config.json",
                 {"accounts": {"1001": {"title": "QQ · 小鱼"}, "1002": {"title": "chat QQ:小鱼"}}},
             )
             self.assertEqual(self.create_chat("qq", "1001")["title"], "QQ · 小鱼")
@@ -573,7 +573,7 @@ class MultiFreehandTests(unittest.TestCase):
             self.assertEqual(cfg.agent_title({"id": "c", "kind": "chat", "title": "chat 飞书:旧"}), "chat 飞书:旧")
 
     def test_chat_creation_initializes_account_info_from_plugin(self) -> None:
-        plugin_dir = self.home / "plugins" / "external" / "profile"
+        plugin_dir = self.home / "plugins" / "channel" / "profile"
         plugin_dir.mkdir(parents=True)
         (plugin_dir / "plugin.json").write_text(
             json.dumps(
@@ -613,7 +613,7 @@ class MultiFreehandTests(unittest.TestCase):
             encoding="utf-8",
         )
         cfg.write_json(
-            self.home / "plugins" / "external" / "profile" / "state" / "config.json",
+            self.home / "plugins" / "channel" / "profile" / "state" / "config.json",
             {
                 "accounts": {
                     "default": {"title": "chat profile:default"},
@@ -706,29 +706,16 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("task root", system)
         self.assertNotIn("task root", prompts.CHAT_ROLE)
         self.assertNotIn("## Other Chats", system)
-        plugins_part = system.split("## Plugins", 1)[1].split("## MCP servers", 1)[0]
-        self.assertTrue(plugins_part.startswith("\n\n### "))
-        self.assertNotIn("Plugins can be modified at runtime; changes take effect without restarting.", system)
-        self.assertNotIn("### local", plugins_part)
-        self.assertNotIn("### qq", plugins_part)
-        self.assertNotIn("### lark", plugins_part)
-        self.assertNotIn(f"Path: {self.home / 'plugins' / 'external' / 'local'}", plugins_part)
-        self.assertIn("### persona", plugins_part)
-        self.assertIn(f"Path: {self.home / 'plugins' / 'internal' / 'persona'}", plugins_part)
-        self.assertIn("CLI: `multi-freehand plugin persona --help`", plugins_part)
-        self.assertNotIn("CLI by bash:", plugins_part)
-        self.assertNotIn("CLI by Message:", plugins_part)
-        self.assertNotIn("CLI by bash:", system)
-        self.assertNotIn("You are Chat bound", plugins_part)
-        self.assertNotIn("A turn ends when you reply without calling any tool", plugins_part)
-        self.assertNotIn("{{channel}}", plugins_part)
-        self.assertNotIn("{{account}}", plugins_part)
-        self.assertNotIn("{{peer}}", plugins_part)
-        self.assertNotIn("{{source}}", plugins_part)
+        self.assertNotIn("## Plugins", system)
+        self.assertNotIn("multi-freehand plugin persona --help", system)
+        self.assertIn(
+            "Shared editable files live in `agents/shared/`: `current.md` is shared short-term state; "
+            "`memory/` holds shared long-term notes; use bash to read and write them as needed.",
+            system,
+        )
         self.assertNotIn("Top-level message tool fields", system)
         self.assertNotIn("message.timeout_s", system)
         self.assertNotIn("expect.timeout_s", system)
-        self.assertIn("CLI: `multi-freehand plugin persona --help`", system)
         self.assertNotIn("multi-freehand plugin local <operation>", system)
         self.assertNotIn("multi-freehand plugin persona <operation>", system)
         self.assertNotIn("multi-freehand channel outbox", system)
@@ -817,7 +804,7 @@ class MultiFreehandTests(unittest.TestCase):
             "### qq\n"
             "QQ bot private and group chats; gateway receiving, sending, user and group profiles, members, "
             "recalls, and media via CLI.\n"
-            f"Path: {self.home / 'plugins' / 'external' / 'qq'}\n"
+            f"Path: {self.home / 'plugins' / 'channel' / 'qq'}\n"
             "CLI: `multi-freehand plugin qq --help`"
         )
         self.assertIn(qq_block, qq_prefix)
@@ -836,7 +823,7 @@ class MultiFreehandTests(unittest.TestCase):
             "### lark\n"
             "Lark bot messages, reaction events, group chats, and inbound via lark-cli standard event long "
             "connection or native webhook; full capabilities through lark-cli.\n"
-            f"Path: {self.home / 'plugins' / 'external' / 'lark'}\n"
+            f"Path: {self.home / 'plugins' / 'channel' / 'lark'}\n"
             "CLI: `multi-freehand plugin lark --help`"
         )
         self.assertIn(lark_block, lark_prefix)
@@ -882,77 +869,6 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("## Your AGENT.md\n\nRemember the invoice policy.", dynamic_task)
         self.assertGreater(dynamic_task.index("## Your AGENT.md"), dynamic_task.index("You are Task `"))
 
-    def test_plugin_turn_prefix_files_replace_registration_hooks(self) -> None:
-        chat = self.create_chat("local", "alice", title="Prefix chat")
-        task = self.create_task(title="Prefix task")
-        plugin_dir = self.home / "plugins" / "internal" / "turn-prefix-probe"
-        plugin_dir.mkdir(parents=True)
-        (plugin_dir / "plugin.json").write_text(
-            json.dumps(
-                {
-                    "kind": "internal",
-                    "description": "Turn prefix probe.",
-                    "cli": ["python3", "cli.py"],
-                    "chatTurnPrefix": ["python3", "cli.py", "chat_hook"],
-                    "taskTurnPrefix": ["python3", "cli.py", "task_hook"],
-                }
-            ),
-            encoding="utf-8",
-        )
-        (plugin_dir / "cli.py").write_text(
-            "import json, os, sys\n"
-            "data = json.load(sys.stdin)\n"
-            "agent = data.get('agent') or {}\n"
-            "print(sys.argv[1] + ':' + str(os.environ.get('MULTI_FREEHAND_AGENT')) + ':' + str(agent.get('id')))\n",
-            encoding="utf-8",
-        )
-        cfg.agent_file(self.home, chat["id"]).write_text("Chat note.\n", encoding="utf-8")
-        cfg.agent_file(self.home, task["id"]).write_text("Task note.\n", encoding="utf-8")
-        cfg.write_text(self.home / "shared/plugins/turn-prefix-probe/CHAT_PREFIX.md", "Shared Chat state.\n")
-        (plugin_dir / "TASK_PREFIX.md").write_text("Shared Task state.\n", encoding="utf-8")
-        chat_prefix = prompts.turn_prefix(self.home, chat)
-        task_prefix = prompts.turn_prefix(self.home, task)
-        expected_chat = "Shared Chat state."
-        expected_task = "Shared Task state."
-        self.assertIn(expected_chat, chat_prefix)
-        self.assertNotIn("task_hook:", chat_prefix)
-        self.assertGreater(chat_prefix.index(expected_chat), chat_prefix.index("## Other Chats"))
-        self.assertGreater(chat_prefix.index("## Your AGENT.md"), chat_prefix.index(expected_chat))
-        self.assertNotIn("## 你的人设", task_prefix)
-        self.assertNotIn(expected_task, task_prefix)
-        self.assertNotIn(expected_chat, task_prefix)
-        self.assertNotIn("chat_hook:", task_prefix)
-        self.assertNotIn("task_hook:", task_prefix)
-        self.assertIn("## Your AGENT.md\n\nTask note.", task_prefix)
-
-    def test_legacy_internal_prefix_hooks_are_never_invoked(self) -> None:
-        chat = self.create_chat("local", "alice", title="Hook error chat")
-        for name, mode in (("hook-fail", "fail"), ("hook-empty", "empty")):
-            plugin_dir = self.home / "plugins" / "internal" / name
-            plugin_dir.mkdir(parents=True)
-            (plugin_dir / "plugin.json").write_text(
-                json.dumps({
-                    "kind": "internal",
-                    "description": "Hook error probe.",
-                    "cli": ["python3", "cli.py"],
-                    "chatTurnPrefix": ["python3", "cli.py", mode],
-                }),
-                encoding="utf-8",
-            )
-            (plugin_dir / "cli.py").write_text(
-                "import sys\n"
-                "if sys.argv[1] == 'fail':\n"
-                "    print('SECRET_PLUGIN_ERROR', file=sys.stderr); raise SystemExit(7)\n"
-                "# The empty hook exits successfully without a contribution.\n",
-                encoding="utf-8",
-            )
-
-        prefix = prompts.turn_prefix(self.home, chat)
-        self.assertNotIn("## plugin_context_unavailable", prefix)
-        self.assertNotIn("hook-fail:", prefix)
-        self.assertNotIn("hook-empty:", prefix)
-        self.assertNotIn("SECRET_PLUGIN_ERROR", prefix)
-
     def test_long_agent_md_adds_file_length_note(self) -> None:
         alice = self.create_chat("local", "alice")
         seen: list[str] = []
@@ -984,8 +900,7 @@ class MultiFreehandTests(unittest.TestCase):
     def test_prefix_length_notes_use_loaded_snapshot_and_reset_next_turn(self) -> None:
         alice = self.create_chat("local", "alice")
         paths = [
-            self.home / "shared/plugins/memory/CHAT_PREFIX.md",
-            self.home / "shared/plugins/social/CHAT_PREFIX.md",
+            cfg.shared_current_path(self.home),
             cfg.agent_file(self.home, alice["id"]),
         ]
         for index, path in enumerate(paths):
@@ -1144,250 +1059,6 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("New unread message(s) are waiting", captured[0])
         self.assertIn("fork it to a Task agent", captured[0])
 
-    def test_migrated_internal_plugins_cli_and_static_system_injection(self) -> None:
-        chat = self.create_chat("local", "alice", title="Plugin chat")
-
-        def run(plugin: str, operation: str, args: dict | None = None):
-            output = plugins.run_cli(
-                self.home,
-                plugin,
-                [operation, json.dumps(args or {}, ensure_ascii=False)],
-                agent=f"agent:{chat['id']}",
-            )
-            return json.loads(output) if output.strip() else None
-
-        run("persona", "revise", {"source": "test", "why": "coverage", "brief": "careful helper"})
-        run("persona", "feel", {"feeling": "calm", "trigger": "test"})
-        run("memory", "add", {"kind": "promise", "text": "finish the report"})
-        lesson = run(
-            "memory",
-            "add",
-            {
-                "kind": "experience",
-                "text": "always read the file",
-                "description": "verify facts",
-                "boundary": "before answering",
-            },
-        )
-        source = run("memory", "add", {"kind": "event", "text": "unit test result"})
-        reviewed = run(
-            "memory",
-            "review",
-            {
-                "memoryId": lesson["memoryId"],
-                "action": "promote",
-                "promoteCriteria": "tests pass",
-                "evidence": [source["memoryId"]],
-            },
-        )
-        self.assertEqual(reviewed["status"], "verified")
-        state_file = self.home / "plugins" / "internal" / "memory" / "state" / "state.json"
-        memory_state = json.loads(state_file.read_text(encoding="utf-8"))
-        for item in memory_state["memories"]:
-            if item.get("kind") == "experience":
-                item["learnedAt"] = 0
-        state_file.write_text(json.dumps(memory_state, ensure_ascii=False), encoding="utf-8")
-        found_lessons = run("memory", "find", {"kind": "experience", "query": "read"})
-        self.assertEqual([item["memoryId"] for item in found_lessons], [lesson["memoryId"]])
-        person = run("social", "upsert", {"channel": "local", "externalUserId": "u-1", "displayName": "Bob"})
-        run("social", "record", {"personId": person["personId"], "openLoop": "send follow-up"})
-
-        ids = {plugin["id"] for plugin in plugin_registry.list_plugins(self.home)}
-        self.assertTrue({"persona", "memory", "social"} <= ids)
-        self.assertTrue({"local", "budget", "experience", "target"}.isdisjoint(ids))
-
-        prompt = prompts.system_prompt(self.home)
-        self.assertNotIn("Local channel: receive external messages", prompt)
-        chat_prefix = prompts.turn_prefix(self.home, chat)
-        self.assertIn("Local is built into the runtime", chat_prefix)
-        self.assertIn("## 你的人设", chat_prefix)
-        self.assertNotIn("careful helper", chat_prefix)
-        self.assertNotIn("calm", chat_prefix)
-        self.assertEqual(run("persona", "read")["profile"]["brief"], "careful helper")
-        self.assertNotIn("careful helper", prompt)
-        for description in (
-            "Identity, expression, and mood records.",
-            "Long-term events, promises, facts, and experiences.",
-            "People, relationships, and follow-ups.",
-        ):
-            self.assertIn(description, prompt)
-        for plugin in ("persona", "memory", "social"):
-            self.assertIn(f"CLI: `multi-freehand plugin {plugin} --help`", prompt)
-        for removed in ("budget", "experience", "target"):
-            self.assertNotIn(f"multi-freehand plugin {removed}", prompt)
-        self.assertNotIn("<operation>", prompt)
-        self.assertNotIn("Operations:", prompt)
-        self.assertNotIn("review:", prompt)
-        self.assertNotIn("## Plugin `", prompt)
-        for dynamic in (
-            "careful helper",
-            "calm",
-            "finish the report",
-            "always read the file",
-            "verify facts",
-            "send follow-up",
-            "coverage",
-        ):
-            self.assertNotIn(dynamic, prompt)
-        self.assertNotIn("todo", prompt.lower())
-
-    def test_memory_limit_validation_and_social_open_loop_dedupe(self) -> None:
-        chat = self.create_chat("local", "alice", title="Plugin limits")
-
-        def run(plugin: str, operation: str, args: dict | None = None):
-            output = plugins.run_cli(
-                self.home,
-                plugin,
-                [operation, json.dumps(args or {}, ensure_ascii=False)],
-                agent=f"agent:{chat['id']}",
-            )
-            return json.loads(output) if output.strip() else None
-
-        now = int(time.time() * 1000)
-        memories = [
-            {
-                "memoryId": f"m-{index}",
-                "lineId": chat["id"],
-                "kind": "event",
-                "text": f"memory {index}",
-                "learnedAt": now + index,
-            }
-            for index in range(25)
-        ]
-        cfg.write_json(self.home / "plugins" / "internal" / "memory" / "state" / "state.json", {"version": 1, "memories": memories})
-        self.assertEqual(len(run("memory", "find", {"limit": 100})), 20)
-        self.assertEqual([item["memoryId"] for item in run("memory", "find", {"limit": -5})], ["m-24"])
-        for bad in (True, 3.9, "bad", "2", [1]):
-            with self.assertRaisesRegex(plugin_registry.PluginError, "limit must be an integer"):
-                run("memory", "find", {"limit": bad})
-
-        person = run("social", "upsert", {"channel": "local", "externalUserId": "u-1", "displayName": "Bob"})
-        first = run("social", "record", {"personId": person["personId"], "openLoop": "send follow-up"})
-        self.assertEqual(len(first["loops"]), 1)
-        repeated = run("social", "record", {"personId": person["personId"], "openLoop": "send follow-up"})
-        self.assertEqual([item["loopId"] for item in repeated["loops"]], [first["loops"][0]["loopId"]])
-        run("social", "record", {"personId": person["personId"], "closeLoopId": first["loops"][0]["loopId"]})
-        reopened = run("social", "record", {"personId": person["personId"], "openLoop": "send follow-up"})
-        self.assertEqual([item["status"] for item in reopened["loops"]], ["closed", "open"])
-        with self.assertRaisesRegex(plugin_registry.PluginError, "openLoop is required"):
-            run("social", "record", {"personId": person["personId"], "openLoop": "   "})
-
-    def test_memory_and_social_events_do_not_summarize_legacy_state(self) -> None:
-        chat = self.create_chat("local", "alice", title="Facts chat")
-        other = self.create_chat("local", "bob", title="Other chat")
-
-        def assert_no_events(agent):
-            record = cfg.read_agent_record(self.home, agent["id"])
-            for plugin in ("memory", "social"):
-                result = json.loads(plugins.run_cli(
-                    self.home, plugin, ["events"], agent=f"agent:{agent['id']}",
-                    stdin_text=json.dumps({"agent": record}),
-                ))
-                self.assertEqual(result, {"events": []})
-
-        assert_no_events(chat)
-
-        now = int(time.time() * 1000)
-        day = 86400000
-        cfg.write_json(
-            self.home / "plugins" / "internal" / "memory" / "state" / "state.json",
-            {
-                "version": 1,
-                "memories": [
-                    {
-                        "memoryId": "old",
-                        "lineId": chat["id"],
-                        "kind": "event",
-                        "text": "聊天旧记录",
-                        "learnedAt": now - 10_000,
-                    },
-                    {
-                        "memoryId": "other",
-                        "lineId": other["id"],
-                        "kind": "event",
-                        "text": "别的线私有",
-                        "learnedAt": now - 9_000,
-                    },
-                    {
-                        "memoryId": "expired",
-                        "lineId": chat["id"],
-                        "kind": "event",
-                        "text": "过期记忆",
-                        "learnedAt": now - 8 * day,
-                    },
-                    {
-                        "memoryId": "promise",
-                        "lineId": chat["id"],
-                        "kind": "promise",
-                        "text": "今天交报告",
-                        "dueAt": now - day,
-                        "learnedAt": now - 1_000,
-                    },
-                    {
-                        "memoryId": "new",
-                        "lineId": chat["id"],
-                        "kind": "event",
-                        "text": "聊天新记录",
-                        "learnedAt": now - 200,
-                    },
-                ],
-            },
-        )
-        cfg.write_json(
-            self.home / "plugins" / "internal" / "social" / "state" / "state.json",
-            {
-                "version": 1,
-                "people": {
-                    "p1": {
-                        "personId": "p1",
-                        "channel": "local",
-                        "account": "alice",
-                        "externalUserId": "u1",
-                        "displayName": "Bob",
-                        "relation": "friend",
-                        "identities": [
-                            {"channel": "local", "account": "alice", "externalUserId": "u1"}
-                        ],
-                        "notes": [],
-                        "loops": [
-                            {
-                                "loopId": "closed",
-                                "text": "已闭环",
-                                "status": "closed",
-                                "createdAt": now - 500,
-                            },
-                            {
-                                "loopId": "newest",
-                                "text": "最新未结",
-                                "status": "open",
-                                "createdAt": now - 600,
-                            },
-                            {
-                                "loopId": "second",
-                                "text": "第二新未结",
-                                "status": "open",
-                                "createdAt": now - 1_200,
-                            },
-                            {
-                                "loopId": "third",
-                                "text": "第三新未结",
-                                "status": "open",
-                                "createdAt": now - 2_400,
-                            },
-                            {
-                                "loopId": "older",
-                                "text": "较早未结",
-                                "status": "open",
-                                "createdAt": now - 4_800,
-                            },
-                        ],
-                    }
-                },
-            },
-        )
-        assert_no_events(chat)
-        assert_no_events(other)
-
     # ---- Chat binding ---------------------------------------------------------------------------------------------- #
     def test_empty_home_workbench_and_pet_share_delayed_local_replies(self) -> None:
         self.router.close()
@@ -1488,7 +1159,7 @@ class MultiFreehandTests(unittest.TestCase):
 
     # ---- channel plugins -------------------------------------------------------------------------------------------- #
     def test_plugin_registration_listing_and_channel_cli(self) -> None:
-        plugin_dir = self.home / "plugins" / "external" / "echo"
+        plugin_dir = self.home / "plugins" / "channel" / "echo"
         plugin_dir.mkdir(parents=True)
         (plugin_dir / "plugin.json").write_text(
             json.dumps(
@@ -1519,7 +1190,8 @@ class MultiFreehandTests(unittest.TestCase):
             encoding="utf-8",
         )
         ids = {p["id"] for p in plugin_registry.list_plugins(self.home)}
-        self.assertTrue({"qq", "lark", "bili", "persona", "memory", "social", "echo"} <= ids)
+        self.assertTrue({"qq", "lark", "bili", "echo"} <= ids)
+        self.assertTrue({"persona", "memory", "social"}.isdisjoint(ids))
         self.assertTrue({"local", "budget", "experience", "target"}.isdisjoint(ids))
         chat = self.create_chat("echo", "acct", title="Echo chat")
         prompt = prompts.system_prompt(self.home)
@@ -1619,11 +1291,11 @@ class MultiFreehandTests(unittest.TestCase):
         base = f"http://127.0.0.1:{server.server_address[1]}"
         try:
             cfg.write_json(
-                self.home / "plugins" / "external" / "qq" / "state" / "accounts" / "default.json",
+                self.home / "plugins" / "channel" / "qq" / "state" / "accounts" / "default.json",
                 {"appId": "qq-app", "appSecret": "qq-secret"},
             )
             cfg.write_json(
-                self.home / "plugins" / "external" / "qq" / "state" / "config.json",
+                self.home / "plugins" / "channel" / "qq" / "state" / "config.json",
                 {
                     "accounts": {
                         "default": {
@@ -1635,7 +1307,7 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             )
             cfg.write_json(
-                self.home / "plugins" / "external" / "qq" / "state" / "state.json",
+                self.home / "plugins" / "channel" / "qq" / "state" / "state.json",
                 {
                     "conversations": {
                         "default:group_1": {"account": "default", "target": "group_1", "scope": "group"}
@@ -1781,10 +1453,10 @@ class MultiFreehandTests(unittest.TestCase):
             "webhookPort",
             "verificationToken",
             "duplicate",
-            "plugins/external/lark/state/accounts",
-            "states/<chat-id>/lark/recent-sends.json",
+            "plugins/channel/lark/state/accounts",
+            "states/<chat-id>/recent-sends.json",
             "sender messaged by this bot within 1 hour -> remind",
-            "states/<chat-id>/lark/messages.jsonl",
+            "states/<chat-id>/messages.jsonl",
             "delivery=none",
             "24 hours",
             "verify",
@@ -1806,12 +1478,12 @@ class MultiFreehandTests(unittest.TestCase):
             "sent=false",
             "poll.replayUnread",
             "apiURL",
-            "plugins/external/bili/state/accounts",
+            "plugins/channel/bili/state/accounts",
             "sessdata",
-            "bili/delivery.json",
-            "states/<chat-id>/bili/followings.json",
+            "delivery.md",
+            "states/<chat-id>/followings.json",
             "Inbound message archive:",
-            "states/<chat-id>/bili/messages.jsonl",
+            "states/<chat-id>/messages.jsonl",
             "delivery=none",
             "24 hours",
             "login-start",
@@ -1828,25 +1500,13 @@ class MultiFreehandTests(unittest.TestCase):
             "fileName?",
             "messageId",
             "replyTo",
-            "states/<chat-id>/qq/recent-sends.json",
+            "states/<chat-id>/recent-sends.json",
             "sender messaged by this bot within 1 hour -> remind",
-            "states/<chat-id>/qq/messages.jsonl",
+            "states/<chat-id>/messages.jsonl",
             "delivery=none",
             "24 hours",
         ):
             self.assertIn(needle, qq_help)
-
-        memory_help = plugins.run_cli(self.home, "memory", ["--help"])
-        for needle in ("kind", "dueDate", "memoryId", "promoteCriteria", "rejectReason"):
-            self.assertIn(needle, memory_help)
-
-        persona_help = plugins.run_cli(self.home, "persona", ["--help"])
-        for needle in ("source 必填", "why 必填", "feeling 必填", "trigger?", "profile.history"):
-            self.assertIn(needle, persona_help)
-
-        social_help = plugins.run_cli(self.home, "social", ["--help"])
-        for needle in ("externalUserId", "personId", "closeLoopId", "otherPersonId", "identities"):
-            self.assertIn(needle, social_help)
 
     def test_budget_config_is_router_owned_not_persona_legacy(self) -> None:
         chat = self.create_chat("local", "alice", title="Budget chat")
@@ -1879,53 +1539,8 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(self.home, config)
         self.assertEqual(self.router.poll_once(now_ms=2_000_000), [])
 
-    def test_router_wake_omits_events_and_preserves_manual_event_queries(self) -> None:
-        chat = self.create_chat("local", "event-reader")
-        other = self.create_chat("local", "event-other")
-        config = cfg.read_config(self.home)
-        config["budget"] = {"enabled": True, "target": f"agent:{chat['id']}",
-                            "capYuan": 100, "thresholdYuan": 80, "intervalSeconds": 300}
-        cfg.write_config(self.home, config)
-        result = json.loads(plugins.run_cli(self.home, "memory", [
-            "add", json.dumps({"kind": "event", "scope": "global", "text": "not injected"})],
-            agent=f"agent:{other['id']}"))
-        start = int(time.time() * 1000) + 310_000
-        with patch.object(self.router, "send", side_effect=RuntimeError("delivery failed")):
-            self.assertEqual(self.router.poll_once(now_ms=start), [])
-        seen_path = self.home / "runtime" / "plugin-event-seen.json"
-        self.assertFalse(seen_path.exists())
-        def wake(agent, at):
-            config["budget"]["target"] = f"agent:{agent['id']}"
-            cfg.write_config(self.home, config)
-            push_script(agent["id"], text_step("Nothing to do."))
-            self.assertEqual(len(self.router.poll_once(now_ms=at)), 1)
-            self.wait(agent["id"])
-            return [e for e in events_of(self.home, agent["id"]) if e["kind"] == "turn_start"][-1]["inputs"][0]
-        first = wake(chat, start + 301_000)
-        self.assertNotIn("facts", first["attachment"])
-        self.assertNotIn("events", first["attachment"])
-        self.assertFalse(seen_path.exists())
-        batch = json.loads(plugins.run_cli(
-            self.home, "memory", ["events"], agent=f"agent:{chat['id']}",
-            stdin_text=json.dumps({"agent": cfg.read_agent_record(self.home, chat["id"])}),
-        ))
-        event = batch["events"][0]
-        self.assertEqual(event["resourceId"], result["memoryId"])
-        self.assertEqual(event["actor"], f"agent:{other['id']}")
-        self.assertNotIn("not injected", json.dumps(first))
-        self.assertNotIn(result["memoryId"], transcript_text(self.home, cfg.session_dir(self.home, chat["id"])))
-        # Existing deployment markers are left untouched and no longer consulted.
-        cfg.write_json(seen_path, {chat["id"]: {"memory": [event["id"]]}})
-        old_seen = seen_path.read_bytes()
-        again = wake(chat, start + 602_000)
-        self.assertNotIn("events", again["attachment"])
-        second_reader = wake(other, start + 903_000)
-        self.assertNotIn("events", second_reader["attachment"])
-        self.assertEqual(seen_path.read_bytes(), old_seen)
-
     def test_router_budget_wake_does_not_execute_event_hooks(self) -> None:
         chat = self.create_chat("local", "alice", title="Budget chat")
-        plugins.run_cli(self.home, "persona", ["feel", '{"feeling":"calm","trigger":"test"}'], agent="channel:local:test-sender")
         fact_dir = self.home / "plugins" / "internal" / "facts-probe"
         fact_dir.mkdir(parents=True)
         (fact_dir / "plugin.json").write_text(

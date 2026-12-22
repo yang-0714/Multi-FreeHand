@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import config as cfg, plugin_prefix, plugin_registry, plugin_settings, platform_compat
+from . import config as cfg, plugin_registry, plugin_settings, platform_compat
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_PLUGINS_ROOT = REPO_ROOT / "plugins"
@@ -73,24 +73,8 @@ def _init_hook(home: Path, plugin: dict, field: str, payload: dict) -> None:
         raise plugin_registry.PluginError(f"{plugin['id']} {field}: {proc.stderr.strip()}")
 
 
-def _init_plugin_skills(home: Path, plugin: dict) -> None:
-    """同步插件自带的公用 skill 到 agents/shared/<plugin>/，随插件版本更新。"""
-    source = Path(plugin["path"]) / "skills"
-    if not source.is_dir():
-        return
-    target = Path(home) / "agents" / "shared" / plugin["id"]
-    for path in source.rglob("*"):
-        if not path.is_file():
-            continue
-        dest = target / path.relative_to(source)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, dest)
-
-
 def init_plugin(home: Path, plugin: dict) -> None:
     _init_hook(home, plugin, "pluginInit", {"plugin": plugin["id"], "pluginDir": str(plugin["path"].resolve())})
-    plugin_prefix.initialize(home, plugin, BUNDLED_PLUGINS_ROOT)
-    _init_plugin_skills(home, plugin)
 
 
 def init_agent(home: Path, record: dict, *, only: dict | None = None) -> None:
@@ -206,52 +190,6 @@ def model_catalog(home: Path, name: str, request: dict[str, Any] | None = None) 
     return models
 
 
-def _prefix_error_notice(filename: str, errors: list[str]) -> str:
-    lines = [
-        "## plugin_context_unavailable",
-        f"{filename} 插件上下文未完整提供；不要把缺失内容当作已知事实。",
-        "仅记录安全分类，原始错误不会进入模型上下文：",
-    ]
-    lines.extend(f"- {plugin_id}: unavailable" for plugin_id in sorted(set(errors)))
-    return "\n".join(lines)
-
-
-def turn_prefix_contributions(
-    home: Path, record: dict[str, Any], kind: str, *,
-    loaded_files: dict[Path, int] | None = None,
-) -> list[str]:
-    """Read shared Chat files once per turn, without executing plugin code."""
-    if kind == "task":
-        return []
-    if kind != "chat":
-        raise ValueError(f"unknown agent kind: {kind!r}")
-    filename = plugin_prefix.FILENAME
-    contributions: list[str] = []
-    errors: list[str] = []
-    try:
-        registered = plugin_registry.list_plugins(home)
-    except plugin_registry.PluginError:
-        registered = []
-        errors.append("plugins")
-    for plugin in registered:
-        if not plugin.get("enabled", True) or plugin["kind"] != "internal":
-            continue
-        plugin_id = str(plugin.get("id") or "")
-        try:
-            path = plugin_prefix.shared_path(home, plugin_id)
-            snapshot = plugin_prefix.snapshot(path)
-            raw = snapshot["content"].strip()
-            if raw:
-                contributions.append(raw)
-                if loaded_files is not None:
-                    loaded_files[path] = len(raw)
-        except (OSError, UnicodeError):
-            errors.append(plugin_id)
-    if errors:
-        contributions.append(_prefix_error_notice(filename, errors))
-    return contributions
-
-
 def _copy_plugin_tree(source: Path, target: Path) -> None:
     shutil.copytree(
         source,
@@ -327,7 +265,10 @@ def install_bin_shims(home: Path) -> None:
 
 
 def _argv(plugin: dict[str, Any]) -> list[str]:
-    return _resolve_argv(plugin["cli"])
+    command = plugin.get("cli")
+    if not command:
+        raise plugin_registry.PluginError(f"plugin {plugin['id']} has no CLI")
+    return _resolve_argv(command)
 
 
 def _env(
@@ -370,11 +311,6 @@ def run_cli(
     stdin_text: str | None = None,
 ) -> str:
     plugin = plugin_registry.require_plugin(home, name)
-    if args and args[0] in ("prefix-read", "prefix-write"):
-        try:
-            return plugin_prefix.command(home, plugin, args, stdin_text)
-        except (OSError, ValueError) as exc:
-            raise plugin_registry.PluginError(str(exc)) from None
     argv = _argv(plugin) + list(args)
     try:
         proc = subprocess.run(
@@ -405,10 +341,6 @@ def exec_cli(
     if args and args[0] == "worker":
         platform_compat.own_process_tree()
     plugin = plugin_registry.require_plugin(home, name)
-    if args and args[0] in ("prefix-read", "prefix-write"):
-        text = sys.stdin.read() if args[0] == "prefix-write" else None
-        sys.stdout.write(run_cli(home, name, args, agent=agent, url=url, stdin_text=text))
-        return 0
     argv = _argv(plugin) + list(args)
     try:
         proc = subprocess.run(
@@ -481,27 +413,6 @@ def _plugin_system_body(home: Path, plugin: dict[str, Any], record: dict[str, An
         agent=agent["address"] if agent else "",
         input_text=json.dumps({"agent": agent}, ensure_ascii=False),
     ).strip()
-
-
-def system_contributions(home: Path) -> list[str]:
-    """Fixed internal catalog, independent of installed manifests and enablement."""
-    contributions: list[str] = []
-    for name, description in (
-        ("memory", "Long-term events, promises, facts, and experiences."),
-        ("persona", "Identity, expression, and mood records."),
-        ("social", "People, relationships, and follow-ups."),
-    ):
-        plugin = {"id": name, "description": description, "path": Path(home) / "plugins/internal" / name}
-        cli_line = f"CLI: `multi-freehand plugin {name} --help`"
-        contributions.append(_plugin_entry(plugin, cli_line, body_gap="\n"))
-    return contributions
-
-
-def plugins_prompt(home: Path) -> str:
-    entries = system_contributions(home)
-    if not entries:
-        return ""
-    return "## Plugins\n\n" + "\n\n".join(entries)
 
 
 def channel_binding_prompt(home: Path, record: dict[str, Any]) -> str:

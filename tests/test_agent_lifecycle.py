@@ -18,7 +18,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue((editable / "transcript.json").is_file())
         self.assertTrue((state / "record.json").is_file())
         self.assertFalse((editable / "state").exists())
-        shared = self.home / "shared/plugins/memory/CHAT_PREFIX.md"
+        shared = cfg.shared_current_path(self.home)
         cfg.write_text(shared, "Shared state survives agent deletion.")
         self.router.delete_agent(task["id"])
         self.assertFalse(state.exists())
@@ -47,7 +47,7 @@ class LifecycleTests(unittest.TestCase):
         migrate_layout(self.home)
         self.assertEqual((self.home / "agents/t/AGENT.md").read_text(), "notes")
         self.assertEqual((self.home / "agents/t/transcript.json").read_text(), "history")
-        self.assertEqual((self.home / "states/t/lark/recent-sends.json").read_text(), "recent")
+        self.assertEqual((self.home / "states/t/recent-sends.json").read_text(), "recent")
         self.assertFalse((self.home / "agents/t/record.json").exists())
         self.assertEqual((cfg.skill_dir(self.home, "t") / "initial/SKILL.md").read_text(), "skill")
         self.assertEqual((cfg.skill_dir(self.home, "t") / "nested/SKILL.md").read_text(), "nested skill")
@@ -198,7 +198,7 @@ class LifecycleTests(unittest.TestCase):
         plugins.install_bundled(self.home)
         from multi_freehand.runtime import plugin_settings
         plugin_settings.write(self.home, "qq", {"accounts": {}})
-        self.assertTrue((self.home / "plugins/external/qq/state/config.json").exists())
+        self.assertTrue((self.home / "plugins/channel/qq/state/config.json").exists())
 
     def test_offline_credential_migration(self):
         from multi_freehand.runtime import channels, migration
@@ -209,7 +209,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(channels.read_channel_credential(self.home, "qq", "main"), {})
         migration.migrate_layout(self.home)
         self.assertEqual(channels.read_channel_credential(self.home, "qq", "main"), {"appId": "sample"})
-        dest = self.home / "plugins/external/qq/state/accounts/main.json"
+        dest = self.home / "plugins/channel/qq/state/accounts/main.json"
         self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
         self.assertFalse(old.exists())
 

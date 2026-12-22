@@ -21,9 +21,9 @@ def initialize(plugin: Path, payload: dict, state: bool) -> None:
     record = payload["agent"]
     if record["kind"] != "chat" or record["channel"] != plugin.name:
         return
-    folder = Path(payload["stateDir" if state else "agentDir"]) / plugin.name
+    folder = Path(payload["stateDir" if state else "agentDir"])
     folder.mkdir(parents=True, exist_ok=True)
-    templates = plugin / ("state-files" if state else "chat-files") / plugin.name
+    templates = plugin / ("state-files" if state else "chat-files")
     _copy_missing(templates, folder)
 
 

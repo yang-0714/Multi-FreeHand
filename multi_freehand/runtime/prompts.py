@@ -13,8 +13,8 @@ Your home is `{home}`.
 - Editable files: `agents/<agent-id>/`:
   - `transcript.json`: editable context, rewritten each turn; your edits are sent next, so keep it focused on current context.
   - `AGENT.md`: durable notes, reread each turn and appended to your turn prefix when non-empty; keep it concise, distill mature parts into skills, record lessons from blockers or user dissatisfaction, and never use it for logs or runtime state.
-  - `skills/<skill-name>/SKILL.md`: reusable procedures, optional supporting files, name/description/author/contact front matter; read when useful, copy from shared `agents/*/skills/` or plugin-shared `agents/shared/<plugin>/` when worth retaining.
-- Internal plugins share editable `shared/plugins/<plugin-id>/CHAT_PREFIX.md` under your home. Plugin code and initial templates remain in `plugins/`."""
+  - `skills/<skill-name>/SKILL.md`: reusable procedures, optional supporting files, name/description/author/contact front matter; read when useful, copy from shared `agents/*/skills/` or a plugin's `skills/` directory when worth retaining.
+- Shared editable files live in `agents/shared/`: `current.md` is shared short-term state; `memory/` holds shared long-term notes; use bash to read and write them as needed."""
 
 FIXED_PROMPT = """You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
 
@@ -64,9 +64,6 @@ def system_prompt(home: Path) -> str:
     """The shared system prompt: identical for every agent so prompt caches can be reused."""
     home = Path(home)
     parts: list[str] = [FIXED_PROMPT, WORKSPACE_NOTE.format(home=home)]
-    plugins_prompt = plugins.plugins_prompt(home)
-    if plugins_prompt:
-        parts.append(plugins_prompt)
     mcp_block = mcp_section(home)
     if mcp_block:
         parts.append(mcp_block)
@@ -84,6 +81,19 @@ def agent_notes(home: Path, agent_id: str) -> str:
         return cfg.agent_file(home, agent_id).read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return ""
+
+
+def shared_current(home: Path, loaded_files: dict[Path, int] | None = None) -> str:
+    path = cfg.shared_current_path(home)
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError):
+        return "## shared_current_unavailable\n`agents/shared/current.md` could not be read; do not treat missing content as known."
+    if raw and loaded_files is not None:
+        loaded_files[path] = len(raw)
+    return raw
 
 
 def turn_prefix(
@@ -105,17 +115,14 @@ def turn_prefix(
         raise ValueError(f"unknown agent kind: {kind!r}")
     if kind == "chat":
         parts.append(chats_section(home, agent_id))
-        contributions = plugins.turn_prefix_contributions(
-            home, record, "chat", loaded_files=loaded_files,
-        )
-        if contributions:
+        shared = shared_current(home, loaded_files)
+        if shared:
             parts.append(
                 "## Shared md\n\n"
-                "The following Markdown files are shared by all Chats. "
-                f"They are stored at `{home / 'shared' / 'plugins'}/<plugin-id>/CHAT_PREFIX.md`. "
-                "Maintain them yourself and keep edits concise."
+                f"`{cfg.shared_current_path(home)}` is shared by all Chats. "
+                "Maintain it yourself and keep edits concise.\n\n"
+                + shared
             )
-        parts.extend(contributions)
     notes = agent_notes(home, str(record["id"]))
     if notes:
         parts.append("## Your AGENT.md\n\n" + notes)

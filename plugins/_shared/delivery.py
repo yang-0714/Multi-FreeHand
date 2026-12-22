@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from _shared import platform_compat as fcntl
 import json
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -13,8 +14,12 @@ _bound_ids: dict[tuple[Path, str, str], str] = {}
 MESSAGE_TTL_MS = 24 * 60 * 60 * 1000
 
 
-def channel_dir(channel: str, account: str, *, state: bool = False) -> Path | None:
-    """Return the bound Chat's channel-owned folder, creating no files."""
+MODES = ("steer", "remind", "queue", "none")
+_SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
+
+
+def chat_folder(channel: str, account: str, *, state: bool = False) -> Path | None:
+    """Return the bound Chat's agent or state folder, creating no files."""
     from multi_freehand.runtime import config as cfg
 
     home = c.home()
@@ -27,31 +32,52 @@ def channel_dir(channel: str, account: str, *, state: bool = False) -> Path | No
             return None
         _bound_ids[key] = chat["id"]
     root = cfg.state_dir if state else cfg.agent_dir
-    return root(home, chat["id"]) / channel
+    return root(home, chat["id"])
+
+
+def parse_delivery_markdown(text: str, path: Path | str = "delivery.md") -> dict[str, dict[str, str]]:
+    """Parse a Markdown table of | peer | sender | mode | delivery rules."""
+    rules: dict[str, dict[str, str]] = {}
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not (line.startswith("|") and line.endswith("|")):
+            continue
+        cells = [cell.strip().strip("`").strip() for cell in line[1:-1].split("|")]
+        if len(cells) != 3 or not any(cells):
+            continue
+        if cells[0].lower() == "peer" and cells[1].lower() == "sender":
+            continue
+        if all(not cell or _SEPARATOR_CELL.match(cell) for cell in cells):
+            continue
+        peer, sender, mode = cells
+        if not peer or not sender:
+            continue
+        if mode not in MODES:
+            raise ValueError(f"{path}:{lineno}: expected mode steer, remind, queue, or none")
+        rules.setdefault(peer, {})[sender] = mode
+    return rules
 
 
 def sender_rule(channel: str, account: str, peer: str, sender: str | None) -> str | None:
     if not sender:
         return None
-    folder = channel_dir(channel, account)
+    folder = chat_folder(channel, account)
     if folder is None:
         return None
-    path = folder / "delivery.json"
+    path = folder / "delivery.md"
     try:
-        rules = json.loads(path.read_text(encoding="utf-8"))
+        rules = parse_delivery_markdown(path.read_text(encoding="utf-8"), path)
     except FileNotFoundError:
         return None
-    if not isinstance(rules, dict) or not isinstance(rules.get(peer, {}), dict):
-        raise ValueError(f"{path}: expected a map of conversation IDs to sender rules")
-    entries = rules.get(peer, {})
-    if sender not in entries:
+    entries = rules.get(peer)
+    if not isinstance(entries, dict) or sender not in entries:
         return None
-    return c.one_of(entries[sender], ["steer", "remind", "queue", "none"], str(path))
+    return c.one_of(entries[sender], list(MODES), str(path))
 
 
 def archive(channel: str, account: str, meta: dict, raw: Any, mode: str) -> Path | None:
     """Append one raw inbound message, discarding records older than MESSAGE_TTL_MS."""
-    folder = channel_dir(channel, account, state=True)
+    folder = chat_folder(channel, account, state=True)
     if folder is None:
         return None
     folder.mkdir(parents=True, exist_ok=True)
@@ -121,19 +147,20 @@ def help_text(channel: str, ids: str, example: str) -> str:
     return f"""
 
 Inbound message delivery:
-  Edit {channel}/delivery.json inside the bound Chat's agent folder (beside AGENT.md). Keys: {ids}.
-  Example: {example}
+  Edit delivery.md (a Markdown table) in the bound Chat's agent folder (beside AGENT.md).
+  Table columns: | peer | sender | mode |. Keys: {ids}.
+  Example row: {example}
   The sender rule takes priority even over an explicit @ of this bot: steer (inject at the next step),
   remind (queue with a pending-message reminder), queue (queue quietly), none (drop without waking).
   Without a sender rule, messages and reactions use the same defaults:
   explicit @ of this bot -> steer; sender messaged by this bot within 1 hour -> remind;
   direct message -> queue; group message from a sender messaged by this bot within 24 hours -> queue;
   other group messages -> none.
-  Recipients messaged by this bot are recorded locally at states/<chat-id>/{channel}/recent-sends.json.
-  Changes apply to the next message; remove an entry to restore defaults. An empty list is {{}}.
+  Recipients messaged by this bot are recorded locally at states/<chat-id>/recent-sends.json.
+  Changes apply to the next message; remove a row to restore defaults. An empty table means no overrides.
 
 Inbound message archive:
   Every raw inbound message (including delivery=none) is appended as one JSON line to
-  states/<chat-id>/{channel}/messages.jsonl inside the bound Chat's state folder. Each line has
+  states/<chat-id>/messages.jsonl inside the bound Chat's state folder. Each line has
   at, account, id, peer, sender, scope, delivery and raw. Records older than 24 hours are discarded
   when the archive is next written."""

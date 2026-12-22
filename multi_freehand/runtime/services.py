@@ -10,7 +10,7 @@ import threading
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from . import credentials, viewer, plugin_registry, plugin_prefix, plugins
+from . import credentials, viewer, plugin_registry
 from .channel_workers import ChannelWorkerSupervisor
 from .control import control_server
 from .instance import RuntimeController
@@ -64,10 +64,6 @@ def run_runtime(home: Path, host: str, port: int, *, watch_web: bool = False) ->
 def run_web(home: Path, port: int, runtime_port: int, *, management_only: bool = False) -> None:
     home = home.resolve()
     registered = plugin_registry.list_plugins(home)
-    # Shared state must also be ready when the workbench opens with runtime stopped.
-    for plugin in registered:
-        if plugin["kind"] == "internal" and plugin["enabled"]:
-            plugin_prefix.initialize(home, plugin, plugins.BUNDLED_PLUGINS_ROOT)
     controller = RuntimeController(home, runtime_port)
     with shutdown_event() as stopped:
         remote = not management_only and any(p['kind'] == 'backend' and p['enabled']

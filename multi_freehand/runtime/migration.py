@@ -54,9 +54,11 @@ def _move_files(home: Path):
                           ("events.jsonl", "events.jsonl")):
             relocate(folder / name, state / new)
         relocate(state / "session/transcript.json", folder / "transcript.json")
-        for name in ("lark/recent-sends.json", "lark/.recent-sends.lock",
-                     "bili/followings.json", "bili/.followings.lock"):
-            relocate(folder / name, state / name)
+        for name, target_name in (("lark/recent-sends.json", "recent-sends.json"),
+                                  ("lark/.recent-sends.lock", ".recent-sends.lock"),
+                                  ("bili/followings.json", "followings.json"),
+                                  ("bili/.followings.lock", ".followings.lock")):
+            relocate(folder / name, state / target_name)
         relocate(record, state / "record.json")
     from . import plugin_registry
     for plugin in plugin_registry.list_plugins(home):

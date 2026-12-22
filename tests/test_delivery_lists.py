@@ -12,6 +12,14 @@ from test_lark_events import lark
 from test_qq_channel import qq, event
 
 
+def delivery_md(rules):
+    lines = ["| peer | sender | mode |", "| --- | --- | --- |"]
+    for peer, entries in rules.items():
+        for sender, mode in entries.items():
+            lines.append(f"| {peer} | {sender} | {mode} |")
+    return "\n".join(lines) + "\n"
+
+
 class DeliveryListTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -32,31 +40,33 @@ class DeliveryListTests(unittest.TestCase):
     def test_create_and_restart_preserve_channel_specific_files(self):
         for channel, other in [('qq', 'lark'), ('lark', 'qq')]:
             folder = self.create(channel)
-            path = folder / channel / 'delivery.json'
-            recent = config.state_dir(self.home, folder.name) / channel / 'recent-sends.json'
-            self.assertEqual(json.loads(path.read_text()), {})
+            path = folder / 'delivery.md'
+            recent = config.state_dir(self.home, folder.name) / 'recent-sends.json'
+            self.assertIn('| peer | sender | mode |', path.read_text())
             self.assertEqual(json.loads(recent.read_text()), {'sent': {}})
-            self.assertFalse((folder / other / 'delivery.json').exists())
-            self.assertFalse((folder / channel / 'recent-sends.json').exists())
-            self.assertFalse((config.state_dir(self.home, folder.name) / channel / 'delivery.json').exists())
+            self.assertFalse((folder / other / 'delivery.md').exists())
+            self.assertFalse((folder / 'recent-sends.json').exists())
+            self.assertFalse((config.state_dir(self.home, folder.name) / 'delivery.md').exists())
+            self.assertFalse((folder / channel).exists())
+            self.assertFalse((config.state_dir(self.home, folder.name) / channel).exists())
             self.assertTrue((folder / 'AGENT.md').is_file())
             task = self.router.create_task("agent:" + folder.name)
             for root in (config.agent_dir, config.state_dir):
                 for plugin in ('lark', 'qq', 'bili'):
                     self.assertFalse((root(self.home, task['id']) / plugin).exists())
             if channel == 'qq':
-                path.write_text('{"g":{"u":"none"}}')
+                path.write_text(delivery_md({'g': {'u': 'none'}}))
                 saved = path
             else:
                 path.unlink()  # simulate a Chat created before lists existed
         self.router.start()
-        self.assertEqual(json.loads(saved.read_text()), {'g': {'u': 'none'}})
-        self.assertEqual(json.loads(path.read_text()), {})
+        self.assertIn('| g | u | none |', saved.read_text())
+        self.assertIn('| peer | sender | mode |', path.read_text())
 
     def test_both_plugins_reload_list_before_mention_and_drop_before_routing(self):
         for channel in ('qq', 'lark'):
             with self.subTest(channel=channel):
-                path = self.create(channel) / channel / 'delivery.json'
+                path = self.create(channel) / 'delivery.md'
                 if channel == 'qq':
                     raw = event('GROUP_AT_MESSAGE_CREATE')
                     peer, sender = 'group_test', 'member_test'
@@ -69,7 +79,7 @@ class DeliveryListTests(unittest.TestCase):
                 with patch.object(mod.c, 'account_of', return_value=('main', {})), \
                      patch.object(mod.c, 'ensure_chat_receive', return_value={'id': 'turn'}) as route:
                     for mode in ('queue', 'none', 'steer', 'remind'):
-                        path.write_text(json.dumps({peer: {sender: mode}}))
+                        path.write_text(delivery_md({peer: {sender: mode}}))
                         state = {}
                         mod.execute('receive', {'event': raw}, state, None)
                         if mode == 'none':
@@ -109,9 +119,9 @@ class DeliveryListTests(unittest.TestCase):
              patch.object(lark.c, 'ensure_chat_receive', return_value={'id': 'turn'}) as route:
             self.assertTrue(lark.send('main', {}, 'oc_group', {'text': 'hello'})['sent'])
             send_one.assert_called_once()
-            recent = json.loads((config.state_dir(self.home, folder.name) / 'lark/recent-sends.json').read_text())
+            recent = json.loads((config.state_dir(self.home, folder.name) / 'recent-sends.json').read_text())
             self.assertEqual(recent, {'sent': {'ou_author': base}})
-            self.assertFalse((self.home / "plugins" / "external" / "lark" / "state" / 'recent-sends.json').exists())
+            self.assertFalse((self.home / "plugins" / "channel" / "lark" / "state" / 'recent-sends.json').exists())
             self.assertEqual(lark.deliver_event('main', {}, lark.MESSAGE_EVENT, message, {}), {'id': 'turn'})
             route.assert_called_once_with('lark', 'main', 'oc_group', message, delivery='remind')
             route.reset_mock()
@@ -128,7 +138,7 @@ class DeliveryListTests(unittest.TestCase):
 
     def test_lark_direct_default_queue_and_remind_within_one_hour(self):
         folder = self.create('lark')
-        recent = config.state_dir(self.home, folder.name) / 'lark/recent-sends.json'
+        recent = config.state_dir(self.home, folder.name) / 'recent-sends.json'
         message = {
             'type': 'im.message.receive_v1',
             'message_id': 'om_dm',
@@ -153,8 +163,8 @@ class DeliveryListTests(unittest.TestCase):
 
     def test_lark_reaction_follows_sender_rules_and_message_defaults(self):
         folder = self.create('lark')
-        path = folder / 'lark' / 'delivery.json'
-        recent = config.state_dir(self.home, folder.name) / 'lark' / 'recent-sends.json'
+        path = folder / 'delivery.md'
+        recent = config.state_dir(self.home, folder.name) / 'recent-sends.json'
         raw = {
             'schema': '2.0',
             'header': {'event_id': 'ev_reaction', 'event_type': 'im.message.reaction.created_v1'},
@@ -174,7 +184,7 @@ class DeliveryListTests(unittest.TestCase):
                 ({'oc_group': {'ou_reactor': 'steer'}}, 'steer'),
                 ({'oc_group': {'ou_reactor': 'none'}}, None),
             ]:
-                path.write_text(json.dumps(rules))
+                path.write_text(delivery_md(rules))
                 state = {}
                 result = lark.deliver_event('main', {}, lark.REACTION_EVENT, raw, state)
                 if mode is None:
@@ -237,9 +247,9 @@ class DeliveryListTests(unittest.TestCase):
              patch.object(qq.c, 'ensure_chat_receive', return_value={'id': 'turn'}) as route:
             self.assertTrue(qq.send('main', {}, 'group_test', {'text': 'hello'})['sent'])
             api.assert_called_once()
-            recent = json.loads((config.state_dir(self.home, folder.name) / 'qq/recent-sends.json').read_text())
+            recent = json.loads((config.state_dir(self.home, folder.name) / 'recent-sends.json').read_text())
             self.assertEqual(recent, {'sent': {'member_test': base}})
-            self.assertFalse((folder / 'qq/recent-sends.json').exists())
+            self.assertFalse((folder / 'recent-sends.json').exists())
             self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'id': 'turn'})
             route.assert_called_once_with('qq', 'main', 'group_test', raw, delivery='remind')
             route.reset_mock()
@@ -253,10 +263,10 @@ class DeliveryListTests(unittest.TestCase):
             self.assertEqual(qq.execute('receive', {'event': quoted}, {}, None), {'id': 'turn'})
             route.assert_called_once_with('qq', 'main', 'group_test', quoted, delivery='steer')
             route.reset_mock()
-            (folder / 'qq' / 'delivery.json').write_text(json.dumps({'group_test': {'member_test': 'none'}}))
+            (folder / 'delivery.md').write_text(delivery_md({'group_test': {'member_test': 'none'}}))
             self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'ignored': True})
             route.assert_not_called()
-            (folder / 'qq' / 'delivery.json').write_text('{}')
+            (folder / 'delivery.md').write_text(delivery_md({}))
             with patch.object(qq.c, 'now_ms', return_value=base + qq.REMIND_SEND_MS + 1):
                 self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'id': 'turn'})
                 route.assert_called_once_with('qq', 'main', 'group_test', raw, delivery='queue')
@@ -267,7 +277,7 @@ class DeliveryListTests(unittest.TestCase):
 
     def test_qq_direct_default_queue_and_remind_within_one_hour(self):
         folder = self.create('qq')
-        recent = config.state_dir(self.home, folder.name) / 'qq/recent-sends.json'
+        recent = config.state_dir(self.home, folder.name) / 'recent-sends.json'
         raw = event('C2C_MESSAGE_CREATE')
         base = 10_000_000
         with patch.object(qq.c, 'now_ms', return_value=base), \
@@ -287,7 +297,7 @@ class DeliveryListTests(unittest.TestCase):
             route.assert_called_once_with('qq', 'main', 'user_test', raw, delivery='queue')
 
     def test_qq_rule_is_confined_to_conversation_and_account(self):
-        path = self.create('qq') / 'qq' / 'delivery.json'
+        path = self.create('qq') / 'delivery.md'
         state = {}
         raw = event('GROUP_MESSAGE_CREATE')
         with patch.object(qq.c, 'ensure_chat_receive', return_value={'id': 'turn'}) as route:
@@ -297,7 +307,7 @@ class DeliveryListTests(unittest.TestCase):
                 ('other', {'group_test': {'member_test': 'steer'}}, None),
                 ('main', {}, None),
             ]:
-                path.write_text(json.dumps(rules))
+                path.write_text(delivery_md(rules))
                 with patch.object(qq.c, 'account_of', return_value=(account, {})):
                     result = qq.execute('receive', {'event': raw}, state.copy(), None)
                 if mode:
@@ -311,8 +321,8 @@ class DeliveryListTests(unittest.TestCase):
         for channel in ('qq', 'lark'):
             with self.subTest(channel=channel):
                 folder = self.create(channel)
-                rules_path = folder / channel / 'delivery.json'
-                archive_path = config.state_dir(self.home, folder.name) / channel / 'messages.jsonl'
+                rules_path = folder / 'delivery.md'
+                archive_path = config.state_dir(self.home, folder.name) / 'messages.jsonl'
                 mod = qq if channel == 'qq' else lark
                 if channel == 'qq':
                     peer, sender, scope = 'group_test', 'member_test', 'group'
@@ -339,12 +349,12 @@ class DeliveryListTests(unittest.TestCase):
                     expected_none = {'ignored': True} if channel == 'qq' else None
                     self.assertEqual(receive(default_none), expected_none)
                     route.assert_not_called()
-                    rules_path.write_text(json.dumps({peer: {sender: 'queue'}}))
+                    rules_path.write_text(delivery_md({peer: {sender: 'queue'}}))
                     delivered = raw_event('m2')
                     self.assertEqual(receive(delivered), {'id': 'turn'})
                     route.assert_called_once_with(channel, 'main', peer, delivered, delivery='queue')
                     route.reset_mock()
-                    rules_path.write_text(json.dumps({peer: {sender: 'none'}}))
+                    rules_path.write_text(delivery_md({peer: {sender: 'none'}}))
                     explicit_none = raw_event('m3')
                     self.assertEqual(receive(explicit_none), expected_none)
                     route.assert_not_called()
@@ -358,7 +368,7 @@ class DeliveryListTests(unittest.TestCase):
                     self.assertEqual(record['sender'], sender)
                     self.assertEqual(record['scope'], scope)
                     self.assertEqual(record['raw'], raw)
-                self.assertFalse((folder / channel / 'messages.jsonl').exists())
+                self.assertFalse((folder / 'messages.jsonl').exists())
 
     def test_first_inbound_message_is_archived_after_chat_is_created(self):
         created = []
@@ -373,7 +383,7 @@ class DeliveryListTests(unittest.TestCase):
         with patch.object(lark.c, 'ensure_chat_receive', side_effect=ensure_chat):
             self.assertEqual(lark.deliver_event('fresh', {}, lark.MESSAGE_EVENT, raw, {}), {'id': 'turn'})
         self.assertEqual(len(created), 1)
-        archive_path = config.state_dir(self.home, created[0]['id']) / 'lark' / 'messages.jsonl'
+        archive_path = config.state_dir(self.home, created[0]['id']) / 'messages.jsonl'
         records = [json.loads(line) for line in archive_path.read_text(encoding='utf-8').splitlines()]
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]['id'], 'om_first')
@@ -382,7 +392,7 @@ class DeliveryListTests(unittest.TestCase):
 
     def test_archive_discards_records_older_than_one_day(self):
         folder = self.create('qq')
-        path = config.state_dir(self.home, folder.name) / 'qq' / 'messages.jsonl'
+        path = config.state_dir(self.home, folder.name) / 'messages.jsonl'
         meta = {'id': 'm1', 'target': 'group_test', 'sender': 'member_test', 'scope': 'group'}
         base = 1_700_000_000_000
         with patch.object(qq.c, 'now_ms', return_value=base):
@@ -402,7 +412,7 @@ class DeliveryListTests(unittest.TestCase):
 
     def test_local_receive_archives_raw_message(self):
         folder = self.create('local')
-        state_folder = config.state_dir(self.home, folder.name) / 'local'
+        state_folder = config.state_dir(self.home, folder.name)
         with patch.object(self.router, "send", return_value={"id": "turn"}):
             self.router.receive_external("local", "main", peer="alice", text="hello")
         archive_path = state_folder / 'messages.jsonl'

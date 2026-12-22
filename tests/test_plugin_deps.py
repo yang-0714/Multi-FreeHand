@@ -197,7 +197,7 @@ class PluginDependencyTests(unittest.TestCase):
     def test_set_plugin_enabled_installs_dependencies_before_enabling(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            plugin_dir = home / "plugins" / "external" / "demo"
+            plugin_dir = home / "plugins" / "channel" / "demo"
             plugin_dir.mkdir(parents=True)
             manifest = {
                 "kind": "external",

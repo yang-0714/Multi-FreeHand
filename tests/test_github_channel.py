@@ -16,6 +16,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+
+def delivery_md(rules):
+    lines = ["| peer | sender | mode |", "| --- | --- | --- |"]
+    for peer, entries in rules.items():
+        for sender, mode in entries.items():
+            lines.append(f"| {peer} | {sender} | {mode} |")
+    return "\n".join(lines) + "\n"
+
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
@@ -27,7 +35,7 @@ from multi_freehand.runtime import channels, config as cfg, plugins  # noqa: E40
 from multi_freehand.runtime.router import Router  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
-    "github_cli_tested", REPO / "plugins/external/github/cli.py"
+    "github_cli_tested", REPO / "plugins/channel/github/cli.py"
 )
 github = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(github)
@@ -287,7 +295,7 @@ class GithubHomeCase(unittest.TestCase):
         poll.update(extra.pop("poll", {}))
         account = {"title": "GitHub:default", "apiURL": server.base, "poll": poll, **extra}
         cfg.write_json(
-            self.home / "plugins" / "external" / "github" / "state" / "config.json",
+            self.home / "plugins" / "channel" / "github" / "state" / "config.json",
             {"accounts": {"default": account}},
         )
         value = {"token": self.token}
@@ -377,10 +385,10 @@ class GithubVerifyAndSendTests(GithubHomeCase):
             "review:<owner>/<repo>#<number>:<comment_id>",
             '"sent": true|false|"unknown"',
             "poll.replayUnread",
-            "plugins/external/github/state/accounts/<account>.json",
-            "plugins/external/github/state/cooldown.json",
-            "states/<chat-id>/github/messages.jsonl",
-            "states/<chat-id>/github/followings.json",
+            "plugins/channel/github/state/accounts/<account>.json",
+            "plugins/channel/github/state/cooldown.json",
+            "states/<chat-id>/messages.jsonl",
+            "states/<chat-id>/followings.json",
             "followed by this account -> remind; everyone else -> queue",
             "refreshed at most once per",
             "24 hours",
@@ -397,7 +405,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
             plugins.run_cli(self.home, "github", ["system"]),
         )
         manifest = json.loads(
-            (REPO / "plugins/external/github/plugin.json").read_text(encoding="utf-8")
+            (REPO / "plugins/channel/github/plugin.json").read_text(encoding="utf-8")
         )
         self.assertEqual(manifest["channel"]["label"], "GitHub")
         self.assertNotIn("login", manifest["channel"])
@@ -436,7 +444,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
             self.assertNotIn(self.token, str(call["query"]))
         self.assertIn("per_page=1", server.calls[1]["query"])
         credential_file = (
-            self.home / "plugins" / "external" / "github" / "state" / "accounts" / "default.json"
+            self.home / "plugins" / "channel" / "github" / "state" / "accounts" / "default.json"
         )
         self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
@@ -490,7 +498,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
         self.assertIn("fine-grained", message)
         self.assertNotIn(self.token, message)
         credential_file = (
-            self.home / "plugins" / "external" / "github" / "state" / "accounts" / "default.json"
+            self.home / "plugins" / "channel" / "github" / "state" / "accounts" / "default.json"
         )
         stored = json.loads(credential_file.read_text(encoding="utf-8"))
         self.assertNotIn("login", stored)
@@ -676,7 +684,7 @@ class GithubVerifyAndSendTests(GithubHomeCase):
         self.assertFalse(receipt["sent"])
         self.assertIn("rate limit", receipt["error"])
         cooldown_file = (
-            self.home / "plugins" / "external" / "github" / "state" / "cooldown.json"
+            self.home / "plugins" / "channel" / "github" / "state" / "cooldown.json"
         )
         self.assertEqual(cooldown_file.stat().st_mode & 0o777, 0o600)
         cooldown = json.loads(cooldown_file.read_text(encoding="utf-8"))
@@ -838,9 +846,9 @@ class GithubPollTests(GithubHomeCase):
         chat = self.bind_chat()
         agent_dir = cfg.agent_file(self.home, chat["id"]).parent
         state_dir = cfg.state_dir(self.home, chat["id"])
-        delivery_rules = agent_dir / "github" / "delivery.json"
-        self.assertEqual(json.loads(delivery_rules.read_text(encoding="utf-8")), {})
-        self.assertFalse((state_dir / "github" / "recent-sends.json").exists())
+        delivery_rules = agent_dir / "delivery.md"
+        self.assertIn("| peer | sender | mode |", delivery_rules.read_text(encoding="utf-8"))
+        self.assertFalse((state_dir / "recent-sends.json").exists())
 
         calls: list[tuple] = []
 
@@ -861,9 +869,9 @@ class GithubPollTests(GithubHomeCase):
         cursor = state["cursors"]["default:notifications"]
         self.assertEqual(cursor["lastUpdatedAt"], "2026-12-20T00:00:00Z")
         self.assertIn("100:issue_comment:700", cursor["seen"])
-        followings = state_dir / "github" / "followings.json"
+        followings = state_dir / "followings.json"
         self.assertFalse(followings.exists())
-        archive = state_dir / "github" / "messages.jsonl"
+        archive = state_dir / "messages.jsonl"
         self.assertFalse(archive.exists())
 
         items.append(
@@ -912,7 +920,7 @@ class GithubPollTests(GithubHomeCase):
 
         calls.clear()
         delivery_rules.write_text(
-            json.dumps({"issue:octocat/Hello-World#7": {"bob": "steer"}}), encoding="utf-8"
+            delivery_md({"issue:octocat/Hello-World#7": {"bob": "steer"}}), encoding="utf-8"
         )
         items.append(
             self.make_thread(
@@ -932,7 +940,7 @@ class GithubPollTests(GithubHomeCase):
 
         calls.clear()
         delivery_rules.write_text(
-            json.dumps({"issue:octocat/Hello-World#7": {"carol": "none"}}), encoding="utf-8"
+            delivery_md({"issue:octocat/Hello-World#7": {"carol": "none"}}), encoding="utf-8"
         )
         items.append(
             self.make_thread(
@@ -949,7 +957,7 @@ class GithubPollTests(GithubHomeCase):
         self.assertEqual(calls, [])
 
         calls.clear()
-        delivery_rules.write_text(json.dumps({}), encoding="utf-8")
+        delivery_rules.write_text(delivery_md({}), encoding="utf-8")
         items.append(
             self.make_thread(
                 server.base,
@@ -1197,7 +1205,7 @@ class GithubPollTests(GithubHomeCase):
         chat = self.bind_chat()
         server.routes[("GET", "/user/following")] = [{"login": "alice"}]
         self.add_issue_comment(server, "800", "alice")
-        rules = cfg.agent_file(self.home, chat["id"]).parent / "github" / "delivery.json"
+        rules = cfg.agent_file(self.home, chat["id"]).parent / "delivery.md"
         event = {
             "id": "200:issue_comment:701",
             "peer": "issue:octocat/Hello-World#7",
@@ -1219,7 +1227,7 @@ class GithubPollTests(GithubHomeCase):
             self.assertEqual(route.call_count, 1)
 
             rules.write_text(
-                json.dumps({"issue:octocat/Hello-World#7": {"alice": "steer"}}),
+                delivery_md({"issue:octocat/Hello-World#7": {"alice": "steer"}}),
                 encoding="utf-8",
             )
             steered = {**event, "id": "200:issue_comment:702", "body": "steer me"}
@@ -1233,7 +1241,7 @@ class GithubPollTests(GithubHomeCase):
             self.assertEqual(routed.call_args.kwargs["delivery"], "steer")
 
             rules.write_text(
-                json.dumps({"issue:octocat/Hello-World#7": {"alice": "none"}}),
+                delivery_md({"issue:octocat/Hello-World#7": {"alice": "none"}}),
                 encoding="utf-8",
             )
             dropped = {**event, "id": "200:issue_comment:703", "body": "drop me"}
@@ -1244,7 +1252,7 @@ class GithubPollTests(GithubHomeCase):
                 )
             dropped_call.assert_not_called()
 
-            rules.write_text(json.dumps({}), encoding="utf-8")
+            rules.write_text(delivery_md({}), encoding="utf-8")
             thread = self.make_thread(
                 server.base,
                 thread_id="300",
@@ -1253,7 +1261,7 @@ class GithubPollTests(GithubHomeCase):
             )
             raw = github.execute("receive", {"event": thread}, state, None)
             self.assertEqual(raw, {"id": "turn-raw"})
-        archive = cfg.state_dir(self.home, chat["id"]) / "github" / "messages.jsonl"
+        archive = cfg.state_dir(self.home, chat["id"]) / "messages.jsonl"
         records = [
             json.loads(line)
             for line in archive.read_text(encoding="utf-8").splitlines()
@@ -1388,7 +1396,7 @@ class GithubFollowingsTests(GithubHomeCase):
         now = 100_000_000
         self.assertEqual(
             self.cache_path(),
-            (self.home / "states" / self.chat_id() / "github" / "followings.json").resolve(),
+            (self.home / "states" / self.chat_id() / "followings.json").resolve(),
         )
         self.write_cache(["Alice", "bob"], now - 1000, now - 1000)
         with patch.object(

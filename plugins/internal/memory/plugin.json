@@ -1,8 +1,0 @@
-{
-  "storage": "../../_shared/storage.py",
-  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
-  "kind": "internal",
-  "description": "On-demand long-term memory for events, promises, world facts, and experiences; bilingual keyword search and expiry cleanup.",
-  "cli": ["python3", "cli.py"],
-  "events": ["python3", "cli.py", "events"]
-}

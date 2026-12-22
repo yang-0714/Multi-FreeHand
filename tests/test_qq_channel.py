@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = Path(os.environ.get('MULTI_FREEHAND_TEST_PLUGINS', REPO / 'plugins'))
-spec = importlib.util.spec_from_file_location('qq_channel_tested', PLUGINS / 'external/qq/cli.py')
+spec = importlib.util.spec_from_file_location('qq_channel_tested', PLUGINS / 'channel/qq/cli.py')
 assert spec and spec.loader
 qq = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qq)

@@ -1,8 +1,0 @@
-{
-  "storage": "../../_shared/storage.py",
-  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
-  "kind": "internal",
-  "description": "Person identities, relationships, notes, and follow-ups; explicit cross-channel identity merging.",
-  "cli": ["python3", "cli.py"],
-  "events": ["python3", "cli.py", "events"]
-}

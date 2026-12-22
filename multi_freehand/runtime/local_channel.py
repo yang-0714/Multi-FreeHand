@@ -13,7 +13,7 @@ DEFAULT_DELIVERY = "remind"
 
 
 def archive(home, chat_id, account, peer, delivery, body):
-    path = cfg.state_dir(home, chat_id) / "local/messages.jsonl"
+    path = cfg.state_dir(home, chat_id) / "messages.jsonl"
     now = int(time.time() * 1000)
     rows = cfg.read_jsonl(path)
     kept = [r for r in rows if isinstance(r.get("at"), int) and r["at"] >= now - 86_400_000]

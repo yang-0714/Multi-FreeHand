@@ -115,6 +115,18 @@ def append_jsonl(path: Path, record: dict[str, Any]) -> None:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+def shared_dir(home: Path) -> Path:
+    return Path(home) / "agents" / "shared"
+
+
+def shared_current_path(home: Path) -> Path:
+    return shared_dir(home) / "current.md"
+
+
+def shared_memory_dir(home: Path) -> Path:
+    return shared_dir(home) / "memory"
+
+
 def agent_dir(home: Path, agent_id: str) -> Path:
     return home / "agents" / agent_id
 
@@ -194,6 +206,11 @@ def ensure_layout(home: Path) -> None:
     home.mkdir(parents=True, exist_ok=True)
     for name in ("agents", "states", "plugins", "runtime", "workspace", "bin"):
         (home / name).mkdir(parents=True, exist_ok=True)
+    shared_memory_dir(home).mkdir(parents=True, exist_ok=True)
+    current = shared_current_path(home)
+    if not current.exists():
+        template = Path(__file__).with_name("current_template.md")
+        write_text(current, template.read_text(encoding="utf-8"))
     write_bin_shim(home)
 
 
