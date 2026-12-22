@@ -1080,8 +1080,9 @@ class MultiFreehandTests(unittest.TestCase):
             {"total": 1, "unreminded": 1},
         )
 
-    def test_queued_message_surfaces_fork_hint_in_status_line(self) -> None:
+    def test_queued_message_surfaces_fork_hint_as_note(self) -> None:
         alice = self.create_chat("local", "alice")
+        cfg.write_config(self.home, {**cfg.read_config(self.home), "status_line": False})
         captured: list[str] = []
 
         def enqueue_then_bash(agent):
@@ -1113,8 +1114,9 @@ class MultiFreehandTests(unittest.TestCase):
 
         self.assertEqual(len(captured), 2)
         self.assertNotIn("New unread message", captured[0])
-        self.assertIn("New unread message(s) are waiting", captured[1])
+        self.assertIn("[harness] New unread message(s) are waiting", captured[1])
         self.assertIn("fork it to a Task agent", captured[1])
+        self.assertNotIn("min elapsed", captured[1])
 
     def test_channel_receive_marks_delivery_for_pending_hint(self) -> None:
         alice = self.create_chat("local", "alice")

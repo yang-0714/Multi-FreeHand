@@ -971,7 +971,6 @@ class Agent:
         self.bash_env: dict[str, str] = {}
         self.before_step: Callable[["Agent"], Any] | None = None
         self.before_turn_end: Callable[["Agent", str], str | None] | None = None
-        self.status_line_extra: Callable[[], str] | None = None
         self.refresh_config: Callable[[], None] | None = None
         self.model_adapter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         self._turn_prefix_item: dict[str, Any] | None = None
@@ -2176,19 +2175,14 @@ class Agent:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
-    def status_line(self, *, include_extra: bool = True) -> str:
+    def status_line(self) -> str:
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         configured_window = self.configured_context_window()
         window = f" / {configured_window:,}" if configured_window is not None else ""
-        line = (f"[harness] turn {m['turn']} | context {m['last_context_tokens']:,}{window} tokens | total in {m['input_tokens']:,} "
+        return (f"[harness] turn {m['turn']} | context {m['last_context_tokens']:,}{window} tokens | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
                 f"{(now() - m['t0']) / 60:.1f} min elapsed")
-        if include_extra and self.status_line_extra is not None:
-            extra = self.status_line_extra()
-            if extra:
-                line += " | " + extra
-        return line
 
     def _context_warning(self) -> str:
         configured_window = self.configured_context_window()
@@ -2518,8 +2512,7 @@ class Agent:
                 self.notes.append(gate)
             self.save_transcript()
             self.save_meta()
-            # Logging must not consume one-shot reminders intended for the next model step.
-            self.log(self.status_line(include_extra=False)[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
+            self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
             if gate:
                 continue

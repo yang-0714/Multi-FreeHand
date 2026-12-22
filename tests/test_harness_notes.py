@@ -92,33 +92,6 @@ class HarnessNoteTests(unittest.TestCase):
                 self.assertIn("before step 3", gate)
                 self.assertEqual(agent.notes, [])
 
-    def test_status_extra_is_consumed_only_before_model_calls(self):
-        agent = self.agent
-        agent.cfg["status_line"] = True
-        phase, observed = [], []
-        pending = []
-
-        def before_step(current):
-            phase.append("before_step")
-
-        def extra():
-            observed.append(phase[-1])
-            return pending.pop(0) if pending else ""
-
-        def model():
-            if "model" not in phase:
-                phase.append("model")
-                pending.append("new message reminder")
-                return reply("partial", incomplete=True)
-            self.assertIn("new message reminder", "\n".join(map(item_text, agent.items)))
-            phase.append("model")
-            return reply()
-
-        agent.before_step, agent.status_line_extra = before_step, extra
-        with patch.object(agent, "call_model", side_effect=model):
-            agent.run_turn()
-        self.assertEqual(observed, ["before_step", "before_step"])
-
     def test_stopped_turn_discards_unflushed_notes(self):
         agent = self.agent
         agent.cfg["max_turns"] = 1

@@ -14,7 +14,7 @@ from .agent import Agent as FreeHandAgent, FORK_CHAT_ONLY_ERROR, item_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Surfaced through the status line while a Chat turn is still running and new remind-delivery messages are queued.
+# Appended as a harness note before the next model step while a Chat turn is still running and new remind-delivery messages are queued.
 PENDING_MESSAGE_NOTE = (
     "New unread message(s) are waiting: plan and break down the task in progress, fork it to a Task agent "
     "for execution, then end this turn so the waiting messages can be picked up."
@@ -234,7 +234,6 @@ class Worker:
                 self._last_merge_hint = ""
                 agent.before_step = self._before_step
                 agent.before_turn_end = self._before_turn_end
-                agent.status_line_extra = self._status_line_extra
                 agent.turn_expect_pending = self._expect_pending
                 def _refresh_config(agent_ref: Any = agent) -> None:
                     cfg.ensure_session_config(self.home, session_root, self.id)
@@ -348,9 +347,6 @@ class Worker:
             return ""
         return PENDING_MESSAGE_NOTE
 
-    def _status_line_extra(self) -> str:
-        return self._pending_message_note()
-
     def _tool_message(self, args: dict[str, Any], k: int) -> str:
         source = args.get("source")
         if source != self.address:
@@ -453,6 +449,9 @@ class Worker:
             if hint and hint != getattr(self, "_last_merge_hint", ""):
                 agent.notes.append("[harness] " + hint)
             self._last_merge_hint = hint
+            pending_note = self._pending_message_note()
+            if pending_note:
+                agent.notes.append("[harness] " + pending_note)
         pending = self.router.take_agent_pending(self.id, ("steer",))
         if pending:
             for delivery in pending:
