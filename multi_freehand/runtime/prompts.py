@@ -7,15 +7,14 @@ from typing import Any
 
 from . import config as cfg, mcp, plugins
 
-WORKSPACE_NOTE = """Your home is `{home}`.
+WORKSPACE_NOTE = """Man is the sum of all social relations; you are the sum of all runtime artifacts. Context is ephemeral, manage these runtime artifacts in your home directory.
+Your home is `{home}`.
 - Runtime and plugin state: `states/<agent-id>/`.
 - Editable files: `agents/<agent-id>/`:
   - `transcript.json`: editable context, rewritten each turn; your edits are sent next, so keep it focused on current context.
   - `AGENT.md`: durable notes, reread each turn and appended to your turn prefix when non-empty; keep it concise, distill mature parts into skills, record lessons from blockers or user dissatisfaction, and never use it for logs or runtime state.
   - `skills/<skill-name>/SKILL.md`: reusable procedures, optional supporting files, name/description/author/contact front matter; read when useful, copy from shared `agents/*/skills/` or plugin-shared `agents/shared/<plugin>/` when worth retaining.
-- Internal plugins share editable `shared/plugins/<plugin-id>/CHAT_PREFIX.md` under your home. Plugin code and initial templates remain in `plugins/`. Initialization supplies the initial shared file only if it is missing; agents maintain it thereafter, and existing files (including empty ones) are preserved. Every Chat rereads the same shared current state each turn before its AGENT.md. Tasks do not load plugin content into their turn prefix; they can query plugins on demand. Keep private channel details in that agent's own files.
-- Read shared Chat state with `multi-freehand plugin <name> prefix-read chat`. To update, use `prefix-write chat` with stdin JSON containing `content` and the read `expectedSha256` (`null` for a missing file). On a revision conflict, reread and merge. These commands coordinate concurrent writers; direct file edits bypass version checks.
-- The internal plugin catalog below is fixed. Use `multi-freehand plugins` to check current availability and discover additional plugins."""
+- Internal plugins share editable `shared/plugins/<plugin-id>/CHAT_PREFIX.md` under your home. Plugin code and initial templates remain in `plugins/`."""
 
 FIXED_PROMPT = """You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
 
