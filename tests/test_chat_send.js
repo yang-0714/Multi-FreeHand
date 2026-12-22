@@ -83,3 +83,18 @@ test('workbench: a new conversation displays its optimistic row before history i
   assert.equal(h.ctx.app.conversationId,'new');
   assert.match(h.log(), /已接收/);
 });
+
+test('workbench: scroll-to-bottom button appears only when scrolled up and jumps to latest', () => {
+  const h=setup('workbench');
+  const log=h.ctx.$('log'), button=h.ctx.$('latest');
+  log.scrollHeight=1000; log.clientHeight=400; log.scrollTop=100;
+  log.scrollTo=options=>{ log.scrollTop=options.top; };
+  vm.runInContext('updateScrollBottom()', h.ctx);
+  assert.equal(button.hidden, false);
+  vm.runInContext('scrollToLatest()', h.ctx);
+  assert.equal(log.scrollTop, 1000);
+  assert.equal(button.hidden, true);
+  log.scrollHeight=400; log.clientHeight=400; log.scrollTop=0;
+  vm.runInContext('updateScrollBottom()', h.ctx);
+  assert.equal(button.hidden, true);
+});

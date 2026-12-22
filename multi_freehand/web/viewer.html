@@ -95,6 +95,10 @@
     </header>
     <div id="log" aria-live="polite"><div class="welcome"><p class="welcome-description">正在读取会话…</p></div></div>
     <div id="dock">
+      <button id="latest" class="btn" type="button" title="快速到达底部" aria-label="快速到达底部" hidden>
+        <svg viewBox="0 0 24 24" class="i" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+        回到底部
+      </button>
       <form id="composer" autocomplete="off">
         <div id="input-wrap">
           <textarea id="input" rows="1" maxlength="12000" placeholder="输入消息，Enter 发送" aria-label="消息"></textarea>
@@ -876,11 +880,12 @@ function renderChat() {
     container.dataset.conversation = conversationKey;
     container.dataset.rendered = '';
   }
-  var nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+  var nearBottom = nearLogBottom(container);
   var history = !app.draft && app.workbench.chat.conversationId === conversationKey ? (app.workbench.chat.messages || []) : [];
   var messages = window.chatOutbox.merge(conversationKey, history);
   if (!messages.length && !app.draft && app.workbench.chat.loading) {
     container.innerHTML = '<div class="welcome"><p role="status">正在加载会话…</p></div>';
+    updateScrollBottom();
     return;
   } else if (!messages.length) {
     container.innerHTML = '<div class="welcome"><p class="welcome-description">还没有消息<br>从这里开始一个新的对话</p></div>';
@@ -897,6 +902,25 @@ function renderChat() {
   }
   if (nearBottom || !container.dataset.rendered) container.scrollTop = container.scrollHeight;
   container.dataset.rendered = 'true';
+  updateScrollBottom();
+}
+function nearLogBottom(container) {
+  return container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+}
+function updateScrollBottom() {
+  var container = $('log');
+  var button = $('latest');
+  if (!container || !button) return;
+  var scrollable = container.scrollHeight - container.clientHeight > 80;
+  button.hidden = !scrollable || nearLogBottom(container);
+}
+function scrollToLatest() {
+  var container = $('log');
+  if (!container) return;
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof container.scrollTo === 'function') container.scrollTo({ top: container.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
+  else container.scrollTop = container.scrollHeight;
+  updateScrollBottom();
 }
 function pluginDirectory(plugin) {
   var parts = String(plugin.relative || '').split('/').filter(Boolean);
@@ -3540,6 +3564,9 @@ function load(manual, gesture) {
   });
   return request.promise;
 }
+$('latest').addEventListener('click', scrollToLatest);
+$('log').addEventListener('scroll', updateScrollBottom, { passive: true });
+if (window.ResizeObserver) new ResizeObserver(updateScrollBottom).observe($('log'));
 $('newConversation').addEventListener('click', startNewConversation);
 $('conversation-list').addEventListener('click', function (event) {
   var remove = event.target.closest('[data-delete-conversation]');
@@ -3688,6 +3715,7 @@ $('composer').addEventListener('submit', function (event) {
   input.style.height = '';
   renderChat();
   $('log').scrollTop = $('log').scrollHeight;
+  updateScrollBottom();
   var payload = { text: value };
   if (app.draft) payload.newConversation = true;
   else if (app.conversationId) payload.conversationId = app.conversationId;
