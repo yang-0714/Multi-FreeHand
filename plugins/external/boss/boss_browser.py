@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -146,11 +147,14 @@ class Tab:
         origin = urllib.parse.urlsplit(url)
         # 避免旧页面 readyState 已 complete 时过早继续执行。
         expected = json.dumps(origin.scheme + "://" + origin.netloc + origin.path)
+        login_target = origin.path.startswith("/web/user")
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             href = str(self.evaluate("location.href") or "")
             if "/web/passport/zp/verify" in href:
                 raise c.HttpError("Boss 要求完成安全验证；请在账号浏览器完成验证后重试", rejected=True)
+            if not login_target and ("/web/user" in href or "/web/passport" in href):
+                raise c.HttpError("Boss 登录态已失效，请重新扫码登录", rejected=True)
             if self.evaluate(f"location.href.startsWith({expected}) && document.readyState === 'complete'"):
                 return
             time.sleep(0.1)
@@ -476,6 +480,55 @@ class BossClient:
             if status == "expired":
                 self.login_file.unlink(missing_ok=True)
             return {"status": status}
+
+    def _verification_state(self, tab: Tab) -> dict[str, Any]:
+        info = tab.evaluate("""(() => ({
+          url: String(location.href || ''),
+          title: String(document.title || ''),
+          text: String(document.body ? document.body.innerText : '').slice(0, 2000)
+        }))()""") or {}
+        url = str(info.get("url") or "")
+        return {
+            "url": url,
+            "title": str(info.get("title") or ""),
+            "text": str(info.get("text") or ""),
+            "verification": "/web/passport/zp/verify" in url,
+        }
+
+    def verification_shot(self) -> dict:
+        """打开账号浏览器当前页面并返回截图，用于在 headless 环境完成人工验证。"""
+        with self.session(login=True) as tab:
+            try:
+                tab.navigate(ORIGIN + CHAT_PATH)
+            except (c.HttpError, TimeoutError, RuntimeError):
+                pass
+            deadline = time.monotonic() + min(self.timeout, 3.0)
+            while time.monotonic() < deadline:
+                if tab.evaluate("document.readyState === 'complete'"):
+                    break
+                time.sleep(0.1)
+            state = self._verification_state(tab)
+            image = tab.call("Page.captureScreenshot", {"format": "png"})["data"]
+            return {**state, "image": "data:image/png;base64," + image}
+
+    def verification_click(self, x: Any, y: Any) -> dict:
+        """把坐标点击转发到账号浏览器，并返回点击后的页面截图。"""
+        if isinstance(x, bool) or isinstance(y, bool) or not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            raise ValueError("x and y must be numbers")
+        if not math.isfinite(float(x)) or not math.isfinite(float(y)):
+            raise ValueError("x and y must be finite")
+        if not 0 <= float(x) <= 10000 or not 0 <= float(y) <= 10000:
+            raise ValueError("x and y must be within 0..10000")
+        with self.session(login=True) as tab:
+            tab.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": float(x), "y": float(y),
+                                                   "button": "left", "clickCount": 1})
+            tab.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": float(x), "y": float(y),
+                                                   "button": "left", "clickCount": 1})
+            time.sleep(0.5)
+            state = self._verification_state(tab)
+            image = tab.call("Page.captureScreenshot", {"format": "png"})["data"]
+            return {"clicked": {"x": float(x), "y": float(y)}, **state,
+                    "image": "data:image/png;base64," + image}
 
     def close(self) -> dict:
         with self._lock():

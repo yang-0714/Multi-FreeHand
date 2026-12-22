@@ -22,6 +22,15 @@
               "replayUnread": {"type": "boolean", "default": false, "title": "首次同步接收未读消息"}
             }
           },
+          "safety": {
+            "type": "object",
+            "title": "发送风控",
+            "properties": {
+              "maxDailySends": {"type": "integer", "minimum": 1, "maximum": 80, "default": 40, "title": "每日发送上限（硬顶 80）"},
+              "minSendIntervalMs": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 4000, "title": "两次发送最小间隔"},
+              "maxSendIntervalMs": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 8000, "title": "随机发送间隔上限"}
+            }
+          },
           "providerCommand": {
             "type": "array", "title": "兼容模式：本地只读 provider（配置后替代浏览器收件）",
             "items": {"type": "string", "minLength": 1}, "minItems": 1

@@ -7,6 +7,7 @@ import json
 import math
 import os
 import queue
+import random
 import signal
 import subprocess
 import sys
@@ -16,14 +17,17 @@ from pathlib import Path
 from typing import Any
 
 REPO_PLUGINS = Path(__file__).resolve().parents[2]
+PDIR = Path(__file__).resolve().parent
 if str(REPO_PLUGINS) not in sys.path:
     sys.path.insert(0, str(REPO_PLUGINS))
+if str(PDIR) not in sys.path:
+    sys.path.insert(0, str(PDIR))
 from _shared import common as c  # noqa: E402
 from _shared import delivery  # noqa: E402
-from _shared import platform_compat as pc
+from _shared import platform_compat as pc  # noqa: E402
+import boss_safety  # noqa: E402
 
 PLUGIN = "boss"
-PDIR = Path(__file__).resolve().parent
 SEED = c.channel_seed()
 OPS = {
     "preview": "Preview a user-supplied dsh-boss-job inbox JSON object; never reads a file or contacts Boss.",
@@ -38,6 +42,8 @@ OPS = {
     "sync": "增量接收消息；首次建立基线。",
     "resume": "人工核对不确定回执后恢复轮询/发送；不重试旧消息。",
     "browser-close": "关闭本账号独立浏览器，保留登录资料。",
+    "verification-shot": "返回账号浏览器当前页面（含安全验证页）的截图与文本。",
+    "verification-click": "把坐标点击转发到账号浏览器，并返回点击后的页面截图。",
 }
 MAX_ITEMS = 50
 MAX_TEXT = 500
@@ -46,6 +52,8 @@ MAX_KEY = 160
 MAX_PROVIDER_OUTPUT = 2 * 1024 * 1024
 MAX_BATCH = 20
 DEFAULT_INTERVAL_MS = 60000
+POLL_FAILURE_LIMIT = 3
+POLL_BACKOFF_MAX_MS = 30 * 60 * 1000
 
 
 def client_for(account: str, config: dict[str, Any]):
@@ -80,6 +88,37 @@ def _checkpoint(state: dict[str, Any]) -> None:
     c.write_json(c.state_path(PDIR), state)
 
 
+def _send_stats(own: dict[str, Any], today: str) -> tuple[int, dict[str, Any]]:
+    stats = own.get("sendStats") if isinstance(own.get("sendStats"), dict) else {}
+    count = _count(stats.get("count")) if stats.get("day") == today else 0
+    return count, stats
+
+
+def _check_send_policy(config: dict[str, Any], own: dict[str, Any]) -> None:
+    policy = boss_safety.send_policy(config)
+    now = c.now_ms()
+    today = boss_safety.day_key(now)
+    count, stats = _send_stats(own, today)
+    if count >= policy["maxDailySends"]:
+        raise c.HttpError(f"Boss 每日发送已达上限（{policy['maxDailySends']}）；请明天再试", rejected=True)
+    last_at, cooldown = stats.get("lastAt"), stats.get("cooldownMs")
+    if (isinstance(last_at, (int, float)) and not isinstance(last_at, bool)
+            and isinstance(cooldown, (int, float)) and not isinstance(cooldown, bool)):
+        remaining = int(last_at) + int(cooldown) - now
+        if remaining > 0:
+            raise c.HttpError(f"Boss 发送过于频繁；请 {math.ceil(remaining / 1000)} 秒后再试", rejected=True)
+
+
+def _record_send_success(config: dict[str, Any], own: dict[str, Any]) -> None:
+    policy = boss_safety.send_policy(config)
+    now = c.now_ms()
+    today = boss_safety.day_key(now)
+    count, _stats = _send_stats(own, today)
+    low, high = policy["minSendIntervalMs"], policy["maxSendIntervalMs"]
+    cooldown = low if high <= low else random.randint(low, high)
+    own["sendStats"] = {"day": today, "count": count + 1, "lastAt": now, "cooldownMs": cooldown}
+
+
 def _send_live(account: str, config: dict[str, Any], args: dict[str, Any],
                state: dict[str, Any], turn: str | None = None) -> dict[str, Any]:
     if str(args.get("target", "")).startswith("channel:"):
@@ -97,6 +136,17 @@ def _send_live(account: str, config: dict[str, Any], args: dict[str, Any],
     if len(text) > 5000:
         raise ValueError("text must be at most 5000 characters")
     own = _live_state(state, account)
+    key = args.get("idempotencyKey")
+    replay = isinstance(key, str) and bool(key.strip()) and any(
+        isinstance(item, dict) and item.get("idempotencyKey") == key for item in own.get("outbox", []))
+    if not replay:
+        sensitive = boss_safety.classify_sensitive(text)
+        if sensitive and args.get("confirmSensitive") is not True:
+            raise c.HttpError(
+                f"检测到敏感话题（{sensitive['label']}）；请人工接管后显式传入 confirmSensitive=true 再发送",
+                rejected=True,
+            )
+        _check_send_policy(config, own)
     attempted = False
 
     def perform():
@@ -108,9 +158,12 @@ def _send_live(account: str, config: dict[str, Any], args: dict[str, Any],
         _checkpoint(state)
         return client_for(account, config).send(*pair, text)
 
-    result = c.send_receipt(PLUGIN, account, value, own, perform, turn=turn)
+    receipt_args = {k: v for k, v in value.items() if k != "confirmSensitive"}
+    result = c.send_receipt(PLUGIN, account, receipt_args, own, perform, turn=turn)
     if attempted and result.get("sent") is True:
         own.pop("pendingSend", None)
+        if not result.get("replayed"):
+            _record_send_success(config, own)
     # 明确拒绝只清理由本次创建的标志，不覆盖先前不确定发送。
     elif attempted and result.get("sent") is False:
         own.pop("pendingSend", None)
@@ -154,6 +207,7 @@ def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> d
                     "reason": own["blocked"]["reason"]}
         raise
     own.pop("blocked", None)
+    own.pop("pollFailures", None)
     for item in inbox["items"]:
         pair = _stable_key(item)
         if pair is None:
@@ -212,6 +266,9 @@ def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> d
                 continue
             raw = {**message, "bossId": pair[0], "jobId": pair[1], "target": peer,
                    "bossName": item.get("bossName", "")}
+            sensitive = boss_safety.classify_sensitive(message.get("text"))
+            if sensitive:
+                raw["sensitiveTopic"] = sensitive
             mode = delivery.sender_rule(PLUGIN, account, peer, pair[0]) or "queue"
             meta = {"id": event, "target": peer, "sender": pair[0], "scope": "user"}
             delivery.archive(PLUGIN, account, meta, raw, mode)
@@ -621,6 +678,26 @@ def _disable_automatic(account: str, reason: str) -> None:
         c.write_json(c.state_path(PDIR), state)
 
 
+def _record_poll_failure(account: str, exc: Exception, interval: float) -> float:
+    with c.state_lock(PDIR):
+        state = c.load_state(PDIR, SEED)
+        own = _live_state(state, account)
+        failures = own.get("pollFailures") if isinstance(own.get("pollFailures"), dict) else {}
+        count = _count(failures.get("count")) + 1
+        reason = f"{exc.__class__.__name__}: {exc}"[:240]
+        own["pollFailures"] = {"count": count, "reason": reason, "at": c.now_ms()}
+        if count >= POLL_FAILURE_LIMIT:
+            own["blocked"] = {
+                "reason": f"连续 {count} 次轮询失败：{reason}；请检查后执行 verify 或 inbox 恢复",
+                "at": c.now_ms(),
+            }
+            delay = interval
+        else:
+            delay = min(max(interval, 0.5) * (2 ** count), POLL_BACKOFF_MAX_MS / 1000.0)
+        c.write_json(c.state_path(PDIR), state)
+        return delay
+
+
 def listen(account: str, config: dict[str, Any]) -> None:
     poll = config.get("poll") if isinstance(config.get("poll"), dict) else {}
     if not _automatic_enabled(account, config):
@@ -639,6 +716,7 @@ def listen(account: str, config: dict[str, Any]) -> None:
     except ValueError:
         pass
     while not stopped:
+        delay = interval
         try:
             with c.state_lock(PDIR):
                 state = c.load_state(PDIR, SEED)
@@ -655,9 +733,14 @@ def listen(account: str, config: dict[str, Any]) -> None:
                 except Exception as state_exc:
                     print(f"boss could not persist disable: {state_exc.__class__.__name__}", file=sys.stderr, flush=True)
                 break
+            try:
+                delay = _record_poll_failure(account, exc, interval)
+            except Exception as state_exc:
+                print(f"boss could not persist poll failure: {state_exc.__class__.__name__}", file=sys.stderr, flush=True)
+                delay = min(max(interval, 0.5) * 2, POLL_BACKOFF_MAX_MS / 1000.0)
         if stopped:
             break
-        time.sleep(interval)
+        time.sleep(delay)
 
 
 def send_job(account: str, config: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
@@ -759,6 +842,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
             own.setdefault("seen", []).append(pending["id"])
         own.pop("pendingSend", None)
         own.pop("blocked", None)
+        own.pop("pollFailures", None)
         state.get("syncDisabledAccounts", {}).pop(account, None)
         return {"resumed": True, "retried": False}
     client = client_for(account, config)
@@ -768,25 +852,39 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         return client.login_poll(args.get("key"))
     if op in ("verify", "whoami"):
         result = client.verify()
-        _live_state(state, account).pop("blocked", None)
+        own = _live_state(state, account)
+        own.pop("blocked", None)
+        own.pop("pollFailures", None)
         return result
     if op == "inbox":
         page = args.get("page", 1)
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise ValueError("page must be a positive integer")
         result = client.inbox(page)
-        _live_state(state, account).pop("blocked", None)
+        own = _live_state(state, account)
+        own.pop("blocked", None)
+        own.pop("pollFailures", None)
         return {**result, "items": [{**item, "target": _live_peer(_stable_key(item))}
                                    for item in result["items"] if _stable_key(item)]}
     if op == "thread":
-        return client.thread(*_target(args.get("target")))
+        result = client.thread(*_target(args.get("target")))
+        for message in result.get("messages", []) if isinstance(result, dict) else []:
+            if isinstance(message, dict) and message.get("sender") == "hr":
+                sensitive = boss_safety.classify_sensitive(message.get("text"))
+                if sensitive:
+                    message["sensitiveTopic"] = sensitive
+        return result
+    if op == "verification-shot":
+        return client.verification_shot()
+    if op == "verification-click":
+        return client.verification_click(args.get("x"), args.get("y"))
     if op == "browser-close":
         return client.close()
     raise ValueError(f"Unknown boss operation: {op}")
 
 
 def system(_state: dict[str, Any], _data: dict[str, Any], _ctx: c.Ctx) -> str:
-    return c.channel_system("multi-freehand plugin boss inbox/thread/send/sync; use inbox target dm:<bossId>:<jobId>, never names or indices; send supports text and idempotencyKey; unknown receipts must be checked before resume. preview/import remain reference-only snapshots. Read agents/shared/boss/boss-risk-control/SKILL.md before replying or handling verification. See help for login and delivery rules.")
+    return c.channel_system("multi-freehand plugin boss inbox/thread/send/sync; use inbox target dm:<bossId>:<jobId>, never names or indices; send supports text, idempotencyKey, confirmSensitive; unknown receipts must be checked before resume. Sensitive topics require human handoff; use verification-shot/verification-click for in-browser verification. preview/import remain reference-only snapshots. Read agents/shared/boss/boss-risk-control/SKILL.md before replying or handling verification. See help for login and delivery rules.")
 
 
 def main() -> int:
@@ -806,11 +904,16 @@ def main() -> int:
     return c.run_domain(PLUGIN, PDIR, SEED, OPS, execute, system, persist=persist, extra_help="""
   login-start {account?} -> {key,image}; login-poll {account?,key} -> {status}.
   verify / whoami {account?}; browser-close {account?}.
+  verification-shot {account?} -> {url,title,text,verification,image}.
+  verification-click {account?,x,y} -> click forwarded to the account browser plus screenshot.
   inbox {account?,page?} -> {items:[{target,...}],hasMore}.
-  thread {account?,target:"dm:<bossId>:<jobId>"} -> recent visible messages.
-  send {account?,target,text,idempotencyKey?} -> standard channel send receipt.
+  thread {account?,target:"dm:<bossId>:<jobId>"} -> recent visible messages (sensitiveTopic when matched).
+  send {account?,target,text,idempotencyKey?,confirmSensitive?} -> standard channel send receipt.
+  Sensitive outbound text requires confirmSensitive=true after human handoff; daily send quota and
+  4-8s randomized minimum interval are enforced by the plugin.
   sync {account?}: first scan baselines history; poll.replayUnread enables unread replay.
   resume {account?,acknowledgeUnknown:true}: after manual inspection; never retries old effects.
+  Poll failures back off exponentially; 3 consecutive failures pause the account until verify/inbox.
   preview {snapshot:{items:[...]}} and import {snapshot,select:{selectionKey}} remain read-only snapshots.
   Inbound rules: boss/delivery.json in the bound Chat, {"dm:<bossId>:<jobId>":{"<bossId>":"queue"}}.
   Modes: steer/remind/queue/none; default queue. Raw inbound archive (including none):

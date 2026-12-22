@@ -189,6 +189,29 @@ class BossJobRouterImportTests(unittest.TestCase):
         self.plugins.init_plugin(self.home, plugin_registry.get_plugin(self.home, "boss"))
         self.assertIn("name: boss-risk-control", shared.read_text(encoding="utf-8"))
 
+    def test_plugin_init_removes_stale_shared_skill_files(self):
+        shared = self.home / "agents" / "shared" / "boss"
+        stale = shared / "old-skill" / "SKILL.md"
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text("old", encoding="utf-8")
+        current = shared / "boss-risk-control" / "SKILL.md"
+        current.write_text("custom", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin_dir = Path(tmp) / "boss"
+            (plugin_dir / "skills" / "boss-risk-control").mkdir(parents=True)
+            (plugin_dir / "skills" / "boss-risk-control" / "SKILL.md").write_text("source", encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(boss.PDIR / "plugin_init.py")],
+                input=json.dumps({"plugin": "boss", "pluginDir": str(plugin_dir)}),
+                env={**os.environ, "MULTI_FREEHAND_HOME": str(self.home)},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertTrue((plugin_dir / "state").is_dir())
+        self.assertFalse(stale.exists())
+        self.assertFalse(stale.parent.exists())
+        self.assertTrue(current.exists())
+        self.assertEqual(current.read_text(encoding="utf-8"), "custom")
+
     def test_live_message_is_archived_and_delivered_to_real_bound_chat(self):
         messages = [{"id": "old", "sender": "hr", "text": "旧消息"}]
         item = {"bossId": "hr-1", "jobId": "job-1", "unreadCount": 1, "lastMsgId": "old", "lastTS": 1}

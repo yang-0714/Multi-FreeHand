@@ -63,10 +63,17 @@ document.querySelector('.btn-send').onclick=()=>{
 
 
 class Handler(BaseHTTPRequestHandler):
+    redirect_login = False
+
     def log_message(self, *_):
         pass
 
     def do_GET(self):
+        if self.redirect_login and self.path.startswith("/web/geek/chat"):
+            self.send_response(302)
+            self.send_header("Location", "/web/user/?ka=header-login")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html;charset=utf-8")
         self.end_headers()
@@ -109,9 +116,11 @@ class BossBrowserTests(unittest.TestCase):
         self.env.start()
         self.origin_patch = patch.object(self.browser, "ORIGIN", self.origin)
         self.origin_patch.start()
+        Handler.redirect_login = False
         self.client = self.browser.BossClient(boss.PDIR, "a", {"browserPath": self.chrome, "headless": True, "timeoutMs": 1500})
 
     def tearDown(self):
+        Handler.redirect_login = False
         self.client.close()
         self.origin_patch.stop()
         self.env.stop()
@@ -210,6 +219,31 @@ class BossBrowserTests(unittest.TestCase):
         with patch.object(self.browser, "CHAT_PATH", "/web/passport/zp/verify.html?code=36"):
             with self.assertRaisesRegex(Exception, "安全验证"):
                 self.client.inbox(1)
+
+    def test_login_redirect_is_reported_without_waiting_for_timeout(self):
+        self.login()
+        with self.client.session() as tab:
+            tab.navigate(self.origin + self.browser.LOGIN_PATH)
+        Handler.redirect_login = True
+        with self.assertRaisesRegex(boss.c.HttpError, "登录态已失效"):
+            self.client.inbox(1)
+
+    def test_verification_shot_and_click_are_forwarded_to_account_browser(self):
+        with patch.object(self.browser, "CHAT_PATH", "/web/passport/zp/verify.html?code=36"):
+            shot = self.client.verification_shot()
+        self.assertTrue(shot["verification"])
+        self.assertTrue(shot["image"].startswith("data:image/png;base64,"))
+        with self.client.session(login=True) as tab:
+            tab.evaluate("window.__clicks=[]; document.addEventListener('click', e => window.__clicks.push([e.clientX, e.clientY]))")
+        clicked = self.client.verification_click(25, 35)
+        self.assertEqual(clicked["clicked"], {"x": 25.0, "y": 35.0})
+        self.assertTrue(clicked["image"].startswith("data:image/png;base64,"))
+        with self.client.session(login=True) as tab:
+            self.assertEqual(tab.evaluate("window.__clicks"), [[25, 35]])
+        with self.assertRaises(ValueError):
+            self.client.verification_click("bad", 1)
+        with self.assertRaises(ValueError):
+            self.client.verification_click(10001, 1)
 
     def test_vue_identity_on_ancestor_wrapper_and_selected_list_item(self):
         self.login()

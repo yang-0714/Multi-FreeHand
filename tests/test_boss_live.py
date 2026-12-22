@@ -186,6 +186,107 @@ class BossLiveTests(unittest.TestCase):
             self.assertTrue(boss._poll_live("a", {}, state)["baseline"])
         self.assertEqual(self.client.inbox.call_count, 2)
 
+    def test_send_interval_is_enforced_by_account_policy(self):
+        self.ctx.config = {"accounts": {"a": {"safety": {
+            "maxDailySends": 5, "minSendIntervalMs": 60000, "maxSendIntervalMs": 60000}}}}
+        state = {}
+        self.client.send.return_value = {"messageId": "server-1"}
+        with patch.object(boss, "client_for", return_value=self.client):
+            first = boss.execute("send", {"target": "dm:b1:j1", "text": "hello"}, state, self.ctx)
+            self.assertIs(first["sent"], True)
+            with self.assertRaisesRegex(boss.c.HttpError, "过于频繁"):
+                boss.execute("send", {"target": "dm:b1:j1", "text": "next"}, state, self.ctx)
+            state["liveAccounts"]["a"]["sendStats"]["lastAt"] = 0
+            second = boss.execute("send", {"target": "dm:b1:j1", "text": "next"}, state, self.ctx)
+            self.assertIs(second["sent"], True)
+        self.assertEqual(self.client.send.call_count, 2)
+        self.assertEqual(state["liveAccounts"]["a"]["sendStats"]["cooldownMs"], 60000)
+
+    def test_send_daily_quota_is_enforced_and_resets_next_day(self):
+        self.ctx.config = {"accounts": {"a": {"safety": {
+            "maxDailySends": 1, "minSendIntervalMs": 0, "maxSendIntervalMs": 0}}}}
+        state = {}
+        self.client.send.return_value = {"messageId": "server-1"}
+        with patch.object(boss, "client_for", return_value=self.client):
+            first = boss.execute("send", {"target": "dm:b1:j1", "text": "hello"}, state, self.ctx)
+            self.assertIs(first["sent"], True)
+            with self.assertRaisesRegex(boss.c.HttpError, "每日发送"):
+                boss.execute("send", {"target": "dm:b1:j1", "text": "next"}, state, self.ctx)
+            state["liveAccounts"]["a"]["sendStats"]["day"] = "2000-01-01"
+            second = boss.execute("send", {"target": "dm:b1:j1", "text": "next"}, state, self.ctx)
+            self.assertIs(second["sent"], True)
+        self.assertEqual(self.client.send.call_count, 2)
+
+    def test_idempotency_replay_is_not_blocked_by_quota(self):
+        self.ctx.config = {"accounts": {"a": {"safety": {
+            "maxDailySends": 1, "minSendIntervalMs": 60000, "maxSendIntervalMs": 60000}}}}
+        state = {}
+        self.client.send.return_value = {"messageId": "server-1"}
+        args = {"target": "dm:b1:j1", "text": "hello", "idempotencyKey": "same-key"}
+        with patch.object(boss, "client_for", return_value=self.client):
+            first = boss.execute("send", args, state, self.ctx)
+            replay = boss.execute("send", args, state, self.ctx)
+        self.assertIs(first["sent"], True)
+        self.assertTrue(replay.get("replayed"))
+        self.client.send.assert_called_once()
+
+    def test_sensitive_outbound_requires_confirmation(self):
+        state = {}
+        self.client.send.return_value = {"messageId": "server-1"}
+        with patch.object(boss, "client_for", return_value=self.client):
+            with self.assertRaisesRegex(boss.c.HttpError, "敏感话题"):
+                boss.execute("send", {"target": "dm:b1:j1", "text": "我们可以加微信聊薪资"}, state, self.ctx)
+            self.client.send.assert_not_called()
+            result = boss.execute("send", {"target": "dm:b1:j1", "text": "我们可以加微信聊薪资",
+                                          "confirmSensitive": True}, state, self.ctx)
+            self.assertIs(result["sent"], True)
+        self.client.send.assert_called_once_with("b1", "j1", "我们可以加微信聊薪资")
+
+    def test_incoming_sensitive_message_and_thread_are_tagged(self):
+        state = {}
+        self.item["unreadCount"] = 1
+        self.item.update({"lastMsgId": "m3", "lastTS": 3})
+        self.messages.append({"id": "m3", "sender": "hr", "text": "方便约个面试时间吗", "time": "3"})
+        with patch.object(boss, "client_for", return_value=self.client), \
+             patch.object(boss.c, "ensure_chat_receive", side_effect=self.receipt) as receive, \
+             patch.object(boss.delivery, "archive"):
+            boss._poll_live("a", {"poll": {"replayUnread": True}}, state)
+        self.assertEqual(receive.call_args.args[3]["sensitiveTopic"]["category"], "interview")
+        self.messages = [{"id": "m1", "sender": "hr", "text": "期望薪资多少", "time": "1"}]
+        with patch.object(boss, "client_for", return_value=self.client):
+            result = boss.execute("thread", {"target": "dm:b1:j1"}, {}, self.ctx)
+        self.assertEqual(result["messages"][0]["sensitiveTopic"]["category"], "salary")
+
+    def test_consecutive_poll_failures_back_off_then_pause_until_verify(self):
+        self.assertEqual(boss._record_poll_failure("a", TimeoutError("slow"), 60.0), 120.0)
+        self.assertEqual(boss._record_poll_failure("a", TimeoutError("slow"), 60.0), 240.0)
+        self.assertEqual(boss._record_poll_failure("a", TimeoutError("slow"), 60.0), 60.0)
+        state = boss.c.load_state(boss.PDIR, boss.SEED)
+        own = state["liveAccounts"]["a"]
+        self.assertEqual(own["pollFailures"]["count"], 3)
+        self.assertIn("连续 3 次轮询失败", own["blocked"]["reason"])
+        with patch.object(boss, "client_for", side_effect=AssertionError("blocked account must not contact Boss")):
+            result = boss._poll_live("a", {}, state)
+        self.assertTrue(result["paused"])
+        self.client.verify.return_value = {"ok": True, "name": "账号"}
+        with patch.object(boss, "client_for", return_value=self.client):
+            self.assertTrue(boss.execute("verify", {}, state, self.ctx)["ok"])
+        self.assertNotIn("blocked", state["liveAccounts"]["a"])
+        self.assertNotIn("pollFailures", state["liveAccounts"]["a"])
+
+    def test_listen_uses_exponential_backoff_delay(self):
+        delays = []
+        def stop(seconds):
+            delays.append(seconds)
+            raise KeyboardInterrupt
+        with patch.object(boss, "_automatic_enabled", return_value=True), \
+             patch.object(boss, "_poll_once", side_effect=TimeoutError("slow")), \
+             patch.object(boss.signal, "signal"), \
+             patch.object(boss.time, "sleep", side_effect=stop):
+            with self.assertRaises(KeyboardInterrupt):
+                boss.listen("a", {})
+        self.assertEqual(delays, [120.0])
+
     def test_login_and_verify_use_standard_dynamic_channel_contract(self):
         manifest = json.loads((boss.PDIR / "plugin.json").read_text())
         self.assertEqual(manifest["channel"]["login"], "qr")

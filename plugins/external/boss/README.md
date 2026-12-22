@@ -22,7 +22,8 @@ Web 从 `plugin.json` 读取 `channel.login = "qr"` 和账号信息，**无需 B
       "title": "Boss直聘",
       "headless": true,
       "timeoutMs": 12000,
-      "poll": {"enabled": true, "intervalMs": 60000, "replayUnread": false}
+      "poll": {"enabled": true, "intervalMs": 60000, "replayUnread": false},
+      "safety": {"maxDailySends": 40, "minSendIntervalMs": 4000, "maxSendIntervalMs": 8000}
     }
   }
 }
@@ -32,9 +33,9 @@ Web 从 `plugin.json` 读取 `channel.login = "qr"` 和账号信息，**无需 B
 
 `skills/boss-risk-control/SKILL.md` 是随插件分发的公用防风控操作规范。实例启动或插件启用时，
 插件初始化会把 `skills/` 同步到实例的 `agents/shared/boss/boss-risk-control/SKILL.md`，
-所有 Agent 都可读取；插件更新会同步覆盖该公用文件。Chat 的渠道提示也会指向该 skill。
-规范覆盖 code=36/安全验证处理、发送节奏与每日配额、会话身份与回执核对、
-敏感话题人工接管和专用浏览器资料隔离。
+并清理该目录中已从插件移除的旧 skill 文件；插件更新会同步覆盖公用文件。所有 Agent 都可读取；
+Chat 的渠道提示也会指向该 skill。规范覆盖 code=36/安全验证处理、发送节奏与每日配额、
+会话身份与回执核对、敏感话题人工接管和专用浏览器资料隔离。
 
 Linux 自动查找 `google-chrome`、`chromium`、`chromium-browser`；macOS 支持标准
 Chrome/Chromium 安装位置。其他安装位置配置 `browserPath`。浏览器须以支持其沙箱的普通用户运行。
@@ -43,6 +44,8 @@ HeadlessChrome UA 与自动化标记），仍可能触发平台风控；接口�
 或安全验证页时自动暂停该账号轮询，完成人工验证并成功执行 `verify` / `inbox` 后恢复。
 平台要求人工验证时，在有桌面环境的机器将
 `headless` 设为 `false`，运行 `browser-close` 后重开扫码登录，手动完成该账号浏览器中的验证。
+无桌面环境可用 `verification-shot` 查看账号浏览器当前页面截图与文本，再用
+`verification-click {"x":..,"y":..}` 转发点击并查看点击后的截图，完成验证后执行 `verify`。
 插件不会绕过验证码。
 
 每个账号使用私有目录 `plugins/external/boss/state/browser/<account>/profile`，
@@ -64,6 +67,8 @@ multi-freehand plugin boss thread '{"account":"default","target":"dm:bossId:jobI
 multi-freehand plugin boss send '{"account":"default","target":"dm:bossId:jobId","text":"您好","idempotencyKey":"reply-001"}'
 multi-freehand plugin boss sync '{"account":"default"}'
 multi-freehand plugin boss browser-close '{"account":"default"}'
+multi-freehand plugin boss verification-shot '{"account":"default"}'
+multi-freehand plugin boss verification-click '{"account":"default","x":640,"y":420}'
 ```
 
 `inbox` 返回可直接使用的 `target`，其组成 ID 使用 URL 编码。读取和发送必须使用稳定的
@@ -78,6 +83,12 @@ Boss ID + 职位 ID；姓名、公司名、列表下标不会用来选择收件�
 点击发送按钮或本地乐观回显不算成功。页面没有明确成功状态时返回 `sent: "unknown"`，
 即使消息可能已经送达，也不会重复点击。
 同一账号的 `idempotencyKey` 可重放已有回执；不同账号互不干扰。
+
+发送侧由插件强制执行风控策略：每账号每日默认最多 40 条（硬顶 80），两次确认成功发送之间
+按 `safety.minSendIntervalMs`–`safety.maxSendIntervalMs` 随机冷却（默认 4–8 秒），过快或
+达到每日上限时直接返回错误。出站文本命中面试、薪资、隐私联系方式、合同/排班、拒绝等
+敏感话题时，必须由人工接管后显式传入 `confirmSensitive: true`；入站 HR 消息和 `thread`
+结果命中同一规则时会附带 `sensitiveTopic` 标记，便于 Chat 识别并交给人工。
 
 ## 收件、归档和恢复
 
@@ -101,9 +112,9 @@ multi-freehand plugin boss resume '{"account":"default","acknowledgeUnknown":tru
 ```
 
 恢复会跳过不确定的旧入站消息，不重试旧发送；若需补发，用新的显式请求。
-普通网络错误、扫码进行中、登录过期只记录 Worker 错误并按间隔重试，
-重新登录后可以继续；暂停期间 Worker 仍响应发送任务和恢复后的轮询。
-扫码期间不会让 Worker 导航走登录页。
+普通网络错误、扫码进行中、登录过期会记录 Worker 错误并指数退避重试；连续 3 次失败后
+该账号暂停轮询，检查后执行一次成功的 `verify` 或 `inbox` 自动恢复。
+暂停期间 Worker 仍响应发送任务和恢复后的轮询。扫码期间不会让 Worker 导航走登录页。
 
 ## 兼容原快照模式
 

@@ -1,6 +1,6 @@
 {
   "storage": "../../_shared/storage.py",
-  "pluginInit": ["python3", "../../_shared/storage.py", "init"],
+  "pluginInit": ["python3", "plugin_init.py"],
   "kind": "external",
   "description": "Boss直聘：独立浏览器扫码登录、账号验证、会话列表与消息读取、文本发送、增量收件及消息归档；兼容快照导入。",
   "cli": ["python3", "cli.py"],
