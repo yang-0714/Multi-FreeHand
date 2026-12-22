@@ -177,17 +177,17 @@ class BossJobRouterImportTests(unittest.TestCase):
         profile = json.loads(self.run_cli("_account", {"account": "test-label"}).stdout)
         self.assertEqual(profile, {"name": "test-label", "title": "Boss直聘:test-label"})
 
-    def test_bound_chat_receives_plugin_risk_control_skill(self):
-        skill = self.cfg.skill_dir(self.home, self.chat["id"]) / "boss-risk-control" / "SKILL.md"
-        self.assertTrue(skill.is_file())
-        text = skill.read_text(encoding="utf-8")
+    def test_plugin_risk_control_skill_is_shared_at_instance_start(self):
+        shared = self.home / "agents" / "shared" / "boss" / "boss-risk-control" / "SKILL.md"
+        self.assertTrue(shared.is_file())
+        text = shared.read_text(encoding="utf-8")
         self.assertIn("name: boss-risk-control", text)
         self.assertIn("code=36", text)
-        skill.write_text("custom", encoding="utf-8")
-        self.plugins.init_agent(self.home, self.chat)
-        self.assertEqual(skill.read_text(encoding="utf-8"), "custom")
-        local = self.router.create_chat("local", "main")
-        self.assertFalse((self.cfg.skill_dir(self.home, local["id"]) / "boss-risk-control").exists())
+        self.assertFalse((self.cfg.skill_dir(self.home, self.chat["id"]) / "boss-risk-control").exists())
+        shared.write_text("stale", encoding="utf-8")
+        from multi_freehand.runtime import plugin_registry
+        self.plugins.init_plugin(self.home, plugin_registry.get_plugin(self.home, "boss"))
+        self.assertIn("name: boss-risk-control", shared.read_text(encoding="utf-8"))
 
     def test_live_message_is_archived_and_delivered_to_real_bound_chat(self):
         messages = [{"id": "old", "sender": "hr", "text": "旧消息"}]

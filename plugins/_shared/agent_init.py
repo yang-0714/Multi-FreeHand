@@ -25,9 +25,6 @@ def initialize(plugin: Path, payload: dict, state: bool) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     templates = plugin / ("state-files" if state else "chat-files") / plugin.name
     _copy_missing(templates, folder)
-    if not state:
-        # 插件随包提供的 skill 安装到绑定 Chat 的 skills/，已有文件保留用户编辑。
-        _copy_missing(plugin / "skills", Path(payload["agentDir"]) / "skills")
 
 
 if __name__ == "__main__":

@@ -73,9 +73,24 @@ def _init_hook(home: Path, plugin: dict, field: str, payload: dict) -> None:
         raise plugin_registry.PluginError(f"{plugin['id']} {field}: {proc.stderr.strip()}")
 
 
+def _init_plugin_skills(home: Path, plugin: dict) -> None:
+    """同步插件自带的公用 skill 到 agents/shared/<plugin>/，随插件版本更新。"""
+    source = Path(plugin["path"]) / "skills"
+    if not source.is_dir():
+        return
+    target = Path(home) / "agents" / "shared" / plugin["id"]
+    for path in source.rglob("*"):
+        if not path.is_file():
+            continue
+        dest = target / path.relative_to(source)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+
+
 def init_plugin(home: Path, plugin: dict) -> None:
     _init_hook(home, plugin, "pluginInit", {"plugin": plugin["id"], "pluginDir": str(plugin["path"].resolve())})
     plugin_prefix.initialize(home, plugin, BUNDLED_PLUGINS_ROOT)
+    _init_plugin_skills(home, plugin)
 
 
 def init_agent(home: Path, record: dict, *, only: dict | None = None) -> None:

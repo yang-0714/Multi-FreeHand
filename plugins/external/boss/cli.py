@@ -786,7 +786,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
 
 
 def system(_state: dict[str, Any], _data: dict[str, Any], _ctx: c.Ctx) -> str:
-    return c.channel_system("multi-freehand plugin boss inbox/thread/send/sync; use inbox target dm:<bossId>:<jobId>, never names or indices; send supports text and idempotencyKey; unknown receipts must be checked before resume. preview/import remain reference-only snapshots. Read skills/boss-risk-control/SKILL.md before replying or handling verification. See help for login and delivery rules.")
+    return c.channel_system("multi-freehand plugin boss inbox/thread/send/sync; use inbox target dm:<bossId>:<jobId>, never names or indices; send supports text and idempotencyKey; unknown receipts must be checked before resume. preview/import remain reference-only snapshots. Read agents/shared/boss/boss-risk-control/SKILL.md before replying or handling verification. See help for login and delivery rules.")
 
 
 def main() -> int:

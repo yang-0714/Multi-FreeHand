@@ -235,6 +235,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 │   ├── AGENT.md
 │   ├── skills/<技能名>/SKILL.md
 │   └── <插件>/                  # agentInit 准备的可编辑内容
+├── agents/shared/<plugin>/     # 插件公用 skill，启动时由插件同步
 ├── states/<agent-id>/          # 按维护职责分区，不限制 Agent 读写
 │   ├── record.json、events.jsonl、running
 │   ├── session/、trace/、merged/
@@ -245,7 +246,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 └── workspace/
 ```
 
-首次安装调用 `pluginInit`，启用和启动时也会调用。创建 Agent 或扫描已有 Agent 时，`agentInit` 收到 `agentDir`，`agentStateInit` 收到 `stateDir`；两者都收到 `agent_id` 和 `agent` 记录。hook 从 stdin 读 JSON，重复执行应保留已有内容。插件可在 manifest 用 `storage` 声明 Python 文件，导出 `exchange(plugin_dir, op, data)` 提供配置、凭证或发件箱操作。Web 和 runtime 不依赖插件内部的文件名。
+首次安装调用 `pluginInit`，启用和启动时也会调用。创建 Agent 或扫描已有 Agent 时，`agentInit` 收到 `agentDir`，`agentStateInit` 收到 `stateDir`；两者都收到 `agent_id` 和 `agent` 记录。hook 从 stdin 读 JSON，重复执行应保留已有内容。插件可在 manifest 用 `storage` 声明 Python 文件，导出 `exchange(plugin_dir, op, data)` 提供配置、凭证或发件箱操作。插件目录中的 `skills/` 会在启动或启用时同步到 `agents/shared/<plugin>/`，供所有 Agent 读取。Web 和 runtime 不依赖插件内部的文件名。
 
 渠道插件收到的每条原始入站消息（包括投递结果为 `none` 的消息）都会归档到绑定 Chat 的 `states/<id>/<channel>/messages.jsonl`，每行一条 JSON，字段为 `at`、`account`、`id`、`peer`、`sender`、`scope`、`delivery`、`raw`，便于 Agent 快速查看历史消息；记录最多保留 24 小时，超过 1 天的消息会在下次写入归档时丢弃。
 
