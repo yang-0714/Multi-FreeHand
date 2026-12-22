@@ -179,8 +179,9 @@ class BossJobRouterImportTests(unittest.TestCase):
 
     def test_live_message_is_archived_and_delivered_to_real_bound_chat(self):
         messages = [{"id": "old", "sender": "hr", "text": "旧消息"}]
+        item = {"bossId": "hr-1", "jobId": "job-1", "unreadCount": 1, "lastMsgId": "old", "lastTS": 1}
         client = SimpleNamespace(
-            inbox=lambda page: {"items": [{"bossId": "hr-1", "jobId": "job-1", "unreadCount": 1}], "hasMore": False},
+            inbox=lambda page: {"items": [item], "hasMore": False},
             thread=lambda *pair: {"messages": list(messages)},
         )
         self.push_script(self.chat["id"], self.text_step("live inbound consumed"))
@@ -189,6 +190,7 @@ class BossJobRouterImportTests(unittest.TestCase):
             state = {}
             self.assertTrue(boss._poll_live("default", {}, state)["baseline"])
             messages.append({"id": "new", "sender": "hr", "text": "真实渠道入站 fixture"})
+            item.update({"lastMsgId": "new", "lastTS": 2})
             self.assertEqual(boss._poll_live("default", {}, state)["received"], 1)
             self.assertEqual(boss._poll_live("default", {}, state)["received"], 0)
         self.router.worker_for(self.chat["id"]).wait_idle(8)

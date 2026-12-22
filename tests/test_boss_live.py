@@ -17,7 +17,8 @@ class BossLiveTests(unittest.TestCase):
         self.env.start()
         self.ctx = SimpleNamespace(agent={"channel": "boss", "account": "a"}, config={}, turn=None)
         self.client = Mock()
-        self.item = {"bossId": "b1", "jobId": "j1", "bossName": "同名HR", "unreadCount": 2}
+        self.item = {"bossId": "b1", "jobId": "j1", "bossName": "同名HR", "unreadCount": 2,
+                     "lastMsgId": "m2", "lastTS": 2}
         self.client.inbox.return_value = {"items": [self.item], "hasMore": False}
         self.messages = [{"id": "m1", "sender": "hr", "text": "旧消息", "time": "1"},
                          {"id": "m2", "sender": "me", "text": "自己的消息", "time": "2"}]
@@ -117,14 +118,31 @@ class BossLiveTests(unittest.TestCase):
              patch.object(boss.delivery, "archive"):
             self.assertTrue(boss._poll_live("a", {}, state)["baseline"])
             receive.assert_not_called()
+            self.client.thread.assert_not_called()
             self.messages += [{"id": "m3", "sender": "hr", "text": "第一条", "time": "3"},
                               {"id": "m4", "sender": "hr", "text": "第二条", "time": "4"},
                               {"id": "m5", "sender": "system", "text": "系统", "time": "5"}]
+            self.item.update({"lastMsgId": "m5", "lastTS": 5})
             self.assertEqual(boss._poll_live("a", {}, state)["received"], 2)
             self.assertEqual(boss._poll_live("a", {}, state)["received"], 0)
+        self.assertEqual(self.client.thread.call_count, 1)
         self.assertEqual(receive.call_count, 2)
         self.assertEqual(receive.call_args.args[2], "dm:b1:j1")
         self.assertEqual(receive.call_args.args[3]["text"], "第二条")
+
+    def test_unchanged_inbox_skips_thread_and_changed_inbox_reads_new_only(self):
+        state = {}
+        with patch.object(boss, "client_for", return_value=self.client), \
+             patch.object(boss.c, "ensure_chat_receive", side_effect=self.receipt) as receive, \
+             patch.object(boss.delivery, "archive"):
+            boss._poll_live("a", {}, state)
+            self.client.thread.assert_not_called()
+            self.item.update({"lastMsgId": "m3", "lastTS": 3})
+            self.messages.append({"id": "m3", "sender": "hr", "text": "新消息", "time": "3"})
+            result = boss._poll_live("a", {}, state)
+            self.assertEqual(result["received"], 1)
+            self.assertEqual(self.client.thread.call_count, 1)
+            self.assertEqual(receive.call_args.args[3]["text"], "新消息")
 
     def test_poll_unknown_holds_account_and_does_not_redeliver_after_restart(self):
         state = {}

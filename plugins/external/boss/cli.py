@@ -118,6 +118,16 @@ def _send_live(account: str, config: dict[str, Any], args: dict[str, Any],
     return result
 
 
+def _inbox_signature(item: dict[str, Any]) -> str:
+    msg_id = _text(item.get("lastMsgId"), 160)
+    ts = item.get("lastTS")
+    if msg_id or (isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts):
+        return json.dumps([msg_id, ts if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0],
+                          ensure_ascii=False)
+    return json.dumps([_text(item.get("lastMsg")), _text(item.get("lastTime"), 80),
+                       _count(item.get("unreadCount"))], ensure_ascii=False)
+
+
 def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     own = _live_state(state, account)
     if own.get("pendingReceive"):
@@ -126,6 +136,7 @@ def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> d
     poll = config.get("poll") or {}
     baseline = not own.get("initialized")
     seen = own.setdefault("seen", [])
+    marks = own.setdefault("inboxMarks", {})
     received = observed = 0
     # 分页游标跨轮推进，大收件箱不会永远卡在第一页。
     page = own.get("page", 1)
@@ -135,17 +146,55 @@ def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> d
         if pair is None:
             raise ValueError("Boss inbox lacks stable conversation IDs")
         peer = _live_peer(pair)
+        signature = _inbox_signature(item)
+        previous = marks.get(peer) if isinstance(marks.get(peer), dict) else {}
+        replay = baseline and poll.get("replayUnread") is True and _count(item.get("unreadCount")) > 0
+        # 只在会话最新消息变化时打开会话，未变化的会话不产生额外页面请求。
+        if not baseline and previous.get("signature") == signature:
+            continue
+        marks[peer] = {"signature": signature, "lastMsgId": _text(item.get("lastMsgId"), 160)}
+        if baseline and not replay:
+            continue
         messages = client.thread(*pair)["messages"]
-        incoming = [m for m in messages if m.get("sender") == "hr"]
-        replay_ids = {m["id"] for m in incoming[-_count(item.get("unreadCount")):]} if item.get("unreadCount") else set()
-        for message in messages:
+        allowed = None
+        if replay:
+            incoming = [m for m in messages if m.get("sender") == "hr"]
+            unread = _count(item.get("unreadCount"))
+            replay_ids = {m["id"] for m in incoming[-unread:]} if unread else set()
+            window = messages
+            allowed = lambda m: m.get("sender") == "hr" and m.get("id") in replay_ids
+        else:
+            boundary = _text(previous.get("lastMsgId"), 160)
+            window = None
+            if boundary:
+                for index, message in enumerate(messages):
+                    if message.get("id") == boundary:
+                        window = messages[index + 1:]
+                        break
+            if window is None:
+                # 旧消息已滚出页面时，退回到未读数或最新一条，避免把窗口里的历史消息当作新消息。
+                unread = _count(item.get("unreadCount"))
+                last_id = _text(item.get("lastMsgId"), 160)
+                if unread:
+                    incoming = [m for m in messages if m.get("sender") == "hr"]
+                    replay_ids = {m["id"] for m in incoming[-unread:]}
+                    window = messages
+                    allowed = lambda m: m.get("sender") == "hr" and m.get("id") in replay_ids
+                elif last_id and messages and messages[-1].get("id") == last_id:
+                    window = messages[-1:]
+                    allowed = lambda m: m.get("sender") == "hr"
+                else:
+                    window = []
+            if allowed is None:
+                allowed = lambda m: m.get("sender") == "hr"
+        for message in window:
             if not isinstance(message.get("id"), str) or not message["id"]:
                 raise ValueError("Boss message lacks stable ID; refusing unsafe deduplication")
             event = hashlib.sha256((peer + "\0" + message["id"]).encode()).hexdigest()
             if event in seen:
                 continue
             observed += 1
-            if message.get("sender") != "hr" or (baseline and not (poll.get("replayUnread") is True and message["id"] in replay_ids)):
+            if not allowed(message):
                 seen.append(event)
                 continue
             raw = {**message, "bossId": pair[0], "jobId": pair[1], "target": peer,

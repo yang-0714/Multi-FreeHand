@@ -197,6 +197,41 @@ class BossBrowserTests(unittest.TestCase):
               const parent=item.parentElement;item.remove();setTimeout(()=>parent.append(item),250);""")
         self.assertEqual(self.client.thread("b2", "j2")["messages"][0]["id"], "m1")
 
+    def test_vue_identity_on_ancestor_wrapper_and_selected_list_item(self):
+        self.login()
+        with self.client.session() as tab:
+            tab.evaluate("""(() => {
+              const root=document.querySelector('.chat-conversation');
+              delete root.dataset.bossId; delete root.dataset.jobId;
+              root.__vue__={$props:{}, $data:{}, selectedFriend$:{}};
+              const entries=[...document.querySelectorAll('.friend-content')].map(el => ({
+                el, boss: el.dataset.bossId, job: el.dataset.jobId}));
+              for (const {el} of entries) { delete el.dataset.bossId; delete el.dataset.jobId; el.onclick=null; }
+              for (const {el, boss, job} of entries) {
+                const warp=document.createElement('div');
+                warp.className='friend-content-warp';
+                el.parentNode.insertBefore(warp, el); warp.append(el);
+                const source={encryptBossId:boss, encryptJobId:job};
+                warp.__vue__={$props:{source, selected:''}};
+                warp.addEventListener('click', () => {
+                  for (const other of document.querySelectorAll('.user-list .friend-content-warp')) {
+                    if (other.__vue__) other.__vue__.$props.selected='';
+                  }
+                  warp.__vue__.$props.selected = boss;
+                  for (const key of Object.keys(root.__vue__.selectedFriend$)) delete root.__vue__.selectedFriend$[key];
+                  Object.assign(root.__vue__.selectedFriend$, source);
+                  root.querySelector('ul').innerHTML=window.rows.map(m=>
+                    `<li class="message-item item-${m.sender==='me'?'myself':'friend'}"
+                     data-message-id="${m.id}" data-status="${m.status||''}"><span class="text">${m.text}</span>
+                     <span class="time">${m.time}</span></li>`).join('');
+                });
+              }
+            })()""")
+        items = self.client.inbox(1)["items"]
+        self.assertEqual([item["bossId"] for item in items], ["b1", "b2"])
+        self.assertEqual(self.client.thread("b2", "j2")["messages"][0]["id"], "m1")
+        self.assertEqual(self.client.send("b2", "j2", "明确回复")["messageId"], "server-1")
+
     def test_missing_message_ids_are_rejected_instead_of_hashed_from_text(self):
         self.login()
         self.client.thread("b1", "j1")

@@ -1,17 +1,26 @@
 // 页面适配独立于渠道协议。身份无法唯一核对时停止，不按姓名或列表下标猜测。
 const visible = el => !!el && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;
+function vueValues(el) {
+  const values = [];
+  // 当前列表把 Vue 实例挂在 .friend-content 的祖先节点（.friend-content-warp / li）上。
+  for (let node = el, level = 0; node && level < 3; node = node.parentElement, level++) {
+    values.push(node.dataset);
+    const vm = node.__vue__;
+    if (vm) values.push(vm.$props, vm.$data, vm.selectedFriend$, vm.selectedFriend);
+    const component = node.__vueParentComponent;
+    if (component) values.push(component.props, component.data, component.setupState);
+  }
+  return values;
+}
 function objects(el) {
-  const values = [el?.dataset, el?.__vue__?.$props, el?.__vue__?.$data,
-    el?.__vueParentComponent?.props, el?.__vueParentComponent?.data,
-    el?.__vueParentComponent?.setupState];
   const result = [], visited = new Set();
   function walk(value, depth) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || visited.has(value) || depth > 3) return;
     visited.add(value); result.push(value);
-    for (const key of ['friend', 'friendInfo', 'boss', 'bossInfo', 'jobInfo', 'item', 'data',
+    for (const key of ['friend', 'friendInfo', 'boss', 'bossInfo', 'jobInfo', 'item', 'data', 'source',
       'message', 'msg', 'currentFriend', 'currentChat', 'chatInfo', 'selectedFriend']) walk(value[key], depth + 1);
   }
-  values.forEach(v => walk(v, 0));
+  vueValues(el).forEach(v => walk(v, 0));
   return result;
 }
 function identity(el) {
@@ -28,12 +37,17 @@ function matches(el, boss, job) {
 }
 function conversation(boss, job) {
   const root = document.querySelector('.chat-conversation');
-  if (!root || !matches(root, boss, job)) {
-    // 部分版本把当前会话数据放在紧邻聊天根节点的 Vue 组件上。
-    const parent = root?.parentElement;
-    if (!root || !matches(parent, boss, job)) throw Error('无法核对当前会话 identity；页面版本可能发生变化');
+  if (root && (matches(root, boss, job) || matches(root.parentElement, boss, job))) return root;
+  if (root) {
+    // 当前页面把选中会话记录在左侧列表项的 Vue props（source + selected）上。
+    const selected = [...document.querySelectorAll('.user-list .friend-content-warp, .user-list .friend-content')]
+      .filter(el => {
+        const vm = el.__vue__ || el.closest('.friend-content-warp')?.__vue__;
+        return !!vm?.$props?.selected && matches(el, boss, job);
+      });
+    if (selected.length === 1) return root;
   }
-  return root;
+  throw Error('无法核对当前会话 identity；页面版本可能发生变化');
 }
 function rows(root) {
   return Array.from(root.querySelectorAll('.message-item, li.item-friend, li.item-myself, li.item-system'))

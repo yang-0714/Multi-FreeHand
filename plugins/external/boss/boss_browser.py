@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -45,6 +46,32 @@ def find_chrome(config: dict[str, Any]) -> str:
         if isinstance(path, str) and os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     raise ValueError("未找到 Chrome/Chromium；请安装浏览器或设置账号 browserPath")
+
+
+DESKTOP_USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                      "Chrome/{major}.0.0.0 Safari/537.36")
+
+
+def _chrome_version(binary: str) -> str:
+    try:
+        output = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "121.0.6167.85"
+    match = re.search(r"\d+(?:\.\d+){3}", output)
+    return match.group(0) if match else "121.0.6167.85"
+
+
+def _user_agent_metadata(version: str) -> dict[str, Any]:
+    major = version.split(".", 1)[0]
+    return {
+        "brands": [{"brand": "Google Chrome", "version": major}, {"brand": "Chromium", "version": major},
+                   {"brand": "Not A(Brand", "version": "99"}],
+        "fullVersionList": [{"brand": "Google Chrome", "version": version},
+                            {"brand": "Chromium", "version": version},
+                            {"brand": "Not A(Brand", "version": "99.0.0.0"}],
+        "fullVersion": version, "platform": "Linux", "platformVersion": "", "architecture": "x86",
+        "model": "", "mobile": False, "bitness": "64", "wow64": False,
+    }
 
 
 def _local_json(port: int, path: str) -> Any:
@@ -119,6 +146,8 @@ class BossClient:
         self.directory.chmod(0o700)
         self.profile = self.directory / "profile"
         self.login_file = self.directory / "login.json"
+        self._user_agent = ""
+        self._user_agent_metadata: dict[str, Any] = {}
         timeout = config.get("timeoutMs", 12000)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 500 <= timeout <= 30000:
             raise ValueError("timeoutMs must be between 500 and 30000")
@@ -136,15 +165,32 @@ class BossClient:
         except (OSError, ValueError, KeyError, IndexError):
             return None
 
+    def _agent(self) -> tuple[str, dict[str, Any]]:
+        if not self._user_agent:
+            version = _chrome_version(find_chrome(self.config))
+            self._user_agent = DESKTOP_USER_AGENT.format(major=version.split(".", 1)[0])
+            self._user_agent_metadata = _user_agent_metadata(version)
+        return self._user_agent, self._user_agent_metadata
+
+    def _emulate(self, tab: Tab) -> None:
+        user_agent, metadata = self._agent()
+        tab.call("Emulation.setUserAgentOverride", {
+            "userAgent": user_agent, "acceptLanguage": "zh-CN,zh", "platform": "Linux x86_64",
+            "userAgentMetadata": metadata,
+        })
+
     def _launch(self) -> tuple[int, str]:
         existing = self._runtime()
         if existing:
             return existing
         self.profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # 普通桌面 Chrome 指纹；HeadlessChrome UA 与 navigator.webdriver 会触发 Boss 风控（code 36）。
         command = [find_chrome(self.config), "--remote-debugging-address=127.0.0.1",
                    "--remote-debugging-port=0", f"--user-data-dir={self.profile}",
                    "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-                   "--disable-sync", "--disable-extensions", "--window-size=1200,900"]
+                   "--disable-sync", "--disable-extensions", "--window-size=1200,900",
+                   "--disable-blink-features=AutomationControlled", "--lang=zh-CN", "--accept-lang=zh-CN,zh",
+                   f"--user-agent={self._agent()[0]}"]
         if self.config.get("headless", True):
             command.append("--headless=new")
         command.append("about:blank")
@@ -194,6 +240,7 @@ class BossClient:
                 raise ValueError("独立浏览器页面数量异常；请 browser-close 后重试")
             tab = Tab(pages[0]["webSocketDebuggerUrl"], self.timeout)
             try:
+                self._emulate(tab)
                 yield tab
             finally:
                 tab.close()
@@ -236,7 +283,11 @@ class BossClient:
           } finally {clearTimeout(timer);}
         })()""" % (int(self.timeout * 800), page))
         if not isinstance(result, dict) or result.get("code") != 0:
-            raise c.HttpError("Boss 拒绝会话列表请求；请检查登录/平台验证", rejected=True)
+            detail = ""
+            if isinstance(result, dict) and result.get("code") is not None:
+                message = str(result.get("message") or result.get("msg") or "").strip()[:120]
+                detail = f"（code={result.get('code')}" + (f"：{message}" if message else "") + "）"
+            raise c.HttpError("Boss 拒绝会话列表请求" + detail + "；请检查登录/平台验证", rejected=True)
         data = result.get("zpData") or {}
         rows = data.get("result")
         if not isinstance(rows, list):
@@ -255,9 +306,13 @@ class BossClient:
                 unread = max(0, int(unread))
             except (TypeError, ValueError, OverflowError):
                 unread = 0
+            last_ts = raw.get("lastTS")
             items.append({"bossId": boss, "jobId": job, "bossName": raw.get("name") or raw.get("bossName") or "",
                           "bossTitle": raw.get("title") or "", "company": raw.get("brandName") or "",
-                          "lastMsg": raw.get("lastMsg") or "", "lastTime": raw.get("lastTime") or "",
+                          "lastMsg": raw.get("lastMsg") or raw.get("lastText") or "",
+                          "lastTime": raw.get("lastTime") or "",
+                          "lastMsgId": str(raw.get("lastMsgId")) if raw.get("lastMsgId") is not None else "",
+                          "lastTS": last_ts if isinstance(last_ts, (int, float)) and not isinstance(last_ts, bool) else 0,
                           "unreadCount": unread})
         has_more = data.get("hasMore", data.get("hasNext"))
         return {"items": items, "hasMore": bool(rows) if has_more is None else bool(has_more), "page": page}

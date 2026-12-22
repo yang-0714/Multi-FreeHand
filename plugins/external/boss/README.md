@@ -10,7 +10,8 @@ Web 从 `plugin.json` 读取 `channel.login = "qr"` 和账号信息，**无需 B
    不依赖 dsh、Playwright，也不读取用户日常浏览器资料。
 2. 在 Web 插件页添加 Boss 账号，扫码登录，完成手机确认，再点连接测试绑定 Chat。
 3. 登录后标准 supervisor 自动发现账号并启动 Worker。默认每 60 秒轮询；
-   首轮完整扫描建立基线，不推送历史消息。`poll.replayUnread: true` 可接收首次扫描中的未读消息。
+   首轮只记录各会话最新消息位置作为基线，不打开历史会话、不推送历史消息；后续仅在会话最新消息变化时打开该会话读取新消息。
+   `poll.replayUnread: true` 可接收首次扫描中的未读消息。
 
 示例配置：
 
@@ -29,7 +30,9 @@ Web 从 `plugin.json` 读取 `channel.login = "qr"` 和账号信息，**无需 B
 
 Linux 自动查找 `google-chrome`、`chromium`、`chromium-browser`；macOS 支持标准
 Chrome/Chromium 安装位置。其他安装位置配置 `browserPath`。浏览器须以支持其沙箱的普通用户运行。
-无显示器服务器使用默认 `headless: true`。平台要求人工验证时，在有桌面环境的机器将
+无显示器服务器使用默认 `headless: true`。浏览器以普通桌面 Chrome 指纹启动（覆盖
+HeadlessChrome UA 与自动化标记），仍可能触发平台风控；接口返回 `code=36`（账户异常行为）
+时先暂停自动轮询。平台要求人工验证时，在有桌面环境的机器将
 `headless` 设为 `false`，运行 `browser-close` 后重开扫码登录，手动完成该账号浏览器中的验证。
 插件不会绕过验证码。
 
