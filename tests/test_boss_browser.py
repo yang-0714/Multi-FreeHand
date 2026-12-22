@@ -197,6 +197,12 @@ class BossBrowserTests(unittest.TestCase):
               const parent=item.parentElement;item.remove();setTimeout(()=>parent.append(item),250);""")
         self.assertEqual(self.client.thread("b2", "j2")["messages"][0]["id"], "m1")
 
+    def test_security_verification_redirect_is_reported(self):
+        self.login()
+        with patch.object(self.browser, "CHAT_PATH", "/web/passport/zp/verify.html?code=36"):
+            with self.assertRaisesRegex(Exception, "安全验证"):
+                self.client.inbox(1)
+
     def test_vue_identity_on_ancestor_wrapper_and_selected_list_item(self):
         self.login()
         with self.client.session() as tab:

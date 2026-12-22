@@ -8,9 +8,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -48,10 +50,6 @@ def find_chrome(config: dict[str, Any]) -> str:
     raise ValueError("未找到 Chrome/Chromium；请安装浏览器或设置账号 browserPath")
 
 
-DESKTOP_USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/{major}.0.0.0 Safari/537.36")
-
-
 def _chrome_version(binary: str) -> str:
     try:
         output = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5).stdout
@@ -61,17 +59,35 @@ def _chrome_version(binary: str) -> str:
     return match.group(0) if match else "121.0.6167.85"
 
 
-def _user_agent_metadata(version: str) -> dict[str, Any]:
+def _browser_identity(version: str) -> tuple[str, str, dict[str, Any]]:
+    """普通桌面 Chrome 的 UA / navigator.platform / Client Hints，避免 HeadlessChrome 与自动化标记。"""
     major = version.split(".", 1)[0]
-    return {
+    if sys.platform == "darwin":
+        user_agent = (f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+                      f"Chrome/{major}.0.0.0 Safari/537.36")
+        platform_name = "MacIntel"
+        platform_value = "macOS"
+        architecture = "arm" if platform.machine() == "arm64" else "x86"
+        platform_version = ".".join((platform.mac_ver()[0] or "14.0").split(".")[:3]) or "14.0.0"
+    elif os.name == "nt":
+        user_agent = (f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                      f"Chrome/{major}.0.0.0 Safari/537.36")
+        platform_name, platform_value, architecture, platform_version = "Win32", "Windows", "x86", "10.0.0"
+    else:
+        user_agent = (f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                      f"Chrome/{major}.0.0.0 Safari/537.36")
+        platform_name, platform_value, architecture = "Linux x86_64", "Linux", "x86"
+        platform_version = platform.release().split("-", 1)[0] or "6.8.0"
+    metadata = {
         "brands": [{"brand": "Google Chrome", "version": major}, {"brand": "Chromium", "version": major},
                    {"brand": "Not A(Brand", "version": "99"}],
         "fullVersionList": [{"brand": "Google Chrome", "version": version},
                             {"brand": "Chromium", "version": version},
                             {"brand": "Not A(Brand", "version": "99.0.0.0"}],
-        "fullVersion": version, "platform": "Linux", "platformVersion": "", "architecture": "x86",
-        "model": "", "mobile": False, "bitness": "64", "wow64": False,
+        "fullVersion": version, "platform": platform_value, "platformVersion": platform_version,
+        "architecture": architecture, "model": "", "mobile": False, "bitness": "64", "wow64": False,
     }
+    return user_agent, platform_name, metadata
 
 
 def _local_json(port: int, path: str) -> Any:
@@ -130,7 +146,15 @@ class Tab:
         origin = urllib.parse.urlsplit(url)
         # 避免旧页面 readyState 已 complete 时过早继续执行。
         expected = json.dumps(origin.scheme + "://" + origin.netloc + origin.path)
-        self.wait(f"location.href.startsWith({expected}) && document.readyState === 'complete'")
+        deadline = time.monotonic() + self.timeout
+        while time.monotonic() < deadline:
+            href = str(self.evaluate("location.href") or "")
+            if "/web/passport/zp/verify" in href:
+                raise c.HttpError("Boss 要求完成安全验证；请在账号浏览器完成验证后重试", rejected=True)
+            if self.evaluate(f"location.href.startsWith({expected}) && document.readyState === 'complete'"):
+                return
+            time.sleep(0.1)
+        raise TimeoutError("Boss 页面加载超时；请检查登录或页面验证")
 
     def close(self) -> None:
         self.socket.close()
@@ -147,6 +171,7 @@ class BossClient:
         self.profile = self.directory / "profile"
         self.login_file = self.directory / "login.json"
         self._user_agent = ""
+        self._platform_name = ""
         self._user_agent_metadata: dict[str, Any] = {}
         timeout = config.get("timeoutMs", 12000)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 500 <= timeout <= 30000:
@@ -165,17 +190,16 @@ class BossClient:
         except (OSError, ValueError, KeyError, IndexError):
             return None
 
-    def _agent(self) -> tuple[str, dict[str, Any]]:
+    def _agent(self) -> tuple[str, str, dict[str, Any]]:
         if not self._user_agent:
-            version = _chrome_version(find_chrome(self.config))
-            self._user_agent = DESKTOP_USER_AGENT.format(major=version.split(".", 1)[0])
-            self._user_agent_metadata = _user_agent_metadata(version)
-        return self._user_agent, self._user_agent_metadata
+            self._user_agent, self._platform_name, self._user_agent_metadata = _browser_identity(
+                _chrome_version(find_chrome(self.config)))
+        return self._user_agent, self._platform_name, self._user_agent_metadata
 
     def _emulate(self, tab: Tab) -> None:
-        user_agent, metadata = self._agent()
+        user_agent, platform_name, metadata = self._agent()
         tab.call("Emulation.setUserAgentOverride", {
-            "userAgent": user_agent, "acceptLanguage": "zh-CN,zh", "platform": "Linux x86_64",
+            "userAgent": user_agent, "acceptLanguage": "zh-CN,zh", "platform": platform_name,
             "userAgentMetadata": metadata,
         })
 
@@ -250,6 +274,8 @@ class BossClient:
         return next((x["value"] for x in cookies if x["name"] == "wt2" and x.get("value")), "")
 
     def _guard(self, tab: Tab) -> None:
+        if "/web/passport/zp/verify" in str(tab.evaluate("location.href") or ""):
+            raise c.HttpError("Boss 要求完成安全验证；请在账号浏览器完成验证后重试", rejected=True)
         if not self._cookie(tab):
             raise c.HttpError("Boss 登录态已失效，请重新扫码登录", rejected=True)
         problem = tab.evaluate("""(() => {
@@ -283,11 +309,14 @@ class BossClient:
           } finally {clearTimeout(timer);}
         })()""" % (int(self.timeout * 800), page))
         if not isinstance(result, dict) or result.get("code") != 0:
-            detail = ""
+            detail, hint = "", "请检查登录/平台验证"
             if isinstance(result, dict) and result.get("code") is not None:
+                code = result.get("code")
                 message = str(result.get("message") or result.get("msg") or "").strip()[:120]
-                detail = f"（code={result.get('code')}" + (f"：{message}" if message else "") + "）"
-            raise c.HttpError("Boss 拒绝会话列表请求" + detail + "；请检查登录/平台验证", rejected=True)
+                detail = f"（code={code}" + (f"：{message}" if message else "") + "）"
+                if code == 36:
+                    hint = "请在账号浏览器完成 Boss 安全验证后重试"
+            raise c.HttpError("Boss 拒绝会话列表请求" + detail + "；" + hint, rejected=True)
         data = result.get("zpData") or {}
         rows = data.get("result")
         if not isinstance(rows, list):
