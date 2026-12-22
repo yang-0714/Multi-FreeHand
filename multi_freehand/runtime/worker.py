@@ -432,6 +432,9 @@ class Worker:
     def _tool_merge(self, args: dict[str, Any], k: int) -> str:
         if self.record.get("kind") != "chat":
             return "merge: only Chat agents can call merge; nothing was archived or marked for archive"
+        description = args.get("description")
+        if not isinstance(description, str) or not description.strip():
+            return "merge: description is required and must be a non-empty string; nothing was archived or marked for archive"
         return json.dumps(self.router.merge_task(self.address, args["task_id"]), ensure_ascii=False)
 
     def _tool_fork(self, args: dict[str, Any], k: int) -> str:

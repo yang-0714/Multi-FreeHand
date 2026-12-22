@@ -2020,7 +2020,7 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_text(calltrace.trace_dir(session) / "requests.jsonl", "")
         def request_merge(agent):
             self.assertIn("merge", {tool["name"] for tool in agent.tools})
-            return tool_step("merge", {"task_id": task["id"]})
+            return tool_step("merge", {"task_id": task["id"], "description": "Archive the completed task."})
         push_script(chat["id"], request_merge, text_step("archived"))
         self.router.enqueue_agent(chat["id"], {"source": "user", "message": {"text": "archive"}})
         self.assertTrue(self.router.worker_for(chat["id"]).wait_idle(10))
@@ -2049,6 +2049,21 @@ class MultiFreehandTests(unittest.TestCase):
         specs = {spec["name"]: spec for spec in schemas["chat"]}
         self.assertIn("merge", specs)
         self.assertIn("fork", specs)
+        merge_spec = specs["merge"]
+        merge_props = merge_spec["parameters"]["properties"]
+        self.assertEqual(merge_spec["parameters"]["required"], ["task_id", "description"])
+        self.assertEqual(
+            merge_props["description"]["description"],
+            "Required: a clear, concise description of why this task is being merged",
+        )
+        self.assertIn("description", runtime_agent.invalid_arguments("merge", {"task_id": "task-1"}) or "")
+        self.assertIn(
+            "description",
+            runtime_agent.invalid_arguments("merge", {"task_id": "task-1", "description": "  "}) or "",
+        )
+        self.assertIsNone(
+            runtime_agent.invalid_arguments("merge", {"task_id": "task-1", "description": "Done."})
+        )
         spec = specs["fork"]
         props = spec["parameters"]["properties"]
         self.assertEqual(spec["parameters"]["required"], ["steps_back", "title", "description"])
@@ -2077,13 +2092,7 @@ class MultiFreehandTests(unittest.TestCase):
         ):
             self.assertIn(needle, steps_back_desc)
         task_desc = props["description"]["description"]
-        for needle in (
-            "created but not started",
-            "finds and loads relevant shared skills itself",
-            "include every fact it needs to know here",
-            "message tool afterwards",
-        ):
-            self.assertIn(needle, task_desc)
+        self.assertEqual(task_desc, "Required: a clear, concise description of what this task does")
         self.assertIn("steps_back", runtime_agent.invalid_arguments("fork", {}) or "")
         for bad in (0, -1, True, "1", None):
             self.assertIn(
@@ -2129,7 +2138,7 @@ class MultiFreehandTests(unittest.TestCase):
             schemas["task"] = agent.tools
             return multi_tool_step(
                 ("fork", {"steps_back": 1, "title": "Nested fork", "description": "nested"}),
-                ("merge", {"task_id": task["id"]}),
+                ("merge", {"task_id": task["id"], "description": "Archive after review."}),
             )
 
         seen = []

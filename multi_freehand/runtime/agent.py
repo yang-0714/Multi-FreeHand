@@ -275,20 +275,7 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
     params = specs[0]["parameters"]
     params["properties"]["description"] = {
         "type": "string",
-        "description": (
-            "Required: a clear, concise description of what this command does, in active voice and in the "
-            "person's language. Never use words like 'complex' or 'risk'; just describe what it does. "
-            "Use plain words, not internal reasoning. Do not echo the command's text, flags or file paths: "
-            "the person often reads this description without seeing the command. "
-            "For simple commands (git, npm, standard CLI tools), keep it brief (about 5–10 English words, "
-            "or similarly concise in the person's language): "
-            "ls → 'List files in current directory'; git status → 'Show working tree status'; "
-            "npm install → 'Install package dependencies'. "
-            "For commands harder to parse at a glance (pipes, obscure flags, etc.), add enough context to "
-            "clarify what they do: find . -name '*.tmp' -delete → 'Find and delete temporary files recursively'; "
-            "git reset --hard origin/main → 'Discard all local changes and match remote main'; "
-            "curl -s url | jq '.data[]' → 'Fetch JSON from URL and extract data array elements'."
-        ),
+        "description": "Required: a clear, concise description of what this command does",
     }
     params["required"].append("description")
     return specs
@@ -413,8 +400,12 @@ def merge_tool_spec() -> dict[str, Any]:
             "the grace period; do not wait or call merge again for that Task."
         ),
         "parameters": {"type": "object", "properties": {
-            "task_id": {"type": "string", "description": "ID of a completed Task belonging to this Chat."}
-        }, "required": ["task_id"], "additionalProperties": False},
+            "task_id": {"type": "string", "description": "ID of a completed Task belonging to this Chat."},
+            "description": {
+                "type": "string",
+                "description": "Required: a clear, concise description of why this task is being merged",
+            },
+        }, "required": ["task_id", "description"], "additionalProperties": False},
     }
 
 
@@ -452,11 +443,7 @@ def fork_tool_spec() -> dict[str, Any]:
                 },
                 "description": {
                     "type": "string",
-                    "description": (
-                        "Task description. The Task is created but not started and finds and loads relevant "
-                        "shared skills itself, so include every fact it needs to know here; send it the "
-                        "subtask with the message tool afterwards."
-                    ),
+                    "description": "Required: a clear, concise description of what this task does",
                 },
             },
             "required": ["steps_back", "title", "description"],
@@ -542,6 +529,10 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
             value = args.get(field)
             if not isinstance(value, str) or not value.strip():
                 return f"fork: {field} is required and must be a non-empty string; nothing was created"
+    if name == "merge":
+        description = args.get("description")
+        if not isinstance(description, str) or not description.strip():
+            return "merge: description is required and must be a non-empty string; nothing was archived or marked for archive"
     if name == "message":
         description = args.get("description")
         if not isinstance(description, str) or not description.strip():
