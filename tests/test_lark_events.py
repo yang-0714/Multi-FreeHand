@@ -117,6 +117,68 @@ class LarkEventTests(unittest.TestCase):
                 receive.reset_mock()
             info.assert_called_once()
 
+    def test_cli_consume_resolves_native_mentions_when_event_omits_them(self):
+        mentions = [{'id': 'ou_bot', 'id_type': 'open_id', 'key': '@_user_1', 'name': 'Union'}]
+        config = {'baseURL': 'https://example'}
+        with patch.object(lark, 'resolve_message_mentions', return_value=mentions) as lookup, \
+             patch.object(lark, 'bot_open_id', return_value='ou_bot'), \
+             patch.object(lark.c, 'receive_raw_event', return_value={'delivered': 'agent'}) as receive:
+            result = lark.deliver_event('unused', config, lark.MESSAGE_EVENT, self.flat(), {})
+        self.assertEqual(result, {'delivered': 'agent'})
+        lookup.assert_called_once_with('unused', config, 'om_test')
+        self.assertEqual(
+            receive.call_args.kwargs,
+            {'sender': 'ou_test', 'scope': 'p2p', 'delivery': 'steer'},
+        )
+
+    def test_cli_consume_only_steers_when_native_mentions_include_bot(self):
+        for mentions in ([], [{'id': 'ou_other', 'id_type': 'open_id', 'name': 'Union'}]):
+            raw = dict(self.flat(), chat_type='group')
+            with patch.object(lark, 'resolve_message_mentions', return_value=mentions), \
+                 patch.object(lark, 'bot_open_id', return_value='ou_bot'), \
+                 patch.object(lark.c, 'receive_raw_event') as receive:
+                self.assertIsNone(lark.deliver_event('unused', {}, lark.MESSAGE_EVENT, raw, {}))
+            receive.assert_not_called()
+
+    def test_cli_consume_respects_explicit_empty_mentions(self):
+        raw = dict(self.flat(), chat_type='group', mentions=[])
+        with patch.object(lark, 'resolve_message_mentions') as lookup, \
+             patch.object(lark.c, 'receive_raw_event') as receive:
+            self.assertIsNone(lark.deliver_event('unused', {}, lark.MESSAGE_EVENT, raw, {}))
+        lookup.assert_not_called()
+        receive.assert_not_called()
+
+    def test_cli_consume_mention_lookup_failure_falls_back_without_steer(self):
+        raw = dict(self.flat(), chat_type='group')
+        with patch.object(lark, 'resolve_message_mentions', side_effect=RuntimeError('api down')), \
+             patch.object(lark.c, 'receive_raw_event') as receive, \
+             patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            self.assertIsNone(lark.deliver_event('unused', {}, lark.MESSAGE_EVENT, raw, {}))
+        receive.assert_not_called()
+        self.assertIn('lark mention lookup failed for om_test', stderr.getvalue())
+
+    def test_resolve_message_mentions_reads_native_api_payload(self):
+        payload = {
+            'code': 0,
+            'data': {'items': [{'mentions': [{'id': 'ou_bot', 'id_type': 'open_id'}, 'ignored']}]},
+        }
+        config = {'baseURL': 'https://example'}
+        with patch.object(lark, '_credential', return_value={'appId': 'app', 'appSecret': 'sec'}) as cred, \
+             patch.object(lark, 'lark_api', return_value=payload) as api:
+            self.assertEqual(
+                lark.resolve_message_mentions('default', config, 'om_1'),
+                [{'id': 'ou_bot', 'id_type': 'open_id'}],
+            )
+        cred.assert_called_once_with('default')
+        api.assert_called_once_with(config, {'appId': 'app', 'appSecret': 'sec'}, '/im/v1/messages/om_1')
+
+    def test_resolve_message_mentions_rejects_missing_payload(self):
+        for payload in ({'code': 1, 'msg': 'denied'}, {'code': 0, 'data': {'items': []}}):
+            with patch.object(lark, '_credential', return_value={}), \
+                 patch.object(lark, 'lark_api', return_value=payload):
+                with self.assertRaises(ValueError):
+                    lark.resolve_message_mentions('default', {}, 'om_1')
+
     def test_receive_keeps_native_protocol_not_cli_fallback(self):
         raw = self.native(); state = {}
         with patch.object(lark.c, 'account_of', return_value=('default', {})), \
@@ -211,6 +273,7 @@ class LarkEventTests(unittest.TestCase):
                      patch.object(lark.c, 'load_state', return_value=state), \
                      patch.object(lark, 'resolve_message_chat', return_value='oc_reaction') as resolve, \
                      patch.object(lark, 'resolve_chat_scope', return_value='p2p') as resolve_scope, \
+                     patch.object(lark, 'resolve_message_mentions', return_value=[]) as resolve_mentions, \
                      patch.object(lark.c, 'receive_raw_event', return_value={'delivered': 'agent'}) as receive, \
                      patch.object(lark.c, 'save_state') as save:
                     lark.listen_events('default', config)
@@ -218,6 +281,7 @@ class LarkEventTests(unittest.TestCase):
                     self.assertEqual(resolve.call_args.args[0], 'default')
                     self.assertEqual(resolve.call_args.args[2], 'om_target')
                     self.assertEqual(resolve_scope.call_args.args, ('default', config, 'oc_reaction'))
+                    self.assertEqual(resolve_mentions.call_args.args, ('default', config, 'om_test'))
                     self.assertEqual(receive.call_count, 2)
                     standard = [c for c in receive.call_args_list if c.args[2] == 'om_test']
                     self.assertEqual(len(standard), 1)

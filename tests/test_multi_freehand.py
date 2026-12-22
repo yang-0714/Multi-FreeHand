@@ -709,7 +709,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("## Plugins", system)
         self.assertNotIn("multi-freehand plugin persona --help", system)
         self.assertIn(
-            "Shared editable files live in `agents/shared/`: `current.md` is shared short-term state; "
+            "Shared editable files live in `agents/shared/`: "
             "`memory/` holds shared long-term notes; use bash to read and write them as needed.",
             system,
         )
@@ -2611,6 +2611,99 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual([result.get("ok") if result else None for result in results], [True, True, None])
         self.assertIn("exceeds", fork_events[2]["result"])
         self.assertIn("nothing was created", fork_events[2]["result"])
+
+    # ---- task failure notes ------------------------------------------------------------------------------------------ #
+    def test_model_call_failure_queues_failure_note_to_delegator_chat(self) -> None:
+        alice = self.create_chat("local", "alice")
+        source = f"agent:{alice['id']}"
+        task = self.create_task(title="Billing audit", description="Audit invoices.", actor=source)
+        seen: list[str] = []
+
+        def fail_task(agent):
+            error = runtime_agent.ModelError(503, '{"error": {"message": "overloaded"}}')
+            error.retried_s = 30
+            raise error
+
+        push_script(task["id"], fail_task)
+        push_script(alice["id"], capture_step(seen, "noted"))
+        self.router.send(
+            {
+                "source": source,
+                "target": f"agent:{task['id']}",
+                "message": {"text": "Start the audit."},
+                "description": "start task",
+            }
+        )
+        self.wait(task["id"])
+        self.wait(alice["id"])
+        self.assertEqual(len(seen), 1)
+        self.assertIn(f"Task {task['id']}", seen[0])
+        self.assertIn("Billing audit", seen[0])
+        self.assertIn("status=error", seen[0])
+        self.assertIn("still after retrying for 30s", seen[0])
+        self.assertIn("overloaded", seen[0])
+        transcript = cfg.transcript_path(self.home, alice["id"]).read_text(encoding="utf-8")
+        self.assertNotIn("[harness] Task", transcript)
+        task_events = events_of(self.home, task["id"])
+        self.assertTrue(any(
+            event.get("kind") == "turn_end" and event.get("status") == "error"
+            for event in task_events
+        ))
+
+    def test_max_turns_stopped_task_queues_failure_note(self) -> None:
+        bob = self.create_chat("local", "bob")
+        source = f"agent:{bob['id']}"
+        task = self.create_task(title="Stopped task", description="Stop.", actor=source)
+        seen: list[str] = []
+        session_root = cfg.session_dir(self.home, task["id"])
+        cfg.ensure_session_config(self.home, session_root, task["id"])
+        config_path = session_root / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["max_turns"] = 1
+        cfg.write_json(config_path, config)
+        push_script(task["id"], tool_step("bash", {"command": "true"}))
+        push_script(bob["id"], capture_step(seen, "noted"))
+        self.router.send(
+            {
+                "source": source,
+                "target": f"agent:{task['id']}",
+                "message": {"text": "Run one step."},
+                "description": "start task",
+            }
+        )
+        self.wait(task["id"])
+        self.wait(bob["id"])
+        self.assertEqual(len(seen), 1)
+        self.assertIn(f"Task {task['id']}", seen[0])
+        self.assertIn("Stopped task", seen[0])
+        self.assertIn("status=stopped_max_turns", seen[0])
+        self.assertIn("max_turns=1 reached", seen[0])
+        self.assertTrue(any(
+            event.get("kind") == "turn_end" and event.get("status") == "stopped_max_turns"
+            for event in events_of(self.home, task["id"])
+        ))
+
+    def test_completed_task_does_not_queue_failure_note(self) -> None:
+        carol = self.create_chat("local", "carol")
+        source = f"agent:{carol['id']}"
+        task = self.create_task(title="Done task", description="Finish.", actor=source)
+        self.assertTrue(self.router.worker_for(carol["id"]).wait_idle(1.0))
+        push_script(task["id"], text_step("finished"))
+        self.router.send(
+            {
+                "source": source,
+                "target": f"agent:{task['id']}",
+                "message": {"text": "Run the task."},
+                "description": "start task",
+            }
+        )
+        self.wait(task["id"])
+        self.wait(carol["id"])
+        self.assertEqual(events_of(self.home, carol["id"]), [])
+        self.assertTrue(any(
+            event.get("kind") == "turn_end" and event.get("status") == "replied"
+            for event in events_of(self.home, task["id"])
+        ))
 
     # ---- attachment / expect ------------------------------------------------------------------------------------------ #
     def test_message_tool_expect_gate_and_attachment_cleanup(self) -> None:

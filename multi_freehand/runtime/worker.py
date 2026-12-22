@@ -81,6 +81,35 @@ class Worker:
             self._pending_notes = []
             return notes
 
+    def _task_failure_note(self, status: str, summary: str) -> str:
+        title = " ".join(str(self.record.get("title") or "").split())
+        label = f"Task {self.id}" + (f' "{title}"' if title else "")
+        detail = " ".join(str(summary or "").split())
+        if len(detail) > 1200:
+            detail = detail[:1197] + "..."
+        if detail and not detail.endswith((".", "!", "?")):
+            detail += "."
+        note = f"{label} ended with status={status}."
+        if detail:
+            note += f" {detail}"
+        return note + " Check the Task's result and logs before deciding next steps."
+
+    def _notify_task_failure(self, status: str, summary: str) -> None:
+        # Notify when a Task turn ends with a model-call error or reaches max_turns.
+        if self.record.get("kind") != "task" or status not in ("error", "stopped_max_turns"):
+            return
+        delegator = self.record.get("delegator") or self.record.get("created_by")
+        if not isinstance(delegator, str) or not delegator.startswith("agent:"):
+            return
+        chat_id = delegator[len("agent:"):]
+        chat = cfg.read_agent_record(self.home, chat_id)
+        if not chat or chat.get("kind") != "chat":
+            return
+        try:
+            self.router.worker_for(chat_id).queue_note(self._task_failure_note(status, summary))
+        except Exception as exc:  # noqa: BLE001
+            self._event("error", error=f"task failure note failed: {exc.__class__.__name__}: {exc}")
+
     def wait_idle(self, timeout: float | None = None) -> bool:
         deadline = None if timeout is None else time.monotonic() + timeout
         with self._cond:
@@ -271,6 +300,7 @@ class Worker:
                 raise
             self._after_turn(agent, status, summary)
             self._event("turn_end", turn=self._turn_id, status=status, summary=str(summary)[:2000])
+            self._notify_task_failure(status, summary)
         finally:
             self._agent = None
             try:

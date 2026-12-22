@@ -94,7 +94,7 @@ class SharedStateTests(unittest.TestCase):
     def test_system_prompt_uses_single_shared_paths_and_has_no_plugin_catalog(self):
         system = prompts.system_prompt(self.home)
         self.assertIn(
-            "Shared editable files live in `agents/shared/`: `current.md` is shared short-term state; "
+            "Shared editable files live in `agents/shared/`: "
             "`memory/` holds shared long-term notes; use bash to read and write them as needed.",
             system,
         )

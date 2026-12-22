@@ -14,7 +14,7 @@ Your home is `{home}`.
   - `transcript.json`: editable context, rewritten each turn; your edits are sent next, so keep it focused on current context.
   - `AGENT.md`: durable notes, reread each turn and appended to your turn prefix when non-empty; keep it concise, distill mature parts into skills, record lessons from blockers or user dissatisfaction, and never use it for logs or runtime state.
   - `skills/<skill-name>/SKILL.md`: reusable procedures, optional supporting files, name/description/author/contact front matter; read when useful, copy from shared `agents/*/skills/` or a plugin's `skills/` directory when worth retaining.
-- Shared editable files live in `agents/shared/`: `current.md` is shared short-term state; `memory/` holds shared long-term notes; use bash to read and write them as needed."""
+- Shared editable files live in `agents/shared/`: `memory/` holds shared long-term notes; use bash to read and write them as needed."""
 
 FIXED_PROMPT = """You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
 

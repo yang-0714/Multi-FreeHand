@@ -359,6 +359,39 @@ def bot_open_id(account: str, config: dict) -> str:
     return _bot_ids[key]
 
 
+def resolve_message_mentions(account: str, config: dict[str, Any], message_id: str) -> list[dict[str, Any]]:
+    payload = lark_api(config, _credential(account), f"/im/v1/messages/{message_id}")
+    if not isinstance(payload, dict) or payload.get("code") not in (None, 0):
+        detail = payload.get("msg") if isinstance(payload, dict) else payload
+        raise ValueError(f"lark API could not resolve message {message_id}: {detail}")
+    data = payload.get("data") if isinstance(payload, dict) else None
+    items = data.get("items") if isinstance(data, dict) else None
+    item = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
+    if not isinstance(item, dict):
+        raise ValueError(f"lark API returned no message for {message_id}")
+    mentions = item.get("mentions")
+    if not isinstance(mentions, list):
+        return []
+    return [mention for mention in mentions if isinstance(mention, dict)]
+
+
+def _with_message_mentions(
+    account: str, config: dict[str, Any], meta: dict[str, Any], message_id: str
+) -> dict[str, Any]:
+    if isinstance(meta.get("mentions"), list):
+        return meta
+    try:
+        mentions = resolve_message_mentions(account, config, message_id)
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"lark mention lookup failed for {message_id}: {exc.__class__.__name__}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
+        mentions = []
+    return {**meta, "mentions": mentions}
+
+
 def resolve_chat_scope(account: str, config: dict[str, Any], chat_id: str) -> str:
     info = lark_api(config, _credential(account), f"/im/v1/chats/{chat_id}")
     data = info.get("data") if isinstance(info, dict) else None
@@ -404,6 +437,7 @@ def deliver_event(
         meta = event_meta(raw)
         if not meta:
             return None
+        meta = _with_message_mentions(account, config, meta, meta["id"])
         return receive_message(account, config, meta, raw, state)
     if event_key == REACTION_EVENT:
         meta = reaction_event_meta(raw)
@@ -668,7 +702,8 @@ HELP_EXTRA = """Operation details:
     `im.message.reaction.created_v1`, prints one JSON inbox result per inbound message or reaction, and stops on
     SIGTERM. args: {"account?": "..."}.
     Message events accept only flat type=im.message.receive_v1 payloads with top-level message_id and chat_id;
-    metadata reads sender_id and chat_type.
+    metadata reads sender_id and chat_type; when the long-connection payload lacks structured mentions, the
+    native Feishu message API is read by message_id to resolve them.
     Reaction events accept only the V2 im.message.reaction.created_v1 envelope from user operators; the target
     chat and its p2p/group scope are resolved from the reacted message_id before delivery, then sender rules and
     the same default delivery rules as ordinary messages apply.

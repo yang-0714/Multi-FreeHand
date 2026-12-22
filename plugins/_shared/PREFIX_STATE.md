@@ -19,7 +19,7 @@ Task 前缀只保留 Task 角色和自己的 `AGENT.md`，不加载共享状态�
 
 框架对本轮实际载入前缀的文件逐个检查长度，包括 `agents/shared/current.md` 和自己的 `AGENT.md`。按去除首尾空白后的 Unicode 字符数计量，单文件超过 2,048 字符时，每个模型 step 前的 harness note 会列出所有超长文件的路径及字符数，提醒提炼成熟内容到 skills、删除过时或重复内容；正文不截断。长度检查复用本轮加载快照，不额外读取文件，中途修改在下一轮生效。缺失、空白、读取失败等未载入文件不触发长度提醒；Task 只检查自己的 `AGENT.md`。
 
-Chat 和 Task 共用系统提示词：其中包含固定的工作区说明（含 `agents/shared/current.md` 与 `agents/shared/memory/` 的位置），不随共享内容或插件启停变动；MCP 服务说明也只随 MCP 配置变化更新。
+Chat 和 Task 共用系统提示词：其中包含固定的工作区说明（含 `agents/shared/memory/` 的位置），不随共享内容或插件启停变动；MCP 服务说明也只随 MCP 配置变化更新。
 
 ## 初始化与编辑
 
