@@ -166,6 +166,26 @@ class BossLiveTests(unittest.TestCase):
         receive.assert_not_called()
         archive.assert_called_once()
 
+    def test_security_verification_pauses_polling_until_verify_succeeds(self):
+        state = {}
+        self.client.inbox.side_effect = boss.c.HttpError(
+            "Boss 拒绝会话列表请求（code=36：您的账户存在异常行为.）；请在账号浏览器完成 Boss 安全验证后重试",
+            rejected=True)
+        with patch.object(boss, "client_for", return_value=self.client):
+            first = boss._poll_live("a", {}, state)
+            self.assertTrue(first["paused"])
+            self.assertTrue(first["blocked"])
+            self.client.inbox.assert_called_once()
+            second = boss._poll_live("a", {}, state)
+            self.assertTrue(second["blocked"])
+            self.client.inbox.assert_called_once()
+            self.client.verify.return_value = {"ok": True, "name": "账号"}
+            self.assertTrue(boss.execute("verify", {}, state, self.ctx)["ok"])
+            self.client.inbox.side_effect = None
+            self.client.inbox.return_value = {"items": [self.item], "hasMore": False}
+            self.assertTrue(boss._poll_live("a", {}, state)["baseline"])
+        self.assertEqual(self.client.inbox.call_count, 2)
+
     def test_login_and_verify_use_standard_dynamic_channel_contract(self):
         manifest = json.loads((boss.PDIR / "plugin.json").read_text())
         self.assertEqual(manifest["channel"]["login"], "qr")

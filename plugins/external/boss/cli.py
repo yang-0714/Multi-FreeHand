@@ -130,6 +130,10 @@ def _inbox_signature(item: dict[str, Any]) -> str:
 
 def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     own = _live_state(state, account)
+    blocked = own.get("blocked") if isinstance(own.get("blocked"), dict) else None
+    if blocked:
+        return {"paused": True, "blocked": True, "received": 0, "observed": 0,
+                "reason": _text(blocked.get("reason"), 240)}
     if own.get("pendingReceive"):
         return {"paused": True, "received": 0, "reason": "Unconfirmed inbound receipt; inspect Chat then resume"}
     client = client_for(account, config)
@@ -140,7 +144,17 @@ def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> d
     received = observed = 0
     # 分页游标跨轮推进，大收件箱不会永远卡在第一页。
     page = own.get("page", 1)
-    inbox = client.inbox(page)
+    try:
+        inbox = client.inbox(page)
+    except c.HttpError as exc:
+        message = str(exc)
+        if exc.rejected and ("安全验证" in message or "code=36" in message or "拒绝会话列表请求" in message):
+            own["blocked"] = {"reason": _text(message, 240), "at": c.now_ms()}
+            _checkpoint(state)
+            return {"paused": True, "blocked": True, "received": 0, "observed": 0,
+                    "reason": own["blocked"]["reason"]}
+        raise
+    own.pop("blocked", None)
     for item in inbox["items"]:
         pair = _stable_key(item)
         if pair is None:
@@ -745,6 +759,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         if pending.get("id"):
             own.setdefault("seen", []).append(pending["id"])
         own.pop("pendingSend", None)
+        own.pop("blocked", None)
         state.get("syncDisabledAccounts", {}).pop(account, None)
         return {"resumed": True, "retried": False}
     client = client_for(account, config)
@@ -753,12 +768,15 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
     if op == "login-poll":
         return client.login_poll(args.get("key"))
     if op in ("verify", "whoami"):
-        return client.verify()
+        result = client.verify()
+        _live_state(state, account).pop("blocked", None)
+        return result
     if op == "inbox":
         page = args.get("page", 1)
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise ValueError("page must be a positive integer")
         result = client.inbox(page)
+        _live_state(state, account).pop("blocked", None)
         return {**result, "items": [{**item, "target": _live_peer(_stable_key(item))}
                                    for item in result["items"] if _stable_key(item)]}
     if op == "thread":

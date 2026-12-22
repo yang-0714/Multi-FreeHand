@@ -32,7 +32,8 @@ Linux 自动查找 `google-chrome`、`chromium`、`chromium-browser`；macOS 支
 Chrome/Chromium 安装位置。其他安装位置配置 `browserPath`。浏览器须以支持其沙箱的普通用户运行。
 无显示器服务器使用默认 `headless: true`。浏览器以普通桌面 Chrome 指纹启动（覆盖
 HeadlessChrome UA 与自动化标记），仍可能触发平台风控；接口返回 `code=36`（账户异常行为）
-时先暂停自动轮询。平台要求人工验证时，在有桌面环境的机器将
+或安全验证页时自动暂停该账号轮询，完成人工验证并成功执行 `verify` / `inbox` 后恢复。
+平台要求人工验证时，在有桌面环境的机器将
 `headless` 设为 `false`，运行 `browser-close` 后重开扫码登录，手动完成该账号浏览器中的验证。
 插件不会绕过验证码。
 
