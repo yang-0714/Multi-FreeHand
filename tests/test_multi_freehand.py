@@ -485,6 +485,12 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertTrue(messages.message_matches_expect({"a": 1}, {"a": 1, "d": 3}))
         self.assertFalse(messages.message_matches_expect({"a": 1}, {"a": 2}))
         self.assertFalse(messages.message_matches_expect({"a": [1, 2]}, {"a": [1, 2, 3]}))
+        self.assertTrue(messages.message_matches_expect({"status": "完成状态"}, {"status": "已完成"}))
+        self.assertFalse(messages.message_matches_expect({"status": "完成状态"}, {"status": "  "}))
+        self.assertFalse(messages.message_matches_expect({"status": "完成状态"}, {"status": None}))
+        self.assertFalse(messages.message_matches_expect({"status": "完成状态"}, {}))
+        self.assertTrue(messages.message_matches_expect({"ack": True}, {"ack": True}))
+        self.assertFalse(messages.message_matches_expect({"ack": True}, {"ack": False}))
         self.assertTrue(messages.message_matches_expect({}, {"text": "anything"}))
         self.assertTrue(messages.message_matches_expect(None, "anything"))
         with self.assertRaisesRegex(ValueError, "command"):
@@ -1213,9 +1219,10 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(
             message_props["expect"]["description"],
             "Optional pure key-value map that an agent target's reply to source must satisfy before the "
-            "target ends its turn. It is a flat, single-level map: each key is an expected reply field "
-            "name, and its value explains the expected content of that field. Do not set expect on "
-            "notification or acknowledgement-only messages.",
+            "target ends its turn. It is a flat, single-level map: each key is a required field in "
+            "the target's reply `message` map with a non-empty value. String values describe the "
+            "expected content of that field; other values (such as true) must match exactly. Do not set "
+            "expect on notification or acknowledgement-only messages.",
         )
         delivery_desc = message_props["delivery"]["description"]
         for mode in ("queue", "steer", "remind"):
@@ -2884,7 +2891,7 @@ class MultiFreehandTests(unittest.TestCase):
                         "content": [
                             {
                                 "type": "input_text",
-                                "text": "[expect from channel:local:test-sender - reply to this source with the message tool before ending this turn]\n{}",
+                                "text": "[expect from channel:local:test-sender - reply to this source with the message tool before ending this turn]\nThe reply message map must contain every expect field with a non-empty value. String expectation values describe the expected content; other values must match exactly.\n{}",
                             }
                         ],
                     },
@@ -2899,7 +2906,7 @@ class MultiFreehandTests(unittest.TestCase):
                                     "target: agent:" + alice["id"] + "\n"
                                     "message:\n{\n  \"text\": \"stale question\"\n}\n\n"
                                     "[attachment from channel:local:test-sender - visible only during this turn]\n{}\n\n"
-                                    "[expect from channel:local:test-sender - reply to this source with the message tool before ending this turn]\n{}"
+                                    "[expect from channel:local:test-sender - reply to this source with the message tool before ending this turn]\nThe reply message map must contain every expect field with a non-empty value. String expectation values describe the expected content; other values must match exactly.\n{}"
                                 ),
                             }
                         ],
@@ -3657,7 +3664,7 @@ class MultiFreehandTests(unittest.TestCase):
                 {
                     "source": target_source,
                     "target": source,
-                    "message": {"want": "pong", "text": "structured reply"},
+                    "message": {"want": "pong", "artifact": "states/report.md", "text": "structured reply"},
                     "description": "structured reply",
                 },
             ),
@@ -3670,7 +3677,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "source": source,
                 "target": target_source,
                 "message": {"text": "ping"},
-                "expect": {"want": "pong"},
+                "expect": {"want": "pong answer", "artifact": "path to artifact"},
                 "delivery": "queue",
                 "description": "need structured reply",
                 "timeout_s": 10,
@@ -3681,7 +3688,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(observed), 1)
         self.assertEqual(len(observed[0]), 1)
         self.assertEqual(observed[0][0]["kind"], "agent")
-        self.assertEqual(observed[0][0]["expect"], {"want": "pong"})
+        self.assertEqual(observed[0][0]["expect"], {"want": "pong answer", "artifact": "path to artifact"})
         self.assertEqual(observed[0][0]["description"], "need structured reply")
         self.assertEqual(observed[0][0]["timeout_s"], 10)
         target_events = events_of(self.home, target["id"])
@@ -3702,7 +3709,7 @@ class MultiFreehandTests(unittest.TestCase):
             sender_inputs,
             [
                 {"text": "unrelated reply"},
-                {"want": "pong", "text": "structured reply"},
+                {"want": "pong", "artifact": "states/report.md", "text": "structured reply"},
             ],
         )
         state = json.loads(

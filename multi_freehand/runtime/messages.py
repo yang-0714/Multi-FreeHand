@@ -131,8 +131,10 @@ def render_attachment_text(source: str, attachment: dict[str, Any]) -> str:
 def message_matches_expect(expect: Any, message: Any) -> bool:
     """Whether a reply *message* map satisfies *expect*.
 
-    An absent or empty expect accepts any reply. Otherwise expect is a flat single-level map and the
-    reply message map must contain every expect field with an equal value; extra reply fields are allowed.
+    An absent or empty expect accepts any reply. Otherwise expect is a flat single-level map: every
+    expect key must exist in the reply message map with a non-empty value. String expect values
+    describe the expected content; other values (such as booleans) must match exactly. Extra reply
+    fields are allowed.
     """
     if expect is None:
         return True
@@ -142,13 +144,28 @@ def message_matches_expect(expect: Any, message: Any) -> bool:
         return True
     if not isinstance(message, dict):
         return False
-    return all(key in message and message[key] == value for key, value in expect.items())
+    for key, required in expect.items():
+        if key not in message:
+            return False
+        actual = message[key]
+        if isinstance(required, str):
+            if actual is None:
+                return False
+            if isinstance(actual, str):
+                if not actual.strip():
+                    return False
+            elif isinstance(actual, (list, dict)) and not actual:
+                return False
+        elif type(actual) is not type(required) or actual != required:
+            return False
+    return True
 
 
 def render_expect_text(source: str, expect: dict[str, Any]) -> str:
     return (
         f"[expect from {source} - reply to this source with the message tool before ending this turn]\n"
-        "The reply message map must contain every expect field.\n"
+        "The reply message map must contain every expect field with a non-empty value. "
+        "String expectation values describe the expected content; other values must match exactly.\n"
         + json.dumps(expect, ensure_ascii=False, indent=2)
     )
 

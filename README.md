@@ -108,7 +108,7 @@ Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、�
 | --- | --- |
 | `message` | 持久键值映射，进入目标对话上下文并保留在 transcript 中 |
 | `attachment` | 仅本次投递可见的临时参考信息，turn 结束后移除 |
-| `expect` | 单层键值映射，要求目标在结束 turn 前向 `source` 回复并满足对应字段 |
+| `expect` | 单层键值映射，要求目标在结束 turn 前向 `source` 回复包含对应字段且值非空的 `message`；字符串值为内容说明，非字符串值精确匹配 |
 | `delivery` | `queue`、`steer` 或 `remind` |
 | `delay_s` | 延迟投递秒数 |
 | `timeout_s` | 整个发送事务的超时时间；设置 `delay_s` 时从延迟结束开始计时 |

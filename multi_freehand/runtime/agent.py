@@ -363,9 +363,10 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
                     "type": "object",
                     "description": (
                         "Optional pure key-value map that an agent target's reply to source must satisfy before "
-                        "the target ends its turn. It is a flat, single-level map: each key is an expected reply "
-                        "field name, and its value explains the expected content of that field. Do not set expect "
-                        "on notification or acknowledgement-only messages."
+                        "the target ends its turn. It is a flat, single-level map: each key is a required field in "
+                        "the target's reply `message` map with a non-empty value. String values describe the "
+                        "expected content of that field; other values (such as true) must match exactly. Do not set "
+                        "expect on notification or acknowledgement-only messages."
                     ),
                     "additionalProperties": True,
                 },
