@@ -2676,7 +2676,11 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait(chat["id"])
         self.assertEqual(len(seen), 1)
         self.assertIn("more than 50% of the context window is used", seen[0])
-        self.assertIn("before continuing to avoid exhausting it", seen[0])
+        self.assertIn("Turn start: a quick search of memory for relevant notes is recommended.", seen[0])
+        self.assertIn(
+            "consider saving anything worth keeping to memory, then reorganizing or compacting your context to avoid exhausting it",
+            seen[0],
+        )
 
         seen.clear()
         cfg.write_config(
