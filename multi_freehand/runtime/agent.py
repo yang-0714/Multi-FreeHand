@@ -2190,7 +2190,7 @@ class Agent:
         if warning_percent <= 0 or self.meta['last_context_tokens'] * 100 <= configured_window * warning_percent:
             return ""
         return (f"[harness] Suggestion: more than {warning_percent:g}% of the context window is used; "
-                "consider saving anything worth keeping to memory, then reorganizing or compacting your context to avoid exhausting it.")
+                "update your memory and skill, then reorganize or compact your context to avoid exhausting it.")
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
