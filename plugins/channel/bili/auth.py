@@ -161,6 +161,30 @@ def _search_path(
     return pc.find_executable(name, environ, excluded)
 
 
+def _python_sibling_bili(
+    settings: dict[str, object] | None,
+    skip_dirs: set[Path],
+    shim: Path | None,
+) -> str | None:
+    raw = settings.get("python") if isinstance(settings, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    interpreter = Path(raw.strip()).expanduser()
+    if not interpreter.is_absolute() and os.sep not in raw and "/" not in raw:
+        return None
+    candidate = interpreter.parent / ("bili.exe" if os.name == "nt" else "bili")
+    try:
+        allowed = (
+            candidate.is_file()
+            and os.access(candidate, os.X_OK)
+            and not _same_file(candidate, shim)
+            and candidate.resolve().parent not in skip_dirs
+        )
+        return str(candidate.resolve()) if allowed else None
+    except OSError:
+        return None
+
+
 def _real_command(environ: dict[str, str], settings: dict[str, object] | None) -> list[str]:
     home_value = environ.get("MULTI_FREEHAND_HOME")
     skip_dirs: set[Path] = set()
@@ -198,6 +222,9 @@ def _real_command(environ: dict[str, str], settings: dict[str, object] | None) -
     found = _search_path(environ, skip_dirs, shim, "bili")
     if found:
         return [found]
+    sibling = _python_sibling_bili(settings, skip_dirs, shim)
+    if sibling:
+        return [sibling]
     if pc.WINDOWS and shim is not None:
         raise FileNotFoundError("Install bili outside the Multi-FreeHand bin directory")
     return [REAL_CLI]
@@ -240,8 +267,17 @@ if __name__ == "__main__":
         targets = {key: [] for key in ("bili_cli", "qrcode", "bilibili_api")}
         for account in (config.get("accounts") or {"default": {}}).values():
             cli = _real_command(env, account)[0]
-            binary = {"command": cli if Path(cli).is_file() else "bili",
-                      "python": python_command({"cli": [cli]}, env)}
+            if Path(cli).is_file():
+                binary = {"command": cli, "python": python_command({"cli": [cli]}, env)}
+            else:
+                configured = account.get("python") if isinstance(account, dict) else None
+                if isinstance(configured, str) and configured.strip():
+                    interpreter = configured.strip()
+                    name = "bili.exe" if os.name == "nt" else "bili"
+                    binary = {"command": str(Path(interpreter).expanduser().parent / name),
+                              "python": interpreter}
+                else:
+                    binary = {"command": "bili", "python": python_command({"cli": [cli]}, env)}
             sdk = {"python": python_command(account, env)}
             for key, target in (("bili_cli", binary), ("qrcode", sdk), ("bilibili_api", sdk)):
                 if target not in targets[key]:

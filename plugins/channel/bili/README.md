@@ -31,7 +31,7 @@ bili --version
 bili --help
 ```
 
-如果 `uv tool` 的 bin 目录不在 `PATH`，将命令软链到 `/usr/local/bin/bili`，或在账号配置的 `cli` 中填写绝对路径。
+如果 `uv tool` 的 bin 目录不在 `PATH`，可以在账号配置的 `cli` 中填写绝对路径；如果账号配置了 `python`，插件还会自动查找该解释器同目录下的 `bili`。`bili` 缺失时，会把 `bilibili-cli` 安装到账号配置的 Python 环境。
 
 `uv tool` 的安装目录可用 `uv tool dir` 查看，解释器通常位于 `<tool-dir>/bilibili-cli/bin/python`（部分环境为 `/opt/uv-tools/bilibili-cli/bin/python`）。
 
@@ -53,8 +53,10 @@ python3 -m venv /opt/bili-python
 
 ABox 当前实例的对应路径：
 
-- 外部 CLI：`/usr/local/bin/bili` → `/opt/uv-tools/bilibili-cli/bin/bili`
+- 外部 CLI：`/root/xiaoyu-runtime-live/bili-python/bin/bili`（与账号 `python` 同目录，自动发现）
 - SDK Python：`/root/xiaoyu-runtime-live/bili-python/bin/python`
+
+ABox 重启后 `/usr` 和 `/opt` 下的内容不会保留，`bili` 与依赖放在 `/root` 下的虚拟环境中可以继续使用。
 
 ### 3. 配置账号（`states/plugins/bili/config.json`）
 
@@ -75,7 +77,7 @@ ABox 当前实例的对应路径：
 }
 ```
 
-- `cli`：外部 `bilibili-cli` 命令数组，默认 `["bili"]`；也可填绝对路径。
+- `cli`：外部 `bilibili-cli` 命令数组，默认 `["bili"]`；也可填绝对路径。未配置或不在 `PATH` 时，会查找账号 `python` 同目录下的 `bili`。
 - `python`：运行 `bili-python` 和二维码生成的 Python 解释器；未填写时会读取 `cli` 命令的 Python shebang。
 - `baseURL`、`apiURL`、`passportURL`、`navURL`：私信 API、Web API（评论回复与 @ 通知等）、Passport 扫码、账号信息地址，默认官方地址。
 - `poll`：B 站私信、视频评论回复与 @ 通知的轮询配置。

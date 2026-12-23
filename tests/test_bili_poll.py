@@ -1980,6 +1980,73 @@ class BiliPollSafetyTests(unittest.TestCase):
         self.assertFalse(health["incomplete"])
 
 
+class BiliAuthEnvironmentTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        spec = importlib.util.spec_from_file_location(
+            "bili_auth_env", REPO / "plugins/channel/bili/auth.py"
+        )
+        self.auth = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.auth)
+        self.bin_dir = self.root / "venv" / "bin"
+        self.bin_dir.mkdir(parents=True)
+        self.python = self.bin_dir / "python"
+        self.python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.python.chmod(0o755)
+        self.bili = self.bin_dir / "bili"
+        self.bili.write_text(f"#!{self.python}\n", encoding="utf-8")
+        self.bili.chmod(0o755)
+
+    def _dependency_environments(self, accounts):
+        auth_path = REPO / "plugins/channel/bili/auth.py"
+        env = {
+            "PATH": str(self.root / "empty-path"),
+            "MULTI_FREEHAND_HOME": str(self.root / "home"),
+        }
+        proc = subprocess.run(
+            [sys.executable, str(auth_path), "--dependency-environments"],
+            input=json.dumps({"accounts": accounts}),
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_real_command_uses_bili_next_to_account_python(self):
+        env = {
+            "PATH": str(self.root / "empty-path"),
+            "MULTI_FREEHAND_HOME": str(self.root / "home"),
+        }
+        settings = {"python": str(self.python)}
+        self.assertEqual(self.auth._real_command(env, settings), [str(self.bili.resolve())])
+        self.assertEqual(
+            self.auth.python_command({"cli": [str(self.bili)]}, env),
+            str(self.python),
+        )
+
+    def test_dependency_environments_use_existing_bili_and_its_python(self):
+        targets = self._dependency_environments({"me": {"python": str(self.python)}})
+        self.assertEqual(
+            targets["bili_cli"],
+            [{"command": str(self.bili.resolve()), "python": str(self.python)}],
+        )
+        self.assertEqual(targets["qrcode"], [{"python": str(self.python)}])
+        self.assertEqual(targets["bilibili_api"], [{"python": str(self.python)}])
+
+    def test_dependency_environments_install_bili_into_account_python_when_missing(self):
+        self.bili.unlink()
+        targets = self._dependency_environments({"me": {"python": str(self.python)}})
+        self.assertEqual(
+            targets["bili_cli"],
+            [{"command": str(self.bili), "python": str(self.python)}],
+        )
+        self.assertEqual(targets["qrcode"], [{"python": str(self.python)}])
+        self.assertEqual(targets["bilibili_api"], [{"python": str(self.python)}])
+
+
 class BiliNativeQrTests(unittest.TestCase):
     def test_native_qr_script_outputs_data_uri(self):
         with tempfile.TemporaryDirectory() as tmp:
