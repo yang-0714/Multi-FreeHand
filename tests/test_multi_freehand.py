@@ -2676,7 +2676,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait(chat["id"])
         self.assertEqual(len(seen), 1)
         self.assertIn("more than 50% of the context window is used", seen[0])
-        self.assertIn("Turn start: a quick search of memory for relevant notes is recommended.", seen[0])
+        self.assertIn("Turn start: a quick search of memory and skills for anything relevant is recommended.", seen[0])
         self.assertIn(
             "update your memory and skill, then reorganize or compact your context to avoid exhausting it",
             seen[0],
@@ -2685,7 +2685,7 @@ class MultiFreehandTests(unittest.TestCase):
         prefix_index = next(i for i, text in enumerate(texts) if text.startswith("[harness] turn prefix"))
         memory_note_index = next(
             i for i, text in enumerate(texts)
-            if "Turn start: a quick search of memory for relevant notes is recommended." in text
+            if "Turn start: a quick search of memory and skills for anything relevant is recommended." in text
         )
         self.assertNotIn("Turn start:", texts[prefix_index])
         self.assertLess(prefix_index, memory_note_index)

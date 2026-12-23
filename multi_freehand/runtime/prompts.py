@@ -16,7 +16,7 @@ WORKSPACE_NOTE = """Your home is `{home}`.
   - `skills/<skill-name>/SKILL.md`: reusable procedures, optional supporting files, standard Agent Skills YAML front matter with `name` and `description`, read when useful, record complex workflows you discover to avoid re-exploring them and save tokens.
   - `delivery.md`: Chat only; inbound delivery rules, one row per conversation and sender.
 - Shared editable files live in `agents/shared/`:
-  - `current.md`: Chat only; shared short-term state, inserted at the start of every Chat turn.
+  - `current.md`: shared across Chats; inserted at the start of every Chat turn (not Task turns).
   - `memory/`: shared long-term notes. Context is finite and ephemeral; memory is what endures.
   - `skills/`: shared reusable procedures.
   - `scripts/`: shared helper scripts.

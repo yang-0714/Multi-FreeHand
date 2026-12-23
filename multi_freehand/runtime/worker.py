@@ -289,7 +289,7 @@ class Worker:
                     + prefix
                 )
                 agent.append_note(
-                    "[harness] Turn start: a quick search of memory for relevant notes is recommended."
+                    "[harness] Turn start: a quick search of memory and skills for anything relevant is recommended."
                 )
                 for delivery in batch:
                     if isinstance(delivery, dict):
