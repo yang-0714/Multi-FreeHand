@@ -195,9 +195,25 @@ def strip_turn_sections(text: str) -> str:
     return text[: min(cuts)] if cuts else text
 
 
-def expect_reminder(count: int) -> str:
+def expect_reminder(pending: list[dict[str, Any]]) -> str:
+    count = len(pending)
     noun = "message" if count == 1 else "messages"
-    return f"[harness] You still have {count} {noun} awaiting a reply."
+    lines = [f"[harness] You still have {count} {noun} awaiting a reply."]
+    for item in pending:
+        source = str(item.get("source") or "unknown")
+        description = " ".join(str(item.get("description") or "").split())
+        if len(description) > 120:
+            description = description[:117] + "..."
+        fields = [str(field) for field in item.get("fields") or []]
+        detail = f"- {source}"
+        if description:
+            detail += f" ({description})"
+        if fields:
+            detail += ": missing fields: " + ", ".join(fields)
+        else:
+            detail += ": reply via message tool"
+        lines.append(detail)
+    return "\n".join(lines)
 
 
 def channel_send_notice(notice: dict[str, Any]) -> str:

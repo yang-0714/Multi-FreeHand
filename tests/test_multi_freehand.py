@@ -3654,10 +3654,23 @@ class MultiFreehandTests(unittest.TestCase):
         source = f"agent:{sender['id']}"
         target_source = f"agent:{target['id']}"
         observed: list[list[dict]] = []
+        gate_texts: list[str] = []
 
         def pending_requests_at_gate(_agent) -> dict:
             observed.append(self.pending_requests())
             return text_step("premature end without required fields")
+
+        def capture_gate_then_reply(agent) -> dict:
+            gate_texts.extend(runtime_agent.item_text(item) for item in agent.items)
+            return tool_step(
+                "message",
+                {
+                    "source": target_source,
+                    "target": source,
+                    "message": {"want": "pong", "artifact": "states/report.md", "text": "structured reply"},
+                    "description": "structured reply",
+                },
+            )
 
         push_script(
             target["id"],
@@ -3671,15 +3684,7 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             ),
             pending_requests_at_gate,
-            tool_step(
-                "message",
-                {
-                    "source": target_source,
-                    "target": source,
-                    "message": {"want": "pong", "artifact": "states/report.md", "text": "structured reply"},
-                    "description": "structured reply",
-                },
-            ),
+            capture_gate_then_reply,
             text_step("done after required fields"),
         )
         for index in range(3):
@@ -3707,6 +3712,14 @@ class MultiFreehandTests(unittest.TestCase):
         expect_gates = [event for event in target_events if event.get("kind") == "expect_gate"]
         self.assertEqual(len(expect_gates), 1)
         self.assertEqual(expect_gates[0].get("deliveries"), 1)
+        self.assertTrue(
+            any(
+                "You still have 1 message awaiting a reply." in text
+                and f"- {source} (need structured reply): missing fields: want, artifact" in text
+                for text in gate_texts
+            ),
+            gate_texts,
+        )
         self.assertIn(
             "done after required fields",
             transcript_text(self.home, cfg.session_dir(self.home, target["id"])),

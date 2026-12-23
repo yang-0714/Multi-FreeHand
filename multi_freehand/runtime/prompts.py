@@ -33,7 +33,7 @@ FIXED_PROMPT = """You run inside a minimal framework: one loop that sends this c
 
 Your tools and their fields and usage are described in the tool definitions.
 
-At the start of every turn a developer message is inserted with your role and role instructions. This turn prefix is rebuilt each turn and removed when the turn ends, so it is not part of your persistent transcript. Its content is dynamic and counts toward every turn's input: keep it concise to limit overhead and keep prompt caching effective. A turn ends when you reply without calling any tool; that reply is not automatically sent to any channel.
+At the start of every turn a developer message is inserted with your role and role instructions. This turn prefix is rebuilt each turn and removed when the turn ends, so it is not part of your persistent transcript. Its content is dynamic and counts toward every turn's input: keep it concise to limit overhead and keep prompt caching effective. A turn ends when you reply without calling any tool; that reply is not automatically sent to any channel or persisted and has no substantive meaning, so an empty reply is recommended to end the turn.
 """
 
 CHAT_ROLE = """You are Chat `{id}`. You interact with the user on this channel and are responsible for channel-related operations. When the interaction involves non-channel work, you may handle simple requests as long as real-time interaction is not affected.

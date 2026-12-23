@@ -505,11 +505,11 @@ class Worker:
         return self.router.turn_expect_count(self.id, [delivery_id]) > 0
 
     def _before_turn_end(self, agent: Any, reply: str) -> str | None:
-        count = self.router.turn_expect_count(self.id, self._turn_delivery_ids)
-        if count <= 0:
+        pending = self.router.turn_pending_expects(self.id, self._turn_delivery_ids)
+        if not pending:
             return None
         self._event("expect_gate", deliveries=len(self._turn_delivery_ids))
-        return messages.expect_reminder(count)
+        return messages.expect_reminder(pending)
 
     def _after_turn(self, agent: Any, status: str, summary: str) -> None:
         try:

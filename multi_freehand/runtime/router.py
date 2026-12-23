@@ -1051,24 +1051,32 @@ class Router:
                 self._save_pending_locked()
         return matched
 
-    def turn_expect_count(self, agent_id: str, delivery_ids: list[str]) -> int:
+    def turn_pending_expects(self, agent_id: str, delivery_ids: list[str]) -> list[dict[str, Any]]:
         self._expire_pending_requests(time.time())
         self._ensure_pending_loaded()
-        wanted = {str(item) for item in delivery_ids if isinstance(item, str) and item}
+        wanted = [str(item) for item in delivery_ids if isinstance(item, str) and item]
+        pending: list[dict[str, Any]] = []
         if not wanted:
-            return 0
-        count = 0
+            return pending
         with self._state_lock:
-            for delivery_id in wanted:
+            for delivery_id in dict.fromkeys(wanted):
                 request = self._pending.get(delivery_id)
                 if not isinstance(request, dict):
                     continue
                 if request.get("kind") != "agent" or request.get("target_id") != agent_id:
                     continue
-                if request.get("expect") is None:
+                expect = request.get("expect")
+                if expect is None:
                     continue
-                count += 1
-        return count
+                pending.append({
+                    "source": str(request.get("source") or ""),
+                    "description": str(request.get("description") or ""),
+                    "fields": list(expect.keys()) if isinstance(expect, dict) else [],
+                })
+        return pending
+
+    def turn_expect_count(self, agent_id: str, delivery_ids: list[str]) -> int:
+        return len(self.turn_pending_expects(agent_id, delivery_ids))
 
     # ---- Router-owned agent mailboxes ------------------------------------------------------------------------------ #
     def _ensure_agent_runtime(self) -> None:
