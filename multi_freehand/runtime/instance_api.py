@@ -611,6 +611,9 @@ def runtime_settings_payload(home: Path) -> dict[str, Any]:
     warning_percent = config.get("context_warning_percent")
     if not (type(warning_percent) is int and 0 <= warning_percent <= 100):
         warning_percent = compaction.CONTEXT_WARNING_PERCENT_DEFAULT
+    status_line = config.get("status_line")
+    if not isinstance(status_line, bool):
+        status_line = True
     return {
         "wake": wake,
         "compaction": compaction_view,
@@ -619,6 +622,7 @@ def runtime_settings_payload(home: Path) -> dict[str, Any]:
         "contextWindow": context_window if type(context_window) is int and context_window > 0 else None,
         "maxOutputTokens": max_output if type(max_output) is int and max_output > 0 else None,
         "contextWarningPercent": warning_percent,
+        "statusLine": status_line,
     }
 
 
@@ -762,6 +766,15 @@ def update_runtime_settings(home: Path, payload: dict[str, Any]) -> dict[str, An
             updated["context_warning_percent"] = raw_warning
         else:
             raise ValueError("contextWarningPercent must be an integer between 0 and 100")
+
+    if "statusLine" in payload:
+        raw_status = payload.get("statusLine")
+        if raw_status is None or raw_status == "":
+            updated.pop("status_line", None)
+        elif isinstance(raw_status, bool):
+            updated["status_line"] = raw_status
+        else:
+            raise ValueError("statusLine must be boolean")
 
     cfg.write_config(home, updated)
     return runtime_settings_payload(home)

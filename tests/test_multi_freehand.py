@@ -6178,6 +6178,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(runtime["contextWindow"], 100000)
         self.assertEqual(runtime["maxOutputTokens"], 4096)
         self.assertEqual(runtime["contextWarningPercent"], 50)
+        self.assertTrue(runtime["statusLine"])
         self.assertEqual(runtime["taskArchiveGraceHours"], 24)
         self.assertEqual({item["id"] for item in workbench["chatAgents"]}, {chat["id"], other["id"]})
 
@@ -6202,6 +6203,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "contextWindow": 128000,
                 "maxOutputTokens": 2048,
                 "contextWarningPercent": 70,
+                "statusLine": False,
                 "taskArchiveGraceHours": 12,
             },
         )["runtime"]
@@ -6220,10 +6222,12 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(updated["contextWindow"], 128000)
         self.assertEqual(updated["maxOutputTokens"], 2048)
         self.assertEqual(updated["contextWarningPercent"], 70)
+        self.assertFalse(updated["statusLine"])
         self.assertEqual(updated["taskArchiveGraceHours"], 12)
 
         saved = cfg.read_config(self.home)
         self.assertEqual(saved["context_warning_percent"], 70)
+        self.assertIs(saved["status_line"], False)
         self.assertEqual(saved["task_archive_grace_hours"], 12)
         self.assertEqual(saved["budget"]["capYuan"], 50.0)
         self.assertEqual(saved["budget"]["thresholdYuan"], 40.0)
@@ -6243,6 +6247,7 @@ class MultiFreehandTests(unittest.TestCase):
         session_cfg = json.loads((session / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(session_cfg["compaction"]["threshold_tokens"], 8000)
         self.assertEqual(session_cfg["context_window"], 128000)
+        self.assertIs(session_cfg["status_line"], False)
 
         cleared = request_json(
             "/api/settings/runtime",
@@ -6253,6 +6258,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "contextWindow": None,
                 "maxOutputTokens": None,
                 "contextWarningPercent": None,
+                "statusLine": None,
                 "taskArchiveGraceHours": None,
             },
         )["runtime"]
@@ -6263,12 +6269,14 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIsNone(cleared["contextWindow"])
         self.assertIsNone(cleared["maxOutputTokens"])
         self.assertEqual(cleared["contextWarningPercent"], 50)
+        self.assertTrue(cleared["statusLine"])
         self.assertEqual(cleared["taskArchiveGraceHours"], 24)
         saved = cfg.read_config(self.home)
         self.assertNotIn("target", saved["budget"])
         self.assertNotIn("context_window", saved)
         self.assertNotIn("max_output_tokens", saved)
         self.assertNotIn("context_warning_percent", saved)
+        self.assertNotIn("status_line", saved)
         self.assertNotIn("task_archive_grace_hours", saved)
 
         with self.assertRaises(ValueError):
@@ -6292,6 +6300,9 @@ class MultiFreehandTests(unittest.TestCase):
         for bad_grace in (-1, "12", True):
             with self.assertRaises(ValueError):
                 viewer.update_runtime_settings(self.home, {"taskArchiveGraceHours": bad_grace})
+        for bad_status in ("false", 1):
+            with self.assertRaises(ValueError):
+                viewer.update_runtime_settings(self.home, {"statusLine": bad_status})
 
     # ---- SSE error framing ---------------------------------------------------------------------------------------- #
     @staticmethod

@@ -294,6 +294,13 @@
           </div>
           <div class="card">
             <div class="what">
+              <b>状态行</b>
+              <span>每个模型 step 后在上下文中追加一行状态（turn、上下文、tokens、费用、耗时）</span>
+            </div>
+            <button type="button" class="switch" id="statusLineEnabled" role="switch" aria-checked="true" aria-label="启用状态行"></button>
+          </div>
+          <div class="card">
+            <div class="what">
               <b>自动压缩</b>
               <span>上下文接近阈值时生成摘要并保留最近消息</span>
             </div>
@@ -1372,6 +1379,7 @@ function renderRuntimeSettings(force) {
   setRuntimeInput('wakeThreshold', wake.thresholdYuan, force);
   setRuntimeInput('wakeInterval', wake.intervalSeconds, force);
   $('compactionEnabled').setAttribute('aria-checked', String(Boolean(comp.enabled)));
+  $('statusLineEnabled').setAttribute('aria-checked', String(runtime.statusLine !== false));
   setRuntimeInput('contextWindow', runtime.contextWindow, force);
   setRuntimeInput('maxOutputTokens', runtime.maxOutputTokens, force);
   setRuntimeInput('compactionThreshold', comp.thresholdTokens, force);
@@ -4055,6 +4063,11 @@ $('compactionEnabled').addEventListener('click', function () {
   var enabled = this.getAttribute('aria-checked') !== 'true';
   this.setAttribute('aria-checked', String(enabled));
   saveRuntimeSettings({ compaction: { enabled: enabled } }, 'compactionStatus', '压缩设置已保存');
+});
+$('statusLineEnabled').addEventListener('click', function () {
+  var enabled = this.getAttribute('aria-checked') !== 'true';
+  this.setAttribute('aria-checked', String(enabled));
+  saveRuntimeSettings({ statusLine: enabled }, 'compactionStatus', '上下文设置已保存');
 });
 bindRuntimeNumber('wakeCap', 'wake', 'capYuan', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeRefill', 'wake', 'refillYuanPerMinute', 'wakeStatus', '唤醒设置已保存');
