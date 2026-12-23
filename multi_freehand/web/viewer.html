@@ -454,8 +454,7 @@
             <div id="pluginFields"></div>
           </div>
           <div class="config-actions">
-            <span class="config-error" id="configError"></span>
-            <button type="submit" class="btn ink" id="saveConfig">保存配置</button>
+            <span class="config-error" id="configError" role="status"></span>
           </div>
         </div>
       </div>
@@ -564,6 +563,9 @@ var app = {
   configPlugin: null,
   configDraft: null,
   configDrafts: {},
+  configSaveChains: {},
+  runtimePending: [],
+  runtimeServer: null,
   pluginSignature: null,
   channelPlugin: null,
   channelAccount: null,
@@ -1055,8 +1057,7 @@ function selectPlugin(id) {
   } else {
     app.configDraft = plugin.configSchema || hasConfig ? materializeConfig(plugin.config, plugin.configSchema) : null;
   }
-  $('configError').textContent = '';
-  $('configError').classList.remove('ok');
+  setConfigStatus('', false);
   $('pluginEnabled').disabled = false;
   renderPluginHeader(plugin);
   renderConfigFields();
@@ -1273,7 +1274,7 @@ function deleteAgent(agentId) {
     if (result.modelDefaults) app.workbench.modelDefaults = result.modelDefaults;
     if (result.modelCandidates) app.workbench.modelCandidates = result.modelCandidates;
     if (Object.prototype.hasOwnProperty.call(result, 'activeAgent')) app.workbench.activeAgent = result.activeAgent;
-    if (result.runtime) app.workbench.runtime = result.runtime;
+    if (result.runtime) applyRuntimeSnapshot(result.runtime);
     if (activeWasDeleted) {
       app.draft = true;
       app.conversationId = '';
@@ -1392,20 +1393,62 @@ function renderRuntimeSettings(force) {
   setRuntimeInput('archiveDays', retention.archiveDays, force);
   setRuntimeInput('outputsDays', retention.outputsDays, force);
 }
+function mergeObjectPatch(target, patch) {
+  var result = Object.assign({}, target && typeof target === 'object' ? target : {});
+  Object.keys(patch || {}).forEach(function (key) {
+    var value = patch[key];
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      result[key] = mergeObjectPatch(result[key], value);
+    } else {
+      result[key] = value;
+    }
+  });
+  return result;
+}
+function pendingRuntimePatch() {
+  var merged = {};
+  (app.runtimePending || []).forEach(function (entry) {
+    merged = mergeObjectPatch(merged, entry.patch);
+  });
+  return merged;
+}
+function applyRuntimeSnapshot(runtime) {
+  app.runtimeServer = runtime || null;
+  if (!app.workbench) return;
+  if (!runtime) {
+    app.workbench.runtime = runtime;
+    return;
+  }
+  var pending = pendingRuntimePatch();
+  app.workbench.runtime = Object.keys(pending).length
+    ? mergeObjectPatch(runtime, pending)
+    : runtime;
+}
 function saveRuntimeSettings(patch, statusId, message) {
   setRuntimeStatus(statusId, '', false);
+  app.runtimePending = app.runtimePending || [];
+  var entry = { id: (app.runtimePendingSeq = (app.runtimePendingSeq || 0) + 1), patch: patch };
+  app.runtimePending.push(entry);
+  if (app.workbench && app.workbench.runtime) {
+    app.workbench.runtime = mergeObjectPatch(app.workbench.runtime, patch);
+  }
   return requestJSON('api/settings/runtime', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(patch)
   }).then(function (result) {
+    app.runtimePending = app.runtimePending.filter(function (item) { return item !== entry; });
     if (!app.workbench) return;
-    app.workbench.runtime = result.runtime;
-    renderRuntimeSettings(true);
+    applyRuntimeSnapshot(result.runtime);
+    renderRuntimeSettings(false);
     setRuntimeStatus(statusId, message || '已保存', false);
     $('appStatus').textContent = message || '设置已保存';
   }).catch(function (error) {
-    renderRuntimeSettings(true);
+    app.runtimePending = app.runtimePending.filter(function (item) { return item !== entry; });
+    if (app.workbench) {
+      if (app.runtimeServer) applyRuntimeSnapshot(app.runtimeServer);
+      renderRuntimeSettings(false);
+    }
     setRuntimeStatus(statusId, '保存失败：' + error.message, true);
   });
 }
@@ -1508,6 +1551,7 @@ function loadWorkbench(force) {
       if (!value.conversations.some(item => item.id === id)) recentChats.delete(id);
     }
     app.workbench = value;
+    applyRuntimeSnapshot(value.runtime);
     if (value.instance) {
       app.instance.available = Boolean(value.instance.available);
       if (app.instance.available) app.instance.state = value.instance.state === 'stopped' ? 'stopped' : 'running';
@@ -1630,6 +1674,59 @@ function compactConfig(value, root) {
   });
   return root || Object.keys(result).length ? result : undefined;
 }
+function setConfigStatus(text, warn) {
+  var node = $('configError');
+  node.textContent = text || '';
+  node.classList.toggle('ok', Boolean(text) && !warn);
+  node.classList.toggle('warn', Boolean(warn));
+  if (app.configStatusTimer) clearTimeout(app.configStatusTimer);
+  if (text && !warn) {
+    app.configStatusTimer = setTimeout(function () {
+      node.textContent = '';
+      node.classList.remove('ok');
+    }, 2500);
+  }
+}
+function updateConfigDraftFromInput(input) {
+  var path = JSON.parse(input.getAttribute('data-path'));
+  var parent = configParent(path);
+  var schema = configSchemaAt(path);
+  var type = schema && schema.type || typeof parent.value[parent.key];
+  parent.value[parent.key] = type === 'boolean' ? input.checked
+    : type === 'number' ? Number(input.value)
+      : input.value;
+}
+function savePluginConfig(pluginId, config) {
+  var chains = app.configSaveChains = app.configSaveChains || {};
+  var previous = chains[pluginId] || Promise.resolve();
+  var task = previous.catch(function () {}).then(function () {
+    var plugin = pluginOf(pluginId);
+    return requestJSON((backendTarget && plugin && plugin.kind === 'backend' ? 'api/backends/' : 'api/plugins/') +
+      encodeURIComponent(pluginId) + '/config', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ config: config })
+    }).then(function () {
+      var current = pluginOf(pluginId);
+      if (current) current.config = config;
+      if (app.configPlugin === pluginId) setConfigStatus('已保存', false);
+      $('appStatus').textContent = pluginId + ' 配置已保存';
+      app.channelSignature = null;
+    }).catch(function (error) {
+      if (app.configPlugin === pluginId) setConfigStatus(error.message, true);
+      $('appStatus').textContent = pluginId + ' 配置保存失败 · ' + error.message;
+    });
+  });
+  chains[pluginId] = task;
+  task.then(function () {
+    if (chains[pluginId] === task) delete chains[pluginId];
+  });
+  return task;
+}
+function autoSavePluginConfig() {
+  if (!app.configPlugin || app.configDraft === null) return;
+  savePluginConfig(app.configPlugin, compactConfig(app.configDraft, true));
+}
 function configLeafHtml(value, path, label, subtitle) {
   var schema = configSchemaAt(path);
   var type = schema && schema.type || configType(value);
@@ -1685,7 +1782,6 @@ function renderConfigFields() {
   if (app.configDraft === null) {
     $('pluginConfigHeading').hidden = true;
     $('pluginFields').innerHTML = '<div class="card empty">该插件没有可配置字段</div>';
-    $('saveConfig').disabled = true;
     return;
   }
   $('pluginConfigHeading').hidden = false;
@@ -1705,7 +1801,6 @@ function renderConfigFields() {
     }
   });
   $('pluginFields').innerHTML = cards.concat(parts).join('') || '<div class="card empty">该插件没有可配置字段</div>';
-  $('saveConfig').disabled = false;
 }
 function showDialog(dialog) {
   if (dialog.showModal) dialog.showModal();
@@ -3793,9 +3888,8 @@ $('pluginEnabled').addEventListener('click', function () {
     if (app.configPlugin === pluginId) {
       switchButton.setAttribute('aria-checked', String(!enabled));
       switchButton.disabled = false;
+      setConfigStatus(error.message, true);
     }
-    $('configError').textContent = error.message;
-    $('configError').classList.remove('ok');
   });
 });
 $('pluginFields').addEventListener('click', function (event) {
@@ -3806,47 +3900,24 @@ $('pluginFields').addEventListener('click', function (event) {
   var value = !parent.value[parent.key];
   parent.value[parent.key] = value;
   toggle.setAttribute('aria-checked', String(value));
-  $('configError').textContent = '';
-  $('configError').classList.remove('ok');
+  setConfigStatus('', false);
+  autoSavePluginConfig();
 });
 $('pluginFields').addEventListener('input', function (event) {
   var input = event.target.closest('[data-config-value]');
   if (!input) return;
-  var path = JSON.parse(input.getAttribute('data-path'));
-  var parent = configParent(path);
-  var schema = configSchemaAt(path);
-  var type = schema && schema.type || typeof parent.value[parent.key];
-  parent.value[parent.key] = type === 'boolean' ? input.checked
-    : type === 'number' ? Number(input.value)
-      : input.value;
-  $('configError').textContent = '';
-  $('configError').classList.remove('ok');
+  updateConfigDraftFromInput(input);
+  setConfigStatus('', false);
+});
+$('pluginFields').addEventListener('change', function (event) {
+  var input = event.target.closest('[data-config-value]');
+  if (!input) return;
+  updateConfigDraftFromInput(input);
+  autoSavePluginConfig();
 });
 $('pluginForm').addEventListener('submit', function (event) {
   event.preventDefault();
-  if (!app.configPlugin || app.configDraft === null) return;
-  var config = compactConfig(app.configDraft, true);
-  var plugin = app.configPlugin;
-  $('saveConfig').disabled = true;
-  requestJSON((backendTarget && pluginOf(plugin).kind === 'backend' ? 'api/backends/' : 'api/plugins/') + encodeURIComponent(plugin) + '/config', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ config: config })
-  }).then(function () {
-    var current = pluginOf(plugin);
-    if (current) current.config = config;
-    delete app.configDrafts[plugin];
-    $('configError').textContent = '已保存';
-    $('configError').classList.add('ok');
-    $('saveConfig').disabled = app.configDraft === null;
-    $('appStatus').textContent = plugin + ' 配置已保存';
-    app.channelSignature = null;
-    loadWorkbench(true);
-  }).catch(function (error) {
-    $('configError').textContent = error.message;
-    $('configError').classList.remove('ok');
-    $('saveConfig').disabled = false;
-  });
+  autoSavePluginConfig();
 });
 $('pluginChannelButton').addEventListener('click', function () {
   if (app.configPlugin) openChannelDialog(app.configPlugin);

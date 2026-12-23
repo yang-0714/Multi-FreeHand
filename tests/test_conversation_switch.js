@@ -8,7 +8,8 @@ test('switching shows cached history immediately and ignores an obsolete poll', 
   const requests = [], noop = () => {}, app = {workspace:'chat', conversationId:'A', instance:{}};
   const ctx = {app, document:{hidden:false}, $:()=>({}), requestJSON:url=>new Promise(resolve=>requests.push({url,resolve})),
     setWorkspace:()=>ctx.loadWorkbench(), renderConversations:noop, renderChat:noop, applyInstanceState:noop,
-    renderAgentSettings:noop, renderRuntimeSettings:noop, renderModelCredential:noop, renderPlugins:noop, renderChannelDialog:noop};
+    renderAgentSettings:noop, renderRuntimeSettings:noop, renderModelCredential:noop, renderPlugins:noop, renderChannelDialog:noop,
+    applyRuntimeSnapshot:noop};
   vm.createContext(ctx);
   vm.runInContext(part('const recentChats', 'function setWorkspace') + part('function selectConversation','function deleteConversation') +
     part('function loadWorkbench','function pluginOf'), ctx);
