@@ -16,22 +16,6 @@ from . import platform_compat
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TASK_ARCHIVE_GRACE_HOURS_DEFAULT = 24.0
-PLUGIN_EVENT_DEFAULTS = {"retain": 10000}
-
-
-def plugin_event_settings(settings: dict[str, Any]) -> dict[str, int]:
-    raw = settings.get("pluginEvents", {})
-    if not isinstance(raw, dict):
-        raise ValueError("pluginEvents must be an object")
-    # Older instances may still have a wake event limit; wake no longer reads events.
-    raw = {key: value for key, value in raw.items() if key != "perWake"}
-    if set(raw) - PLUGIN_EVENT_DEFAULTS.keys():
-        raise ValueError("Unsupported pluginEvents settings")
-    result = {**PLUGIN_EVENT_DEFAULTS, **raw}
-    for key, value in result.items():
-        if type(value) is not int or value <= 0:
-            raise ValueError(f"pluginEvents.{key} must be a positive integer")
-    return result
 
 
 def task_archive_grace_hours(settings: dict[str, Any] | None = None) -> float:

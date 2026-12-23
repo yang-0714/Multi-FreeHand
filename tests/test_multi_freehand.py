@@ -6139,7 +6139,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(runtime["wake"]["capYuan"], 100.0)
         self.assertEqual(runtime["wake"]["thresholdYuan"], 80.0)
         self.assertEqual(runtime["wake"]["intervalSeconds"], 300.0)
-        self.assertEqual(runtime["pluginEvents"], {"retain": 10000})
+        self.assertNotIn("pluginEvents", runtime)
         self.assertNotIn("normalIntervalSeconds", runtime["wake"])
         self.assertFalse(runtime["compaction"]["enabled"])
         self.assertEqual(runtime["compaction"]["reserveTokens"], 16384)
@@ -6171,13 +6171,10 @@ class MultiFreehandTests(unittest.TestCase):
                 "maxOutputTokens": 2048,
                 "contextWarningPercent": 70,
                 "taskArchiveGraceHours": 12,
-                "pluginEvents": {"retain": 500},
             },
         )["runtime"]
         self.assertTrue(updated["wake"]["enabled"])
-        self.assertEqual(updated["pluginEvents"], {"retain": 500})
-        self.assertEqual(request_json("/api/workbench")["runtime"]["pluginEvents"],
-                         {"retain": 500})
+        self.assertNotIn("pluginEvents", updated)
         self.assertEqual(updated["wake"]["target"], f"agent:{chat['id']}")
         self.assertEqual(updated["wake"]["capYuan"], 50.0)
         self.assertEqual(updated["wake"]["refillYuanPerMinute"], 0.5)

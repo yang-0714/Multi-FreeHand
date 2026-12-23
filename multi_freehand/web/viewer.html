@@ -276,11 +276,6 @@
             </div>
             <input id="wakeInterval" type="number" step="1" min="1" aria-label="唤醒间隔">
           </div>
-          <div class="card">
-            <div class="what"><b>每个插件保留事件数</b><span>只保留最近的事件，默认 10000 条</span></div>
-            <input id="eventRetain" type="number" step="1" min="1" aria-label="每个插件保留事件数">
-          </div>
-          <p class="lede">事件记录保留供主动查询和追溯，唤醒消息不附带插件事件。</p>
           <p class="lede" id="wakeStatus" role="status" hidden></p>
           <h3>上下文与压缩</h3>
           <div class="card">
@@ -1376,8 +1371,6 @@ function renderRuntimeSettings(force) {
   setRuntimeInput('wakeRefill', wake.refillYuanPerMinute, force);
   setRuntimeInput('wakeThreshold', wake.thresholdYuan, force);
   setRuntimeInput('wakeInterval', wake.intervalSeconds, force);
-  var pluginEvents = runtime.pluginEvents || {};
-  setRuntimeInput('eventRetain', pluginEvents.retain, force);
   $('compactionEnabled').setAttribute('aria-checked', String(Boolean(comp.enabled)));
   setRuntimeInput('contextWindow', runtime.contextWindow, force);
   setRuntimeInput('maxOutputTokens', runtime.maxOutputTokens, force);
@@ -4067,7 +4060,6 @@ bindRuntimeNumber('wakeCap', 'wake', 'capYuan', 'wakeStatus', '唤醒设置已�
 bindRuntimeNumber('wakeRefill', 'wake', 'refillYuanPerMinute', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeThreshold', 'wake', 'thresholdYuan', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeInterval', 'wake', 'intervalSeconds', 'wakeStatus', '唤醒设置已保存');
-bindRuntimeNumber('eventRetain', 'pluginEvents', 'retain', 'wakeStatus', '事件设置已保存');
 bindRuntimeNumber('contextWindow', null, 'contextWindow', 'compactionStatus', '上下文设置已保存');
 bindRuntimeNumber('maxOutputTokens', null, 'maxOutputTokens', 'compactionStatus', '上下文设置已保存');
 bindRuntimeNumber('compactionThreshold', 'compaction', 'thresholdTokens', 'compactionStatus', '压缩设置已保存');

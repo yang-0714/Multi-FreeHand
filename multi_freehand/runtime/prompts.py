@@ -17,7 +17,7 @@ WORKSPACE_NOTE = """Your home is `{home}`.
   - `delivery.md`: Chat only; inbound delivery rules, one row per conversation and sender.
 - Shared editable files live in `agents/shared/`:
   - `current.md`: Chat only; shared short-term state, inserted at the start of every Chat turn.
-  - `memory/`: shared long-term notes. Context is finite and ephemeral; memory is what endures.
+  - `memory/`: shared long-term notes. Context is finite and ephemeral; memory is what endures. At the start of a turn, a quick search for relevant memory is recommended.
   - `skills/`: shared reusable procedures.
   - `scripts/`: shared helper scripts.
 You can read all agents' folders, but you can only modify your own folder and `agents/shared/`. Each agent folder's name is its id; to contact that Agent, use the message tool with target `agent:<id>`.
