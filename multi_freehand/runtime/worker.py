@@ -285,9 +285,11 @@ class Worker:
                     self.home, self.record, loaded_files=self._prefix_file_lengths,
                 )
                 agent.append_turn_prefix(
-                    "[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)\n"
-                    "[harness] Turn start: a quick search of memory for relevant notes is recommended.\n\n"
+                    "[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)\n\n"
                     + prefix
+                )
+                agent.append_note(
+                    "[harness] Turn start: a quick search of memory for relevant notes is recommended."
                 )
                 for delivery in batch:
                     if isinstance(delivery, dict):

@@ -2681,6 +2681,14 @@ class MultiFreehandTests(unittest.TestCase):
             "consider saving anything worth keeping to memory, then reorganizing or compacting your context to avoid exhausting it",
             seen[0],
         )
+        texts = [runtime_agent.item_text(item) for item in json.loads(seen[0])]
+        prefix_index = next(i for i, text in enumerate(texts) if text.startswith("[harness] turn prefix"))
+        memory_note_index = next(
+            i for i, text in enumerate(texts)
+            if "Turn start: a quick search of memory for relevant notes is recommended." in text
+        )
+        self.assertNotIn("Turn start:", texts[prefix_index])
+        self.assertLess(prefix_index, memory_note_index)
 
         seen.clear()
         cfg.write_config(
