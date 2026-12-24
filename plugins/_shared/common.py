@@ -366,6 +366,7 @@ def ensure_chat_receive(
     message: dict[str, Any],
     *,
     delivery: str = "remind",
+    description: str | None = None,
 ) -> dict[str, Any]:
     agents = runtime_command({"action": "agent_list"}).get("agents") or []
     chat = next(
@@ -385,16 +386,17 @@ def ensure_chat_receive(
                 "account": account,
             }
         ).get("agent")
-    return runtime_command(
-        {
-            "action": "channel_receive",
-            "channel": channel,
-            "account": account,
-            "peer": peer,
-            "message": message,
-            "delivery": delivery,
-        }
-    )
+    command: dict[str, Any] = {
+        "action": "channel_receive",
+        "channel": channel,
+        "account": account,
+        "peer": peer,
+        "message": message,
+        "delivery": delivery,
+    }
+    if isinstance(description, str) and description.strip():
+        command["description"] = description.strip()
+    return runtime_command(command)
 
 
 # ---- HTTP -------------------------------------------------------------------------------------------------------- #
@@ -683,6 +685,7 @@ def receive_raw_event(
     sender: Any = None,
     scope: Any = None,
     delivery: str = "remind",
+    description: str | None = None,
 ) -> dict[str, Any]:
     """Deliver the inbound raw payload unchanged to the bound Chat; metadata is only for routing/dedupe."""
     if not event_id or not peer:
@@ -691,7 +694,8 @@ def receive_raw_event(
     if any(item.get("account") == account and item.get("id") == event_id for item in inbox):
         return {"duplicate": True, "id": event_id}
     body = raw if isinstance(raw, dict) else {"raw": raw}
-    job = ensure_chat_receive(plugin, account, str(peer), body, delivery=delivery)
+    extra = {"description": description} if isinstance(description, str) and description.strip() else {}
+    job = ensure_chat_receive(plugin, account, str(peer), body, delivery=delivery, **extra)
     inbox.append(
         {
             "id": event_id,

@@ -86,7 +86,10 @@ class DeliveryListTests(unittest.TestCase):
                             route.assert_not_called()
                             self.assertNotIn('inbox', state)
                         else:
-                            route.assert_called_once_with(channel, 'main', peer, raw, delivery=mode)
+                            expected = {'delivery': mode}
+                            if channel == 'qq':
+                                expected['description'] = 'test inbound'
+                            route.assert_called_once_with(channel, 'main', peer, raw, **expected)
                         route.reset_mock()
 
     def test_lark_group_default_remind_then_queue_then_none_over_time(self):
@@ -251,7 +254,9 @@ class DeliveryListTests(unittest.TestCase):
             self.assertEqual(recent, {'sent': {'member_test': base}})
             self.assertFalse((folder / 'recent-sends.json').exists())
             self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'id': 'turn'})
-            route.assert_called_once_with('qq', 'main', 'group_test', raw, delivery='remind')
+            route.assert_called_once_with(
+                'qq', 'main', 'group_test', raw, delivery='remind', description='test inbound'
+            )
             route.reset_mock()
             other = event('GROUP_MESSAGE_CREATE')
             other['d']['id'] = 'msg_other'
@@ -261,7 +266,9 @@ class DeliveryListTests(unittest.TestCase):
             quoted = event('GROUP_AT_MESSAGE_CREATE')
             quoted['d']['id'] = 'msg_at'
             self.assertEqual(qq.execute('receive', {'event': quoted}, {}, None), {'id': 'turn'})
-            route.assert_called_once_with('qq', 'main', 'group_test', quoted, delivery='steer')
+            route.assert_called_once_with(
+                'qq', 'main', 'group_test', quoted, delivery='steer', description='test inbound'
+            )
             route.reset_mock()
             (folder / 'delivery.md').write_text(delivery_md({'group_test': {'member_test': 'none'}}))
             self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'ignored': True})
@@ -269,7 +276,9 @@ class DeliveryListTests(unittest.TestCase):
             (folder / 'delivery.md').write_text(delivery_md({}))
             with patch.object(qq.c, 'now_ms', return_value=base + qq.REMIND_SEND_MS + 1):
                 self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'id': 'turn'})
-                route.assert_called_once_with('qq', 'main', 'group_test', raw, delivery='queue')
+                route.assert_called_once_with(
+                    'qq', 'main', 'group_test', raw, delivery='queue', description='test inbound'
+                )
             route.reset_mock()
             with patch.object(qq.c, 'now_ms', return_value=base + qq.RECENT_SEND_MS + 1):
                 self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'ignored': True})
@@ -284,17 +293,23 @@ class DeliveryListTests(unittest.TestCase):
              patch.object(qq.c, 'account_of', return_value=('main', {})), \
              patch.object(qq.c, 'ensure_chat_receive', return_value={'id': 'turn'}) as route:
             self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'id': 'turn'})
-            route.assert_called_once_with('qq', 'main', 'user_test', raw, delivery='queue')
+            route.assert_called_once_with(
+                'qq', 'main', 'user_test', raw, delivery='queue', description='test inbound'
+            )
             route.reset_mock()
             recent.write_text(json.dumps({'sent': {'user_test': base}}))
             self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'id': 'turn'})
-            route.assert_called_once_with('qq', 'main', 'user_test', raw, delivery='remind')
+            route.assert_called_once_with(
+                'qq', 'main', 'user_test', raw, delivery='remind', description='test inbound'
+            )
             route.reset_mock()
         with patch.object(qq.c, 'now_ms', return_value=base + qq.REMIND_SEND_MS + 1), \
              patch.object(qq.c, 'account_of', return_value=('main', {})), \
              patch.object(qq.c, 'ensure_chat_receive', return_value={'id': 'turn'}) as route:
             self.assertEqual(qq.execute('receive', {'event': raw}, {}, None), {'id': 'turn'})
-            route.assert_called_once_with('qq', 'main', 'user_test', raw, delivery='queue')
+            route.assert_called_once_with(
+                'qq', 'main', 'user_test', raw, delivery='queue', description='test inbound'
+            )
 
     def test_qq_rule_is_confined_to_conversation_and_account(self):
         path = self.create('qq') / 'delivery.md'
@@ -352,7 +367,10 @@ class DeliveryListTests(unittest.TestCase):
                     rules_path.write_text(delivery_md({peer: {sender: 'queue'}}))
                     delivered = raw_event('m2')
                     self.assertEqual(receive(delivered), {'id': 'turn'})
-                    route.assert_called_once_with(channel, 'main', peer, delivered, delivery='queue')
+                    route.assert_called_once_with(
+                        channel, 'main', peer, delivered, delivery='queue',
+                        description='test inbound' if channel == 'qq' else 'hello',
+                    )
                     route.reset_mock()
                     rules_path.write_text(delivery_md({peer: {sender: 'none'}}))
                     explicit_none = raw_event('m3')

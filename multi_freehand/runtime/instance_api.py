@@ -1066,6 +1066,7 @@ def submit_chat(
         account,
         peer="viewer",
         message={"text": message, "conversation_id": conversation_id},
+        description=message,
     )
     return {**result, "conversationId": conversation_id}
 

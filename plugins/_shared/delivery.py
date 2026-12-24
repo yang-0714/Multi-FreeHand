@@ -131,13 +131,14 @@ def archive(channel: str, account: str, meta: dict, raw: Any, mode: str) -> Path
 
 
 def receive(channel: str, account: str, meta: dict, raw: dict, state: dict,
-            default: Callable[[], str]) -> Any:
+            default: Callable[[], str], description: str | None = None) -> Any:
     mode = sender_rule(channel, account, meta["target"], meta["sender"]) or default()
     archived = archive(channel, account, meta, raw, mode)
     if mode == "none":
         return None
+    extra = {"description": description} if isinstance(description, str) and description.strip() else {}
     result = c.receive_raw_event(channel, account, meta["id"], meta["target"], raw, state,
-                                 sender=meta["sender"], scope=meta["scope"], delivery=mode)
+                                 sender=meta["sender"], scope=meta["scope"], delivery=mode, **extra)
     if archived is None:
         archive(channel, account, meta, raw, mode)
     return result

@@ -61,7 +61,9 @@ class QQChannelTests(unittest.TestCase):
         with patch.object(qq.c, 'ensure_chat_receive', return_value={'id': 'turn_test'}) as route:
             result = qq.execute('receive', {'event': raw}, state, ctx)
             self.assertEqual(result, {'id': 'turn_test'})
-            route.assert_called_once_with('qq', 'bound', 'group_test', raw, delivery='steer')
+            route.assert_called_once_with(
+                'qq', 'bound', 'group_test', raw, delivery='steer', description='test inbound'
+            )
             self.assertIs(route.call_args.args[3], raw)
             duplicate = qq.execute('receive', {'event': raw}, state, ctx)
             self.assertEqual(duplicate, {'duplicate': True, 'id': 'msg_test'})
@@ -114,7 +116,8 @@ class QQChannelTests(unittest.TestCase):
         timers[-1].cancel.assert_called_once()
         ws.close.assert_called_once()
         receive.assert_called_once_with('qq', 'bound', 'msg_test', 'group_test', raw, state,
-                                        sender='member_test', scope='group', delivery='steer')
+                                        sender='member_test', scope='group', delivery='steer',
+                                        description='test inbound')
         save.assert_called_once_with(qq.PDIR, state)
         self.assertIn({'connected': True, 'account': 'bound'},
                       [json.loads(line) for line in output.getvalue().splitlines()])

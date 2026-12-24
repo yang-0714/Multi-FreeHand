@@ -282,7 +282,9 @@ def _poll_live(account: str, config: dict[str, Any], state: dict[str, Any]) -> d
                 own["pendingReceive"] = {"id": event, "target": peer, "at": c.now_ms()}
                 _checkpoint(state)
                 try:
-                    result = c.ensure_chat_receive(PLUGIN, account, peer, raw, delivery=mode)
+                    description = message_content_text(raw)
+                    extra = {"description": description} if description else {}
+                    result = c.ensure_chat_receive(PLUGIN, account, peer, raw, delivery=mode, **extra)
                 except Exception:
                     return {"paused": True, "received": received, "observed": observed}
                 if not _queue_confirmed(result, account, peer):
@@ -435,6 +437,16 @@ def _event_id(account: str, pair: tuple[str, str], raw: dict[str, Any]) -> str:
     normalized = _normalized_item(raw, pair)
     body = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return "snapshot-" + hashlib.sha256((account + "\x00" + body).encode()).hexdigest()
+
+
+def message_content_text(raw: Any) -> str:
+    if not isinstance(raw, dict):
+        return ""
+    for key in ("text", "content", "message"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
 
 
 def _message(raw: dict[str, Any], pair: tuple[str, str], *, provider_observation: bool = False) -> dict[str, Any]:
@@ -785,12 +797,15 @@ def _import(snapshot: Any, selection: Any, account: str, state: dict[str, Any], 
         return {"duplicate": True, "eventId": event_id, "queued": False, "outboundSupported": False}
     peer = _peer(account, pair)
     try:
+        description = message_content_text(raw)
+        extra = {"description": description} if description else {}
         result = c.ensure_chat_receive(
             PLUGIN,
             account,
             peer,
             _message(raw, pair, provider_observation=provider_observation),
             delivery="queue",
+            **extra,
         )
     except Exception as exc:  # no retry: verify locally before any manual retry
         return {

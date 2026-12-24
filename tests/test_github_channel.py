@@ -1219,6 +1219,7 @@ class GithubPollTests(GithubHomeCase):
             self.assertEqual(first, {"id": "turn-raw"})
             self.assertEqual(route.call_args.args[3], event)
             self.assertEqual(route.call_args.kwargs["delivery"], "remind")
+            self.assertEqual(route.call_args.kwargs["description"], "hello")
             second = github.execute("receive", {"event": event}, state, None)
             self.assertEqual(second, {"duplicate": True, "id": "200:issue_comment:701"})
             self.assertEqual(route.call_count, 1)

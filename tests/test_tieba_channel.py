@@ -895,6 +895,7 @@ class TiebaPollTests(TiebaHomeCase):
             raw = route.call_args.args[3]
             self.assertEqual(raw, row)
             self.assertEqual(route.call_args.kwargs["delivery"], "remind")
+            self.assertEqual(route.call_args.kwargs["description"], "hello")
             second = tieba.execute("receive", {"event": row}, state, None)
             self.assertEqual(second, {"duplicate": True, "id": "100"})
 
@@ -1730,6 +1731,7 @@ class TiebaDmTests(TiebaHomeCase):
             self.assertEqual(first, {"id": "turn-dm"})
             self.assertEqual(route.call_args.args[2], "2913164113")
             self.assertEqual(route.call_args.kwargs["delivery"], "queue")
+            self.assertEqual(route.call_args.kwargs["description"], raw["text"])
             self.assertEqual(state["inbox"][0]["scope"], "dm")
             self.assertEqual(state["inbox"][0]["sender"], "2913164113")
             second = tieba.execute("receive", {"event": raw}, state, None)

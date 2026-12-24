@@ -222,7 +222,9 @@ class BiliIncrementalTests(IsolatedPollHome):
         result, inbound = self.poll(state, [{'talker_id': 123}], [{'messages': [raw,
             {'msg_seqno': 10, 'sender_uid': 123}, {'msg_seqno': 11, 'sender_uid': 999}]}])
         self.assertEqual(len(result['received']), 1)
-        inbound.assert_called_once_with('bili', 'me', '123', raw, delivery='remind')
+        inbound.assert_called_once_with(
+            'bili', 'me', '123', raw, delivery='remind', description='new private message'
+        )
         self.assertEqual(state['cursors']['me:123'], 12)
         self.assertEqual(state['outbox'], [])
 
@@ -253,8 +255,29 @@ class BiliIncrementalTests(IsolatedPollHome):
                 result, inbound = self.poll(
                     state, [{'talker_id': 123}], [{'messages': rows}], followed=followed)
                 self.assertEqual(len(result['received']), 1)
-                inbound.assert_called_once_with('bili', 'me', '123', rows[0], delivery=expected)
+                inbound.assert_called_once_with(
+                    'bili', 'me', '123', rows[0], delivery=expected, description='a'
+                )
                 self.assertEqual(state['inbox'][0]['id'], 'from-123')
+
+
+class BiliMessageContentTests(unittest.TestCase):
+    def test_extracts_private_message_and_comment_content(self):
+        self.assertEqual(
+            bili.message_content_text({'msg_key': 'dm-1', 'content': '{"content":"私信内容"}'}),
+            '私信内容',
+        )
+        self.assertEqual(
+            bili.message_content_text({
+                'id': '101',
+                'item': {'subject_id': 123, 'source_id': 50, 'source_content': '评论内容'},
+            }),
+            '评论内容',
+        )
+        self.assertEqual(
+            bili.message_content_text({'id': '102', 'content': '{"file_key":"file_123"}'}),
+            '',
+        )
 
 
 class BiliCommentReplyTests(IsolatedPollHome):
@@ -665,7 +688,9 @@ class BiliDeliveryRulesTests(IsolatedPollHome):
         inbound.assert_not_called()
         result, inbound = poll({}, [row_none, row_ok])
         self.assertEqual(result['received'], [{'id': 'mock-job'}])
-        inbound.assert_called_once_with('bili', 'me', '431369758', row_ok, delivery='remind')
+        inbound.assert_called_once_with(
+            'bili', 'me', '431369758', row_ok, delivery='remind', description='b'
+        )
         records = self.archived_records()
         self.assertEqual([(record['id'], record['delivery'], record['scope']) for record in records],
                          [('dm-none', 'none', 'user'), ('dm-ok', 'remind', 'user')])

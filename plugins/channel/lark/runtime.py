@@ -141,6 +141,55 @@ def native_event_meta(row: Any) -> dict[str, Any] | None:
     }
 
 
+def _content_text(value: Any) -> str:
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return ""
+        if text[0] in "{[":
+            try:
+                return _content_text(json.loads(text))
+            except (ValueError, TypeError):
+                return text
+        return text
+    if isinstance(value, list):
+        return " ".join(part for part in (_content_text(item) for item in value) if part).strip()
+    if isinstance(value, dict):
+        direct = value.get("text")
+        if isinstance(direct, str) and direct.strip():
+            return direct.strip()
+        parts = []
+        title = value.get("title")
+        if isinstance(title, str) and title.strip():
+            parts.append(title.strip())
+        if "content" in value:
+            body = _content_text(value["content"])
+            if body:
+                parts.append(body)
+        return " ".join(parts).strip()
+    return ""
+
+
+def message_content_text(row: Any) -> str:
+    if not isinstance(row, dict):
+        return ""
+    candidates: list[Any] = []
+    for key in ("content", "text"):
+        if isinstance(row.get(key), str):
+            candidates.append(row[key])
+    event = row.get("event") if isinstance(row.get("event"), dict) else None
+    message = event.get("message") if isinstance(event, dict) and isinstance(event.get("message"), dict) else None
+    if isinstance(message, dict):
+        for key in ("content", "text"):
+            if isinstance(message.get(key), str):
+                candidates.append(message[key])
+    for candidate in candidates:
+        text = _content_text(candidate)
+        if text:
+            return text
+    return ""
+
+
 def reaction_event_meta(row: Any) -> dict[str, Any] | None:
     """Read the V2 im.message.reaction.created_v1 envelope emitted by lark-cli."""
     if not isinstance(row, dict):
@@ -423,7 +472,10 @@ def _default_delivery(account: str, config: dict[str, Any], meta: dict[str, Any]
 
 
 def receive_message(account: str, config: dict, meta: dict, raw: dict, state: dict) -> Any:
-    return delivery.receive(PLUGIN, account, meta, raw, state, lambda: _default_delivery(account, config, meta))
+    return delivery.receive(
+        PLUGIN, account, meta, raw, state, lambda: _default_delivery(account, config, meta),
+        description=message_content_text(raw),
+    )
 
 
 def deliver_event(

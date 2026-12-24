@@ -1017,6 +1017,47 @@ def send_job(account: str, config: dict[str, Any], job: dict[str, Any]) -> dict[
     return send(account, config, job.get("peer"), job.get("message") or {})
 
 
+def _content_text(value: Any) -> str:
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return ""
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return text
+            if isinstance(parsed, dict):
+                for key in ("content", "text", "message"):
+                    inner = parsed.get(key)
+                    if isinstance(inner, str) and inner.strip():
+                        return inner.strip()
+                return ""
+        return text
+    if isinstance(value, dict):
+        for key in ("content", "text", "message"):
+            inner = value.get(key)
+            if isinstance(inner, str) and inner.strip():
+                return inner.strip()
+    return ""
+
+
+def message_content_text(raw: Any) -> str:
+    if not isinstance(raw, dict):
+        return ""
+    for key in ("source_content", "content", "text", "message"):
+        text = _content_text(raw.get(key))
+        if text:
+            return text
+    item = raw.get("item") if isinstance(raw.get("item"), dict) else None
+    if item is not None:
+        for key in ("source_content", "content", "text"):
+            text = _content_text(item.get(key))
+            if text:
+                return text
+    return ""
+
+
 def receive_raw(args: dict[str, Any], state: dict[str, Any], account: str, config: dict[str, Any]) -> Any:
     raw = args.get("event") if isinstance(args.get("event"), dict) else args
     event_id = raw.get("id") or raw.get("msg_key")
@@ -1044,6 +1085,7 @@ def receive_raw(args: dict[str, Any], state: dict[str, Any], account: str, confi
         raw,
         state,
         lambda: "remind" if sender and sender in followed else "queue",
+        description=message_content_text(raw),
     )
 
 
@@ -1175,7 +1217,12 @@ def _receive_poll_event(account: str, event_id: str, peer: str, row: dict[str, A
     remaining = None if deadline is None else deadline - time.monotonic()
     if remaining is not None and remaining <= 0:
         raise PollRequestTimeout("Bilibili poll budget exhausted before inbound delivery")
-    call = lambda: c.receive_raw_event(PLUGIN, account, event_id, peer, row, state, sender=sender, scope=scope, delivery=delivery_mode)
+    description = message_content_text(row)
+    extra = {"description": description} if description else {}
+    call = lambda: c.receive_raw_event(
+        PLUGIN, account, event_id, peer, row, state,
+        sender=sender, scope=scope, delivery=delivery_mode, **extra,
+    )
     return call() if remaining is None else _bounded_call(call, remaining)
 
 

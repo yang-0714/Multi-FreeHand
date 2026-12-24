@@ -128,7 +128,7 @@ class LarkEventTests(unittest.TestCase):
         lookup.assert_called_once_with('unused', config, 'om_test')
         self.assertEqual(
             receive.call_args.kwargs,
-            {'sender': 'ou_test', 'scope': 'p2p', 'delivery': 'steer'},
+            {'sender': 'ou_test', 'scope': 'p2p', 'delivery': 'steer', 'description': 'test inbound'},
         )
 
     def test_cli_consume_only_steers_when_native_mentions_include_bot(self):
@@ -288,7 +288,7 @@ class LarkEventTests(unittest.TestCase):
                     self.assertEqual(standard[0].args, ('lark', 'default', 'om_test', 'oc_test', raw, state))
                     self.assertEqual(
                         standard[0].kwargs,
-                        {'sender': 'ou_test', 'scope': 'p2p', 'delivery': 'queue'},
+                        {'sender': 'ou_test', 'scope': 'p2p', 'delivery': 'queue', 'description': 'test inbound'},
                     )
                     reacted = [c for c in receive.call_args_list if c.args[2] == 'ev_reaction']
                     self.assertEqual(len(reacted), 1)
@@ -324,6 +324,22 @@ class LarkEventTests(unittest.TestCase):
         self.assertEqual(env['LARK_CHANNEL'], '1')
         self.assertNotIn('LARKSUITE_CLI_APP_ID', env)
         self.assertNotIn('LARKSUITE_CLI_APP_SECRET', env)
+
+    def test_message_content_text_extracts_only_user_content(self):
+        self.assertEqual(lark.message_content_text(self.flat()), 'test inbound')
+        native = {
+            'header': {'event_type': 'im.message.receive_v1'},
+            'event': {'message': {
+                'message_id': 'om_1', 'chat_id': 'oc_1', 'chat_type': 'p2p',
+                'content': json.dumps({'text': '用户内容'}),
+            }},
+        }
+        self.assertEqual(lark.message_content_text(native), '用户内容')
+        self.assertEqual(lark.message_content_text({
+            'content': json.dumps({'title': '标题', 'content': [[{'tag': 'text', 'text': '正文'}]]})
+        }), '标题 正文')
+        self.assertEqual(lark.message_content_text(self.reaction()), '')
+        self.assertEqual(lark.message_content_text({'content': json.dumps({'file_key': 'file_123', 'id': 'om_1'})}), '')
 
     def test_webhook_preserves_native_message_and_challenge(self):
         mentioned = self.native()

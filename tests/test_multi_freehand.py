@@ -4070,6 +4070,23 @@ class MultiFreehandTests(unittest.TestCase):
             {"text": "  spaced  ", "conversation_id": submitted["conversationId"]},
         )
 
+    def test_channel_receive_description_overrides_inbound_default(self) -> None:
+        chat = self.create_chat("local", "descacct")
+        push_script(chat["id"], text_step("ok"))
+        self.router.receive_external(
+            "local",
+            "descacct",
+            peer="bob",
+            message={"text": "body", "id": "msg-1"},
+            description="  用户真正的输入  ",
+        )
+        self.wait(chat["id"])
+        turn = next(
+            event for event in events_of(self.home, chat["id"]) if event.get("kind") == "turn_start"
+        )
+        self.assertEqual(turn["inputs"][0]["description"], "用户真正的输入")
+        self.assertEqual(turn["inputs"][0]["message"], {"text": "body", "id": "msg-1"})
+
     def test_channel_receive_delivery_modes(self) -> None:
         queued = self.create_chat("local", "queuemode")
         push_script(queued["id"], text_step("handled"))
@@ -4533,7 +4550,7 @@ class MultiFreehandTests(unittest.TestCase):
             {
                 "source": "channel:local:default:viewer",
                 "target": f"agent:{chat['id']}",
-                "description": "inbound message from channel:local:default:viewer",
+                "description": "hello user",
                 "message": {"text": "hello user", "conversation_id": sent["conversationId"]},
                 "delivery": "remind",
             },

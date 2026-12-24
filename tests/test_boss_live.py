@@ -90,6 +90,7 @@ class BossLiveTests(unittest.TestCase):
             boss._poll_live("a", {"poll": {"replayUnread": True}}, state)
         receive.assert_called_once()
         self.assertEqual(receive.call_args.args[3]["text"], "未读")
+        self.assertEqual(receive.call_args.kwargs["description"], "未读")
 
     def test_empty_page_does_not_replay_old_messages_and_pagination_advances(self):
         state = {}

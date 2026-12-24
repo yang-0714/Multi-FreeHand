@@ -1752,6 +1752,7 @@ class Router:
         attachment: Any = None,
         expect: Any = None,
         delivery: str | None = None,
+        description: str | None = None,
     ) -> dict[str, Any]:
         channel = str(channel or "").strip()
         account = str(account or "").strip()
@@ -1779,10 +1780,13 @@ class Router:
         source = messages.channel_address(channel, account, peer)
         result: dict[str, Any] | None = None
         if chat is not None:
+            content_description = description.strip() if isinstance(description, str) else ""
+            if not content_description and isinstance(text, str):
+                content_description = text.strip()
             envelope: dict[str, Any] = {
                 "source": source,
                 "target": f"agent:{chat['id']}",
-                "description": f"inbound message from {source}",
+                "description": content_description or f"inbound message from {source}",
                 "message": body,
                 "delivery": delivery,
             }

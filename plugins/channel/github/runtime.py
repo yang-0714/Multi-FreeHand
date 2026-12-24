@@ -435,6 +435,22 @@ def _parse_event(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def message_content_text(raw: Any) -> str:
+    if not isinstance(raw, dict):
+        return ""
+    for key in ("body", "text", "content"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    subject = raw.get("subject") if isinstance(raw.get("subject"), dict) else None
+    if subject is not None:
+        title = subject.get("title")
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    title = raw.get("title")
+    return title.strip() if isinstance(title, str) else ""
+
+
 def receive_raw(
     args: dict[str, Any], state: dict[str, Any], account: str, config: dict[str, Any]
 ) -> Any:
@@ -463,6 +479,7 @@ def receive_raw(
         payload,
         state,
         lambda: _default_delivery(event["sender"], _followed_logins(account, client)),
+        description=message_content_text(payload),
     )
 
 
@@ -749,7 +766,8 @@ def _poll_account(
         }
         with tx() as state:
             result = delivery.receive(
-                PLUGIN, account, meta, event, state, lambda mode=default_mode: mode
+                PLUGIN, account, meta, event, state, lambda mode=default_mode: mode,
+                description=message_content_text(event),
             )
             cursors = _state_cursors(state)
             current = _ensure_cursor(cursors, cursor_key, now)

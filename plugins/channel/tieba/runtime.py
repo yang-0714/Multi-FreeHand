@@ -614,6 +614,16 @@ def _parse_dm_event(raw: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def message_content_text(raw: Any) -> str:
+    if not isinstance(raw, dict):
+        return ""
+    for key in ("content", "text", "message"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 def receive_raw(
     args: dict[str, Any], state: dict[str, Any], account: str, config: dict[str, Any]
 ) -> Any:
@@ -629,7 +639,8 @@ def receive_raw(
             "scope": "dm",
         }
         return delivery.receive(
-            PLUGIN, account, meta, parsed_dm["raw"], state, lambda: "queue"
+            PLUGIN, account, meta, parsed_dm["raw"], state, lambda: "queue",
+            description=message_content_text(parsed_dm["raw"]),
         )
     parsed = _parse_event(raw)
     if parsed is None:
@@ -647,7 +658,8 @@ def receive_raw(
         "scope": "mention",
     }
     return delivery.receive(
-        PLUGIN, account, meta, raw, state, lambda: _default_delivery(parsed, followed)
+        PLUGIN, account, meta, raw, state, lambda: _default_delivery(parsed, followed),
+        description=message_content_text(raw),
     )
 
 
@@ -719,7 +731,8 @@ def _poll_account(
         }
         with _state_transaction() as state:
             result = delivery.receive(
-                PLUGIN, account, meta, row, state, lambda mode=default_mode: mode
+                PLUGIN, account, meta, row, state, lambda mode=default_mode: mode,
+                description=message_content_text(row),
             )
             cursors = state.setdefault("cursors", {})
             if not isinstance(cursors, dict):
@@ -817,7 +830,10 @@ def _poll_dms(
         }
         meta = {"id": str(msg_id), "target": sender_id, "sender": sender_id, "scope": "dm"}
         with _state_transaction() as state:
-            result = delivery.receive(PLUGIN, account, meta, raw, state, lambda: "queue")
+            result = delivery.receive(
+                PLUGIN, account, meta, raw, state, lambda: "queue",
+                description=message_content_text(raw),
+            )
             cursors = state.setdefault("cursors", {})
             if not isinstance(cursors, dict):
                 cursors = {}

@@ -170,6 +170,17 @@ def event_meta(row: Any) -> dict[str, Any] | None:
     }
 
 
+def message_content_text(row: Any) -> str:
+    if not isinstance(row, dict):
+        return ""
+    event = row.get("d") if isinstance(row.get("d"), dict) else row
+    for source in (event, row):
+        content = source.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    return ""
+
+
 def _segment(value: Any) -> str:
     return urllib.parse.quote(c.need(value, "id"), safe="")
 
@@ -351,7 +362,8 @@ def listen(account: str, config: dict[str, Any]) -> None:
                     with STATE_LOCK:
                         state = c.load_state(PDIR, SEED)
                         result = delivery.receive(
-                            PLUGIN, account, meta, frame, state, lambda: _default_delivery(account, meta)
+                            PLUGIN, account, meta, frame, state, lambda: _default_delivery(account, meta),
+                            description=message_content_text(frame),
                         )
                         if result is None:
                             continue
@@ -376,7 +388,8 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         if not meta:
             raise ValueError("event is missing event id or target")
         return delivery.receive(
-            PLUGIN, account, meta, raw, state, lambda: _default_delivery(account, meta)
+            PLUGIN, account, meta, raw, state, lambda: _default_delivery(account, meta),
+            description=message_content_text(raw),
         ) or {"ignored": True}
     if op == "listen":
         listen(account, config)

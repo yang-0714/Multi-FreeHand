@@ -93,6 +93,7 @@ def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
             attachment=body.get("attachment"),
             expect=body.get("expect"),
             delivery=body.get("delivery"),
+            description=body.get("description"),
         )
     raise ValueError(f"unknown action: {action}")
 
