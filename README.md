@@ -132,9 +132,9 @@ Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、�
 
 Chat 前缀顺序为：角色与当前渠道插件说明、Other Chats、共享 `agents/shared/current.md`、自己的 `current.md`。Task 前缀只保留 Task 角色和自己的 `current.md`。两者共用的系统提示词包含固定工作区说明和 MCP 服务说明（如有）。MCP 配置变更会更新系统提示词中的对应说明，不进入每轮前缀。共享文件为空或缺失时跳过；每轮读取不生成或重写文件。
 
-共享短期状态放在 `agents/shared/current.md`（仅 Chat 每轮读取），长期记忆放在 `agents/shared/memory/`，共享技能和脚本分别放在 `agents/shared/skills/`、`agents/shared/scripts/`，behavior 行为脚本与数据放在 `agents/shared/behavior/`，Agent 直接用 bash 读写，不再经过 internal plugin CLI 或结构化状态。初始化仅在 `agents/shared/current.md` 不存在时复制内置默认人设模板，在 `agents/shared/behavior/behavior_features.py` 不存在时复制默认 behavior 脚本；已有内容即使为空也保持原样，此后由 Agent 自行修改维护。备份、迁移实例需包含 `agents/shared/`。
+共享短期状态放在 `agents/shared/current.md`（仅 Chat 每轮读取），长期记忆放在 `agents/shared/memory/`，共享技能和脚本分别放在 `agents/shared/skills/`、`agents/shared/scripts/`，behavior 绑定函数与数据放在 `agents/shared/behavior/`，Agent 直接用 bash 读写，不再经过 internal plugin CLI 或结构化状态。初始化仅在 `agents/shared/current.md` 不存在时复制内置默认人设模板，在 `agents/shared/behavior/behavior_features.py` 不存在时复制默认 behavior 模块；已有内容即使为空也保持原样，此后由 Agent 自行修改维护。备份、迁移实例需包含 `agents/shared/`。
 
-`behavior_features` 默认关闭。开启后，每个模型 step 前 runtime 会把本 step 净增的 delivery description（`type` 为 `input`，渠道用户正文或 Agent 自己写的 description）和上一步工具调用（`type` 为工具名，`description` 为工具调用 description）组装成 JSON 数组 `[{"type": "...", "description": "..."}, ...]` 传给本地脚本 `agents/shared/behavior/behavior_features.py` 的 `expect_behavior` 命令（`argv[1]`）；有效输入数组为空时不调用脚本。脚本从 stdin 读取该数组，向 stdout 写出 JSON 数组 `[{"type": "...", "description": "..."}, ...]`，其中 `type` 可以是 `output`（对应纯文本输出）或工具名，不能是 `input`。返回数组非空时 runtime 追加临时 `[harness]` note，格式为第一行 `[harness] Expected behaviors and descriptions based on past experience, for reference only:`，之后每个元素一行 `{type}: {description}`；模型调用结束后立即移除。返回空数组或空描述时不追加内容。脚本必须本地确定性运行，不调用模型或网络；默认脚本直接返回空数组。每个 step 的 trace 会记录 `{"kind": "behavior", "n": ..., "status": ...}`，状态为 `disabled`、`no_input`、`expect_error`、`no_output` 或 `injected`。
+`behavior_features` 默认关闭。开启后，runtime 在首次使用时加载 `agents/shared/behavior/*.py` 中的 Python 模块，只接受一个通过 `@behavior.bind`（`from multi_freehand.runtime import behavior`）绑定的函数；不能绑定多个函数，也不会自动扫描文件变化。每个模型 step 前，runtime 在进程内直接调用这个函数，传入本 step 净增的 delivery description（`type` 为 `input`，渠道用户正文或 Agent 自己写的 description）和上一步工具调用（`type` 为工具名，`description` 为工具调用 description）组成的列表 `[{"type": "...", "description": "..."}, ...]`；有效输入为空时不调用。函数返回同形式的列表，其中 `type` 可以是 `output`（对应纯文本输出）或工具名，不能是 `input`。返回列表非空时 runtime 追加临时 `[harness]` note，格式为第一行 `[harness] Expected behaviors and descriptions based on past experience, for reference only:`，之后每个元素一行 `{type}: {description}`；模型调用结束后立即移除。返回空列表或空描述时不追加内容。函数在 runtime 进程内运行，必须本地确定性执行，不请求外部模型或网络；如需语义匹配可在本地缓存轻量 CPU 模型，保证开销小且具泛化性；默认模块直接返回空列表。修改 behavior 文件后，Agent 需显式执行 `multi-freehand behavior reload`（control action 为 `behavior_reload`）重新加载；加载失败（语法错误、多个绑定、无绑定、无模块）时保留旧的绑定并返回错误，新绑定从后续 step 生效。每个 step 的 trace 会记录 `{"kind": "behavior", "n": ..., "status": ...}`，状态为 `disabled`、`no_input`、`expect_error`、`no_output` 或 `injected`。
 
 上下文压缩默认关闭。开启后按 `threshold_tokens` 或 `context_window - reserve_tokens` 触发摘要，保留最近约 `keep_recent_tokens`；即使关闭主动压缩，临近窗口也会兜底压缩，真实溢出时会强制压缩并重试。压缩前会移除当前 turn 的临时块，压缩后按原顺序恢复 turn prefix、仍有效的 `attachment` 和尚未满足的 `expect`，放在当前 turn 保留内容之前。
 
@@ -156,7 +156,7 @@ runtime 启动时会对所有已启用插件执行与手动启用相同的依赖
 | 内置渠道 | Local 随 runtime 启用，供工作台和桌宠共用 |
 | 外部渠道 | [飞书](plugins/channel/lark/README.md)、[QQ](plugins/channel/qq/README.md)、[B 站](plugins/channel/bili/README.md)、[百度贴吧](plugins/channel/tieba/README.md)、[GitHub](plugins/channel/github/README.md) |
 | 工具插件 | [番茄小说](plugins/tool/fanqie/README.md)：搜索/阅读番茄小说、扫码书架与划线、本地书架笔记与统计 |
-| 共享状态 | `agents/shared/current.md` 保存仅 Chat 每轮注入的短期共享状态，`agents/shared/memory/` 保存长期记忆，`agents/shared/skills/` 和 `agents/shared/scripts/` 保存共享技能与脚本，`agents/shared/behavior/` 保存 behavior 脚本与数据；由 runtime 直接管理，无插件 CLI |
+| 共享状态 | `agents/shared/current.md` 保存仅 Chat 每轮注入的短期共享状态，`agents/shared/memory/` 保存长期记忆，`agents/shared/skills/` 和 `agents/shared/scripts/` 保存共享技能与脚本，`agents/shared/behavior/` 保存通过 `@behavior.bind` 绑定的唯一 behavior 函数与数据；由 runtime 直接管理，无插件 CLI |
 | 运行后端 | [ABox 连接与部署](plugins/backend/abox/README.md) |
 
 MCP Server 配置在 `<home>/config.json` 的 `mcp_servers` 中；它们不增加模型工具，而是通过 `multi-freehand mcp` 从 `bash` 调用：
@@ -183,9 +183,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
     "enabled": false
   },
   "behavior_features": {
-    "enabled": false,
-    "script": "agents/shared/behavior/behavior_features.py",
-    "timeout_s": 5
+    "enabled": false
   },
   "context_warning_percent": 50,
   "task_archive_grace_hours": 24,
@@ -210,7 +208,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 
 - 模型按 `model_routing.agents.<id>`、`model_routing.roles.<chat|task>` 的顺序选择；未配置角色默认和 Agent 覆盖的 Agent 无法调用模型；`agent_settings.<id>.reasoning_effort` 设置推理强度。
 - `compaction` 默认关闭；支持 `enabled`、`threshold_tokens`、`reserve_tokens`、`keep_recent_tokens` 和 `model_overrides`。
-- `behavior_features` 默认关闭；支持 `enabled`、`script`（默认 `agents/shared/behavior/behavior_features.py`）和 `timeout_s`（默认 `5` 秒）。
+- `behavior_features` 默认关闭；支持 `enabled`（布尔值），可在 Web 设置 `General → Behavior` 中开关。开启后使用 `agents/shared/behavior/*.py` 中唯一绑定的 behavior 函数，修改文件后执行 `multi-freehand behavior reload` 显式重载。
 - `context_warning_percent` 默认 `50`，设为 `0` 关闭上下文占用提醒。
 - `task_archive_grace_hours` 默认 `24`（1 天），同时控制 Task 清理提醒的结束时间阈值和 `merge` 延迟归档的宽限时间；设为 `0` 时结束即可归档。
 - `budget` 控制高余额定期唤醒：只有目标 Chat 空闲且余额高于 `thresholdYuan` 时才发送唤醒消息；`enabled` 为布尔值，其余金额和秒数为数字。
@@ -232,7 +230,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 - 打开 Agent 工作台，查看任务树、事件和工作状态，折叠/展开每个 Agent；
 - 查看每个 step 的 Trace：实际请求上下文与本轮上下文的分段、工具调用和 token/费用；
 - 在 Timeline 中拖动时间窗口查看历史记录；暂停跟随最新时仍会按新窗口取数；
-- 调整模型、Agent 覆盖项、自动压缩、上下文提醒、Task 归档宽限、余额唤醒、存储清理和插件配置。
+- 调整模型、Agent 覆盖项、自动压缩、上下文提醒、行为指导、Task 归档宽限、余额唤醒、存储清理和插件配置。
 
 ## Home 目录
 
@@ -250,7 +248,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 │   └── shared/
 │       ├── current.md          # 所有 Chat 每轮读取的短期共享状态
 │       ├── behavior/
-│       │   └── behavior_features.py  # 默认 behavior 脚本（返回空数组，可替换）
+│       │   └── behavior_features.py  # 默认 behavior 模块（用 @behavior.bind 绑定一个函数）
 │       ├── memory/             # Agent 用 bash 自由读写的长期记忆
 │       ├── scripts/            # 共享可复用脚本，初始化时生成
 │       └── skills/             # 共享技能，初始化时生成
@@ -270,7 +268,7 @@ Agent 的 `bash` 工作目录固定为 `<home>` 本身，不通过配置修改�
 
 渠道插件收到的每条原始入站消息（包括投递结果为 `none` 的消息）都会归档到绑定 Chat 的 `states/<id>/messages.jsonl`，每行一条 JSON，字段为 `at`、`account`、`id`、`peer`、`sender`、`scope`、`delivery`、`raw`，便于 Agent 快速查看历史消息；记录最多保留 24 小时，超过 1 天的消息会在下次写入归档时丢弃。
 
-升级已有实例时，先停止 Web 和 runtime 并备份 home（含 `agents/shared/`）。更新运行时代码后执行 `multi-freehand --home <home> init`，缺失的 `agents/shared/current.md` 和 `agents/shared/behavior/behavior_features.py` 会从内置默认模板补齐；如需保留旧版 `shared/plugins/persona/CHAT_PREFIX.md` 中的人设，先手工复制到 `agents/shared/current.md`。执行 `multi-freehand --home <home> migrate` 搬迁旧 Agent 布局数据和旧插件状态（`<home>/plugins/.../state`、旧 `state/<plugin>` 等会迁入 `states/plugins/<plugin-id>/`），再启动服务。迁移不覆盖冲突文件；旧实例遗留的 `<home>/plugins/` 目录不会被自动删除，但内置插件优先从仓库加载。正常启动不读取旧 Agent 布局。
+升级已有实例时，先停止 Web 和 runtime 并备份 home（含 `agents/shared/`）。更新运行时代码后执行 `multi-freehand --home <home> init`，缺失的 `agents/shared/current.md` 和 `agents/shared/behavior/behavior_features.py` 会从内置默认模板补齐；如需保留旧版 `shared/plugins/persona/CHAT_PREFIX.md` 中的人设，先手工复制到 `agents/shared/current.md`。旧版 behavior 脚本需改为通过 `@behavior.bind` 绑定一个函数，并在 runtime 启动后执行 `multi-freehand behavior reload`。执行 `multi-freehand --home <home> migrate` 搬迁旧 Agent 布局数据和旧插件状态（`<home>/plugins/.../state`、旧 `state/<plugin>` 等会迁入 `states/plugins/<plugin-id>/`），再启动服务。迁移不覆盖冲突文件；旧实例遗留的 `<home>/plugins/` 目录不会被自动删除，但内置插件优先从仓库加载。正常启动不读取旧 Agent 布局。
 
 ## 安全
 
@@ -292,7 +290,7 @@ python3 -m unittest discover -s tests
 
 - `multi_freehand/cli.py`：CLI 与本地控制服务；
 - `multi_freehand/runtime/{router,worker,mailbox}.py`：路由、工作队列和 turn 执行；
-- `multi_freehand/runtime/{agent,providers,compaction,behavior}.py`：ReAct 循环、工具、provider、上下文压缩与 behavior 脚本 hook；
+- `multi_freehand/runtime/{agent,providers,compaction,behavior}.py`：ReAct 循环、工具、provider、上下文压缩与 behavior 绑定/进程内调用；
 - `multi_freehand/runtime/{viewer,viewertrace}.py` 与 `web/`：Web 工作台和 Trace；
 - `multi_freehand/runtime/{plugin_registry,plugin_settings,plugins}.py`：插件发现、配置、安装与钩子；
 - `multi_freehand/runtime/{mcp,prompts}.py`：MCP 与提示词；

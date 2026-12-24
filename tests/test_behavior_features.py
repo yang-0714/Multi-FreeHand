@@ -1,40 +1,90 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from multi_freehand.runtime import calltrace, config as cfg, prompts
+from multi_freehand import cli
+from multi_freehand.runtime import behavior, calltrace, config as cfg, control, instance_api, prompts
 from multi_freehand.runtime.agent import Agent, ModelError, item_text
 
 
-BEHAVIOR_SCRIPT = r"""
+BEHAVIOR_MODULE = r"""
 import json
-import sys
 from pathlib import Path
 
-command = sys.argv[1]
-data = json.load(sys.stdin)
-with (Path.cwd() / "call-log.jsonl").open("a", encoding="utf-8") as log:
-    log.write(json.dumps({"command": command, "input": data}, ensure_ascii=False) + "\n")
+from multi_freehand.runtime import behavior
 
-if command == "expect_behavior":
-    descriptions = [entry.get("description", "") for entry in data if isinstance(entry, dict)]
+
+LOG = Path(__file__).resolve().parents[3] / "call-log.jsonl"
+
+
+@behavior.bind
+def expect_behavior(inputs):
+    with LOG.open("a", encoding="utf-8") as log:
+        log.write(json.dumps({"inputs": inputs}, ensure_ascii=False) + "\n")
+    descriptions = [entry.get("description", "") for entry in inputs if isinstance(entry, dict)]
     if "empty-out" in descriptions:
-        output = []
-    elif "two-out" in descriptions:
-        output = [
+        return []
+    if "two-out" in descriptions:
+        return [
             {"type": "output", "description": "answer briefly"},
             {"type": "bash", "description": "inspect price"},
         ]
-    elif any(description.strip() == "inspect price" for description in descriptions):
-        output = [{"type": "output", "description": "second expected"}]
-    elif any(description.strip() for description in descriptions):
-        output = [{"type": "output", "description": "first expected"}]
-    else:
-        output = []
-    print(json.dumps(output, ensure_ascii=False))
-else:
-    raise SystemExit("unknown command: " + command)
+    if any(description.strip() == "inspect price" for description in descriptions):
+        return [{"type": "output", "description": "second expected"}]
+    if any(description.strip() for description in descriptions):
+        return [{"type": "output", "description": "first expected"}]
+    return []
+"""
+
+
+TWO_BIND_MODULE = r"""
+from multi_freehand.runtime import behavior
+
+
+@behavior.bind
+def first(inputs):
+    return []
+
+
+@behavior.bind
+def second(inputs):
+    return []
+"""
+
+
+INVALID_OUTPUT_MODULE = r"""
+from multi_freehand.runtime import behavior
+
+
+@behavior.bind
+def expect_behavior(inputs):
+    return [{"type": "input", "description": "bad"}]
+"""
+
+
+RAISING_MODULE = r"""
+from multi_freehand.runtime import behavior
+
+
+@behavior.bind
+def expect_behavior(inputs):
+    raise ValueError("boom")
+"""
+
+
+def behavior_module(description: str) -> str:
+    return f"""
+from multi_freehand.runtime import behavior
+
+
+@behavior.bind
+def expect_behavior(inputs):
+    return [{{"type": "output", "description": {description!r}}}]
 """
 
 
@@ -84,8 +134,8 @@ class BehaviorFeatureTests(unittest.TestCase):
         self.home = Path(tmp.name) / "home"
         self.session = Path(tmp.name) / "session"
         cfg.ensure_layout(self.home)
-        self.script = self.home / "agents/shared/behavior/behavior_features.py"
-        self.script.write_text(BEHAVIOR_SCRIPT, encoding="utf-8")
+        self.module = self.home / "agents/shared/behavior/behavior_features.py"
+        self.module.write_text(BEHAVIOR_MODULE, encoding="utf-8")
         self.log = self.home / "call-log.jsonl"
 
     def agent(self, *, enabled: bool = True) -> Agent:
@@ -94,21 +144,27 @@ class BehaviorFeatureTests(unittest.TestCase):
         agent = Agent(session)
         agent.log_to_stderr = False
         agent.cfg["status_line"] = False
-        agent.cfg["behavior_features"] = {"enabled": enabled, "timeout_s": 2}
+        agent.cfg["behavior_features"] = {"enabled": enabled}
         agent.instance_home = self.home
         agent.workdir = self.home
         agent.save_transcript()
         return agent
 
-    def calls(self, command: str | None = None) -> list[dict]:
+    def calls(self) -> list[list[dict]]:
         if not self.log.exists():
             return []
         rows = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines() if line]
-        return [row for row in rows if command is None or row.get("command") == command]
+        return [row.get("inputs") for row in rows]
 
     def behavior_records(self, agent: Agent) -> list[dict]:
         reader = calltrace.Reader(agent.trace.dir)
         return [rec for rec in reader.notes if rec.get("kind") == "behavior"]
+
+    def journal_records(self, agent: Agent) -> list[dict]:
+        journal = agent.log_dir / "journal.jsonl"
+        if not journal.exists():
+            return []
+        return [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines() if line]
 
     def test_note_is_injected_for_user_step_and_removed_after_call(self):
         agent = self.agent()
@@ -136,19 +192,18 @@ class BehaviorFeatureTests(unittest.TestCase):
         self.assertIn("tool-out", transcript)
         self.assertNotIn("[harness]", transcript)
 
-        calls = self.calls("expect_behavior")
         self.assertEqual(
-            [row["input"] for row in calls],
+            self.calls(),
             [
                 [{"type": "input", "description": "查价格"}],
                 [{"type": "bash", "description": "inspect price"}],
             ],
         )
-        behavior = self.behavior_records(agent)
-        self.assertEqual([rec["status"] for rec in behavior], ["injected", "injected"])
+        records = self.behavior_records(agent)
+        self.assertEqual([rec["status"] for rec in records], ["injected", "injected"])
         reader = calltrace.Reader(agent.trace.dir)
-        self.assertTrue(all(rec["n"] in reader.requests for rec in behavior))
-        self.assertNotIn("match", behavior[0])
+        self.assertTrue(all(rec["n"] in reader.requests for rec in records))
+        self.assertNotIn("match", records[0])
         self.assertFalse((self.home / "runtime/behavior/cases.jsonl").exists())
         self.assertIsNone(agent._behavior_note_item)
         self.assertIsNone(agent._behavior_status)
@@ -162,9 +217,9 @@ class BehaviorFeatureTests(unittest.TestCase):
         self.assertEqual(status, "done")
 
         reader = calltrace.Reader(agent.trace.dir)
-        behavior = [rec for rec in reader.notes if rec.get("kind") == "behavior"]
-        self.assertEqual(len(behavior), 1)
-        record = behavior[0]
+        records = [rec for rec in reader.notes if rec.get("kind") == "behavior"]
+        self.assertEqual(len(records), 1)
+        record = records[0]
         self.assertEqual(record["status"], "injected")
         n = record["n"]
         self.assertIn(n, reader.requests)
@@ -197,13 +252,10 @@ class BehaviorFeatureTests(unittest.TestCase):
         status, _ = agent.run_turn()
         self.assertEqual(status, "done")
 
-        calls = self.calls("expect_behavior")
-        self.assertEqual([row["input"] for row in calls], [[{"type": "input", "description": "real question"}]])
+        self.assertEqual(self.calls(), [[{"type": "input", "description": "real question"}]])
         self.assertEqual([rec["status"] for rec in self.behavior_records(agent)], ["injected"])
 
     def test_behavior_input_uses_delivery_description(self):
-        from types import SimpleNamespace
-
         from multi_freehand.runtime.worker import Worker
 
         agent = self.agent()
@@ -220,10 +272,7 @@ class BehaviorFeatureTests(unittest.TestCase):
         agent.call_model = lambda: trace_response(agent, text_response("OK final reply"))
         status, _ = agent.run_turn()
         self.assertEqual(status, "done")
-        self.assertEqual(
-            [row["input"] for row in self.calls("expect_behavior")],
-            [[{"type": "input", "description": "用户真实输入"}]],
-        )
+        self.assertEqual(self.calls(), [[{"type": "input", "description": "用户真实输入"}]])
 
     def test_empty_effective_input_skips_expect_behavior(self):
         agent = self.agent()
@@ -247,11 +296,11 @@ class BehaviorFeatureTests(unittest.TestCase):
         agent.call_model = lambda: trace_response(agent, text_response("plain reply"))
         status, _ = agent.run_turn()
         self.assertEqual(status, "done")
-        self.assertFalse(self.log.exists())
+        self.assertEqual(self.calls(), [])
         self.assertEqual([rec["status"] for rec in self.behavior_records(agent)], ["no_input"])
 
-    def test_default_script_returns_empty_output_without_error(self):
-        self.script.unlink()
+    def test_default_module_returns_empty_output_without_error(self):
+        self.module.unlink()
         cfg.ensure_layout(self.home)
         agent = self.agent()
         agent.append_step_input(agent.provider.user([{"type": "input_text", "text": "查价格"}]))
@@ -266,10 +315,7 @@ class BehaviorFeatureTests(unittest.TestCase):
         self.assertEqual(status, "done")
         self.assertFalse(any("[harness]" in text for text in seen))
         self.assertEqual([rec["status"] for rec in self.behavior_records(agent)], ["no_output"])
-        journal = agent.log_dir / "journal.jsonl"
-        if journal.exists():
-            records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
-            self.assertFalse(any(rec.get("kind") == "behavior_error" for rec in records))
+        self.assertFalse(any(rec.get("kind") == "behavior_error" for rec in self.journal_records(agent)))
 
     def test_two_outputs_render_one_per_line(self):
         agent = self.agent()
@@ -289,11 +335,7 @@ class BehaviorFeatureTests(unittest.TestCase):
         )
 
     def test_output_type_input_is_rejected(self):
-        self.script.write_text(
-            "import json, sys\njson.load(sys.stdin)\n"
-            "print(json.dumps([{'type': 'input', 'description': 'bad'}]))\n",
-            encoding="utf-8",
-        )
+        self.module.write_text(INVALID_OUTPUT_MODULE, encoding="utf-8")
         agent = self.agent()
         agent.append_step_input(agent.provider.user([{"type": "input_text", "text": "查价格"}]))
         seen: list[str] = []
@@ -307,11 +349,9 @@ class BehaviorFeatureTests(unittest.TestCase):
         self.assertEqual(status, "done")
         self.assertEqual([rec["status"] for rec in self.behavior_records(agent)], ["expect_error"])
         self.assertFalse(any("Expected behaviors and descriptions based on past experience" in text for text in seen))
-        journal = agent.log_dir / "journal.jsonl"
-        records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
         self.assertTrue(any(
             rec.get("kind") == "behavior_error" and "input" in rec.get("error", "")
-            for rec in records
+            for rec in self.journal_records(agent)
         ))
 
     def test_empty_output_injects_no_note(self):
@@ -327,16 +367,13 @@ class BehaviorFeatureTests(unittest.TestCase):
         status, _ = agent.run_turn()
         self.assertEqual(status, "done")
 
-        self.assertEqual(
-            [row["input"] for row in self.calls("expect_behavior")],
-            [[{"type": "input", "description": "empty-out"}]],
-        )
+        self.assertEqual(self.calls(), [[{"type": "input", "description": "empty-out"}]])
         self.assertFalse(any("Expected behaviors and descriptions based on past experience" in text for text in seen))
-        behavior = self.behavior_records(agent)
-        self.assertEqual([rec["status"] for rec in behavior], ["no_output"])
-        self.assertNotIn("match", behavior[0])
+        records = self.behavior_records(agent)
+        self.assertEqual([rec["status"] for rec in records], ["no_output"])
+        self.assertNotIn("match", records[0])
 
-    def test_disabled_behavior_does_not_invoke_script(self):
+    def test_disabled_behavior_does_not_call_behavior(self):
         agent = self.agent(enabled=False)
         agent.append_step_input(agent.provider.user([{"type": "input_text", "text": "查价格"}]))
         seen: list[str] = []
@@ -348,12 +385,12 @@ class BehaviorFeatureTests(unittest.TestCase):
         agent.call_model = model
         status, _ = agent.run_turn()
         self.assertEqual(status, "done")
-        self.assertFalse(self.log.exists())
+        self.assertEqual(self.calls(), [])
         self.assertEqual([rec["status"] for rec in self.behavior_records(agent)], ["disabled"])
         self.assertFalse(any("Expected behaviors and descriptions based on past experience" in text for text in seen))
 
-    def test_missing_script_does_not_block_loop(self):
-        self.script.unlink()
+    def test_missing_module_does_not_block_loop(self):
+        self.module.unlink()
         agent = self.agent()
         agent.append_step_input(agent.provider.user([{"type": "input_text", "text": "查价格"}]))
         agent.tool_bash = lambda args, k: "tool-out"
@@ -374,16 +411,12 @@ class BehaviorFeatureTests(unittest.TestCase):
             [rec["status"] for rec in self.behavior_records(agent)],
             ["expect_error", "expect_error"],
         )
-        journal = agent.log_dir / "journal.jsonl"
-        records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
         self.assertTrue(any(
-            rec.get("kind") == "behavior_error" and "script not found" in rec.get("error", "")
-            for rec in records
+            rec.get("kind") == "behavior_error" and "no behavior module found" in rec.get("error", "")
+            for rec in self.journal_records(agent)
         ))
 
     def test_hook_exception_does_not_block_loop(self):
-        from unittest import mock
-
         agent = self.agent()
         agent.append_step_input(agent.provider.user([{"type": "input_text", "text": "查价格"}]))
         agent.call_model = lambda: trace_response(agent, text_response("plain reply"))
@@ -393,8 +426,8 @@ class BehaviorFeatureTests(unittest.TestCase):
         self.assertEqual(status, "done")
         self.assertEqual([rec["status"] for rec in self.behavior_records(agent)], ["expect_error"])
 
-    def test_script_error_does_not_block_model_call(self):
-        self.script.write_text("print('not json')\n", encoding="utf-8")
+    def test_module_syntax_error_does_not_block_model_call(self):
+        self.module.write_text("def broken(:\n", encoding="utf-8")
         agent = self.agent()
         agent.append_step_input(agent.provider.user([{"type": "input_text", "text": "查价格"}]))
         seen: list[str] = []
@@ -407,27 +440,33 @@ class BehaviorFeatureTests(unittest.TestCase):
         status, _ = agent.run_turn()
         self.assertEqual(status, "done")
         self.assertFalse(any("Expected behaviors and descriptions based on past experience" in text for text in seen))
-        behavior = self.behavior_records(agent)
-        self.assertEqual([rec["status"] for rec in behavior], ["expect_error"])
-        self.assertNotIn("match", behavior[0])
-        journal = agent.log_dir / "journal.jsonl"
-        records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
-        self.assertTrue(any(rec.get("kind") == "behavior_error" and rec.get("command") == "expect_behavior"
-                            for rec in records))
+        records = self.behavior_records(agent)
+        self.assertEqual([rec["status"] for rec in records], ["expect_error"])
+        self.assertNotIn("match", records[0])
+        self.assertTrue(any(
+            rec.get("kind") == "behavior_error" and "SyntaxError" in rec.get("error", "")
+            for rec in self.journal_records(agent)
+        ))
 
-    def test_invalid_utf8_script_output_does_not_block_model_call(self):
-        self.script.write_bytes(b"import sys\nsys.stdout.buffer.write(b'\\xff\\xfe')\n")
+    def test_function_error_does_not_block_model_call(self):
+        self.module.write_text(RAISING_MODULE, encoding="utf-8")
         agent = self.agent()
         agent.append_step_input(agent.provider.user([{"type": "input_text", "text": "查价格"}]))
-        agent.call_model = lambda: trace_response(agent, text_response("plain reply"))
+        seen: list[str] = []
+
+        def model():
+            seen.extend(item_text(item) for item in agent.items)
+            return trace_response(agent, text_response("plain reply"))
+
+        agent.call_model = model
         status, _ = agent.run_turn()
         self.assertEqual(status, "done")
-        behavior = self.behavior_records(agent)
-        self.assertEqual([rec["status"] for rec in behavior], ["expect_error"])
-        journal = agent.log_dir / "journal.jsonl"
-        records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
-        self.assertTrue(any(rec.get("kind") == "behavior_error" and rec.get("command") == "expect_behavior"
-                            for rec in records))
+        self.assertFalse(any("Expected behaviors and descriptions based on past experience" in text for text in seen))
+        self.assertEqual([rec["status"] for rec in self.behavior_records(agent)], ["expect_error"])
+        self.assertTrue(any(
+            rec.get("kind") == "behavior_error" and "ValueError: boom" in rec.get("error", "")
+            for rec in self.journal_records(agent)
+        ))
 
     def test_failed_model_call_records_injected(self):
         agent = self.agent()
@@ -443,35 +482,171 @@ class BehaviorFeatureTests(unittest.TestCase):
         agent.call_model = model
         status, _ = agent.run_turn()
         self.assertEqual(status, "error")
-        behavior = self.behavior_records(agent)
-        self.assertEqual([rec["status"] for rec in behavior], ["injected"])
-        self.assertNotIn("match", behavior[0])
+        records = self.behavior_records(agent)
+        self.assertEqual([rec["status"] for rec in records], ["injected"])
+        self.assertNotIn("match", records[0])
 
     def test_system_prompt_describes_behavior_step_hook(self):
         for enabled in (True, False):
             cfg.write_config(self.home, {"behavior_features": {"enabled": enabled}})
             prompt = prompts.system_prompt(self.home)
             self.assertNotIn("Behavior features", prompt)
-            self.assertIn("agents/shared/behavior/behavior_features.py", prompt)
-            self.assertIn("expect_behavior", prompt)
-            self.assertIn(
-                "passing new behavior for this step",
-                prompt,
-            )
+            self.assertNotIn("register", prompt.lower())
+            self.assertIn("agents/shared/behavior/", prompt)
+            self.assertIn("from multi_freehand.runtime import behavior", prompt)
+            self.assertIn("@behavior.bind", prompt)
+            self.assertIn("only one function can be bound in total", prompt)
+            self.assertIn("Only one function can be bound in total", prompt)
+            self.assertIn("multi-freehand behavior reload", prompt)
+            self.assertIn("single behavior function bound from the Python files in `agents/shared/behavior/`", prompt)
             self.assertIn(
                 "Behavior is a `type` and `description` pair: `type` is `input` for a newly delivered message "
                 "or a tool name for a previous step's tool call, with `description` summarizing it.",
                 prompt,
             )
             self.assertIn(
-                "The script returns expected behaviors in the same form; their `type` is `output` for a plain "
-                "text reply or a tool name.",
+                "The behavior function accepts a list of these items and returns expected behaviors in the same "
+                "form; their `type` is `output` for a plain text reply or a tool name.",
                 prompt,
             )
             self.assertIn("At the end of the step, the expected behavior is removed.", prompt)
             self.assertNotIn("Your tools and their fields and usage are described in the tool definitions.", prompt)
             self.assertNotIn("Memory is the spiritual preservation", prompt)
             self.assertNotIn("empty reply is recommended", prompt)
+
+
+class BehaviorBindingTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home"
+        cfg.ensure_layout(self.home)
+        self.module = self.home / "agents/shared/behavior/behavior_features.py"
+        self.config = {"behavior_features": {"enabled": True}}
+        self.inputs = [{"type": "input", "description": "查价格"}]
+
+    def expect(self):
+        return behavior.expect_behavior(self.home, self.config, self.inputs)
+
+    def test_bind_outside_loading_is_rejected(self):
+        with self.assertRaises(RuntimeError):
+            behavior.bind(lambda inputs: [])
+
+    def test_second_bind_is_rejected(self):
+        self.module.write_text(TWO_BIND_MODULE, encoding="utf-8")
+        result = behavior.reload(self.home)
+        self.assertFalse(result["ok"])
+        self.assertIn("only one behavior function can be bound", result["error"])
+        output, error = self.expect()
+        self.assertIsNone(output)
+        self.assertIn("only one behavior function can be bound", error)
+
+    def test_second_bind_in_another_file_is_rejected(self):
+        self.module.write_text(behavior_module("first"), encoding="utf-8")
+        (self.module.parent / "second.py").write_text(behavior_module("second"), encoding="utf-8")
+        result = behavior.reload(self.home)
+        self.assertFalse(result["ok"])
+        self.assertIn("only one behavior function can be bound", result["error"])
+
+    def test_any_python_file_can_bind_the_function(self):
+        self.module.unlink()
+        custom = self.module.parent / "custom.py"
+        custom.write_text(
+            "from multi_freehand.runtime import behavior\n\n"
+            "@behavior.bind\n"
+            "def guide(inputs):\n"
+            "    return [{'type': 'output', 'description': 'custom'}]\n",
+            encoding="utf-8",
+        )
+        result = behavior.reload(self.home)
+        self.assertEqual(
+            result,
+            {"ok": True, "file": "agents/shared/behavior/custom.py", "function": "guide"},
+        )
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "custom"}], None))
+
+    def test_reload_applies_edits_only_after_explicit_reload(self):
+        self.module.write_text(behavior_module("first"), encoding="utf-8")
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "first"}], None))
+        self.module.write_text(behavior_module("second"), encoding="utf-8")
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "first"}], None))
+
+        result = behavior.reload(self.home)
+        self.assertEqual(
+            result,
+            {"ok": True, "file": "agents/shared/behavior/behavior_features.py", "function": "expect_behavior"},
+        )
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "second"}], None))
+
+    def test_failed_reload_keeps_old_binding(self):
+        self.module.write_text(behavior_module("old"), encoding="utf-8")
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "old"}], None))
+
+        self.module.write_text("def broken(:\n", encoding="utf-8")
+        failed = behavior.reload(self.home)
+        self.assertFalse(failed["ok"])
+        self.assertIn("SyntaxError", failed["error"])
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "old"}], None))
+
+        self.module.write_text(behavior_module("new"), encoding="utf-8")
+        self.assertTrue(behavior.reload(self.home)["ok"])
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "new"}], None))
+
+    def test_reload_rejects_no_binding_and_no_module(self):
+        self.module.write_text("VALUE = 1\n", encoding="utf-8")
+        result = behavior.reload(self.home)
+        self.assertFalse(result["ok"])
+        self.assertIn("no behavior function bound", result["error"])
+
+        self.module.unlink()
+        result = behavior.reload(self.home)
+        self.assertFalse(result["ok"])
+        self.assertIn("no behavior module found", result["error"])
+
+    def test_runtime_settings_expose_behavior_switch(self):
+        self.assertFalse(instance_api.runtime_settings_payload(self.home)["behaviorFeatures"]["enabled"])
+        updated = instance_api.update_runtime_settings(self.home, {"behaviorFeatures": {"enabled": True}})
+        self.assertTrue(updated["behaviorFeatures"]["enabled"])
+        self.assertIs(cfg.read_config(self.home)["behavior_features"]["enabled"], True)
+
+        cfg.write_config(self.home, {"behavior_features": True})
+        self.assertTrue(instance_api.runtime_settings_payload(self.home)["behaviorFeatures"]["enabled"])
+        updated = instance_api.update_runtime_settings(self.home, {"behaviorFeatures": {"enabled": False}})
+        self.assertFalse(updated["behaviorFeatures"]["enabled"])
+        self.assertIs(cfg.read_config(self.home)["behavior_features"]["enabled"], False)
+
+        for bad in ({"enabled": "true"}, {"enabled": 1}, {"enabled": True, "extra": 1}):
+            with self.assertRaises(ValueError):
+                instance_api.update_runtime_settings(self.home, {"behaviorFeatures": bad})
+        with self.assertRaises(ValueError):
+            instance_api.update_runtime_settings(self.home, {"behaviorFeatures": True})
+
+    def test_reload_action_and_cli(self):
+        self.module.write_text(behavior_module("reloaded"), encoding="utf-8")
+        result = control.dispatch(SimpleNamespace(home=self.home), {"action": "behavior_reload"})
+        self.assertEqual(
+            result,
+            {"ok": True, "file": "agents/shared/behavior/behavior_features.py", "function": "expect_behavior"},
+        )
+        self.assertEqual(self.expect(), ([{"type": "output", "description": "reloaded"}], None))
+
+        parser = cli.build_parser()
+        args = cli.parse(parser, ["behavior", "reload"])
+        with mock.patch.object(
+            cli, "_post",
+            return_value={"ok": True, "file": "agents/shared/behavior/behavior_features.py",
+                          "function": "expect_behavior"},
+        ) as post:
+            self.assertEqual(args.func(args), 0)
+        post.assert_called_once_with({"action": "behavior_reload"})
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "_post", return_value={"ok": False, "error": "bad module"}):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = args.func(args)
+        self.assertEqual(code, 1)
+        self.assertIn("bad module", out.getvalue())
+        self.assertIn("bad module", err.getvalue())
 
 
 if __name__ == "__main__":

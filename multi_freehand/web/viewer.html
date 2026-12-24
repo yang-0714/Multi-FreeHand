@@ -335,6 +335,15 @@
             <input id="contextWarningPercent" type="number" step="1" min="0" max="100" placeholder="50" aria-label="压缩提示阈值百分比">
           </div>
           <p class="lede" id="compactionStatus" role="status" hidden></p>
+          <h3>Behavior</h3>
+          <div class="card">
+            <div class="what">
+              <b>行为指导</b>
+              <span>每个模型 step 前调用 agents/shared/behavior/ 中绑定的唯一函数，并注入临时行为提示；关闭时不加载和调用</span>
+            </div>
+            <button type="button" class="switch" id="behaviorEnabled" role="switch" aria-checked="false" aria-label="启用行为指导"></button>
+          </div>
+          <p class="lede" id="behaviorStatus" role="status" hidden></p>
           <h3>存储与清理</h3>
           <div class="card">
             <div class="what">
@@ -1373,6 +1382,7 @@ function renderRuntimeSettings(force) {
   var wake = runtime.wake || {};
   var comp = runtime.compaction || {};
   var retention = runtime.retention || {};
+  var beh = runtime.behaviorFeatures || {};
   $('wakeEnabled').setAttribute('aria-checked', String(wake.enabled !== false));
   setRuntimeInput('wakeCap', wake.capYuan, force);
   setRuntimeInput('wakeRefill', wake.refillYuanPerMinute, force);
@@ -1380,6 +1390,7 @@ function renderRuntimeSettings(force) {
   setRuntimeInput('wakeInterval', wake.intervalSeconds, force);
   $('compactionEnabled').setAttribute('aria-checked', String(Boolean(comp.enabled)));
   $('statusLineEnabled').setAttribute('aria-checked', String(runtime.statusLine !== false));
+  $('behaviorEnabled').setAttribute('aria-checked', String(Boolean(beh.enabled)));
   setRuntimeInput('contextWindow', runtime.contextWindow, force);
   setRuntimeInput('maxOutputTokens', runtime.maxOutputTokens, force);
   setRuntimeInput('compactionThreshold', comp.thresholdTokens, force);
@@ -4138,6 +4149,11 @@ $('statusLineEnabled').addEventListener('click', function () {
   var enabled = this.getAttribute('aria-checked') !== 'true';
   this.setAttribute('aria-checked', String(enabled));
   saveRuntimeSettings({ statusLine: enabled }, 'compactionStatus', '上下文设置已保存');
+});
+$('behaviorEnabled').addEventListener('click', function () {
+  var enabled = this.getAttribute('aria-checked') !== 'true';
+  this.setAttribute('aria-checked', String(enabled));
+  saveRuntimeSettings({ behaviorFeatures: { enabled: enabled } }, 'behaviorStatus', '行为指导设置已保存');
 });
 bindRuntimeNumber('wakeCap', 'wake', 'capYuan', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeRefill', 'wake', 'refillYuanPerMinute', 'wakeStatus', '唤醒设置已保存');

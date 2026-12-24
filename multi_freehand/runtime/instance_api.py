@@ -15,7 +15,7 @@ from typing import Any
 
 from . import local_channel, trace_delta
 from . import credentials
-from . import budget as wake_budget, channels as channel_accounts, compaction, config as cfg, plugin_registry, plugins, retention, viewertrace
+from . import behavior, budget as wake_budget, channels as channel_accounts, compaction, config as cfg, plugin_registry, plugins, retention, viewertrace
 
 DEFAULT_CONVERSATION_ID = "default"
 DEFAULT_LOCAL_ACCOUNT = "default"
@@ -614,6 +614,7 @@ def runtime_settings_payload(home: Path) -> dict[str, Any]:
         "wake": wake,
         "compaction": compaction_view,
         "retention": retention.settings(config),
+        "behaviorFeatures": {"enabled": behavior.settings(config)["enabled"]},
         "taskArchiveGraceHours": cfg.task_archive_grace_hours(config),
         "contextWindow": context_window if type(context_window) is int and context_window > 0 else None,
         "maxOutputTokens": max_output if type(max_output) is int and max_output > 0 else None,
@@ -689,6 +690,24 @@ def update_runtime_settings(home: Path, payload: dict[str, Any]) -> dict[str, An
                 comp[target_key] = raw_value
         compaction.validate(comp)
         updated["compaction"] = comp
+
+    if "behaviorFeatures" in payload:
+        patch = payload.get("behaviorFeatures")
+        if not isinstance(patch, dict):
+            raise ValueError("behaviorFeatures settings must be an object")
+        unknown = set(patch) - {"enabled"}
+        if unknown:
+            raise ValueError(f"Unsupported behaviorFeatures settings: {', '.join(sorted(unknown))}")
+        behavior_cfg = (
+            dict(config.get("behavior_features"))
+            if isinstance(config.get("behavior_features"), dict)
+            else {}
+        )
+        if "enabled" in patch:
+            if not isinstance(patch.get("enabled"), bool):
+                raise ValueError("behaviorFeatures.enabled must be boolean")
+            behavior_cfg["enabled"] = patch["enabled"]
+        updated["behavior_features"] = behavior_cfg
 
     if "retention" in payload:
         patch = payload.get("retention")

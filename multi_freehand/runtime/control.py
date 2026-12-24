@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
 from .router import Router
-from . import instance_api
+from . import behavior, instance_api
 
 
 def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
@@ -57,6 +57,8 @@ def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
     if action == "budget_poll":
         router.request_budget_poll()
         return {"ok": True}
+    if action == "behavior_reload":
+        return behavior.reload(router.home)
     if action == "message_send":
         envelope = body.get("envelope")
         if not isinstance(envelope, dict):

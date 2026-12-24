@@ -243,8 +243,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
         "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
-        "behavior_features": "step-scoped expected behavior from an agent-maintained local script: enabled, script, "
-                             "timeout_s (default disabled)",
+        "behavior_features": "step-scoped expected behavior from one Python function bound in "
+                             "agents/shared/behavior/*.py: enabled (default false); edit behavior files and run "
+                             "`multi-freehand behavior reload`",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
@@ -1254,7 +1255,7 @@ class Agent:
         return Path(raw) if raw else None
 
     def _prepare_behavior(self) -> None:
-        """Ask the behavior script for expected behavior and append it for this model call only."""
+        """Call the bound behavior function and append its guidance for this model call only."""
         # Effective input: only net-new {type, description} items; message bodies, tool results and turn-scoped text are excluded.
         inputs = self._behavior_inputs
         self._behavior_inputs = []
@@ -1273,10 +1274,10 @@ class Agent:
         if error:
             self._behavior_status = "expect_error"
             try:
-                self.journal("behavior_error", command="expect_behavior", error=error[:1000])
+                self.journal("behavior_error", error=error[:1000])
             except Exception:  # noqa: BLE001
                 pass
-            self.observe("behavior_error", command="expect_behavior", error=error[:1000])
+            self.observe("behavior_error", error=error[:1000])
             return
         if not output:
             self._behavior_status = "no_output"
