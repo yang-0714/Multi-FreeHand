@@ -58,6 +58,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import compaction as _compaction
     from . import shellenv as _shellenv
     from . import calltrace as _trace
+    from . import behavior as _behavior
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -65,6 +66,7 @@ except ImportError:                    # run as a script (container mode): its o
     import compaction as _compaction  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
+    import behavior as _behavior  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -205,6 +207,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "parallel_tool_calls": True,
     "keep_reasoning_items": True,
     "compaction": dict(_compaction.DEFAULTS),
+    "behavior_features": dict(_behavior.DEFAULTS),
     "bash_timeout_s": 120,
     "tool_output_max_chars": 40000,
     "image_max_bytes": 4000000,
@@ -240,6 +243,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
         "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
+        "behavior_features": "step-scoped expected behavior from an agent-maintained local script: enabled, script, "
+                             "timeout_s (default disabled)",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
@@ -514,6 +519,9 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
     if t is not None and not (isinstance(t, (int, float)) or (isinstance(t, str) and t.strip().isdigit())):
         return "bash: timeout_s must be a number of seconds; nothing was run"
     if name == "bash":
+        description = args.get("description")
+        if not isinstance(description, str) or not description.strip():
+            return "bash: description is required and must be a non-empty string; nothing was run"
         mc = args.get("max_chars")
         if mc is not None and (
             isinstance(mc, bool)
@@ -918,6 +926,9 @@ class Agent:
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next model step
         self._ephemeral_note_items: list[dict[str, Any]] = []  # turn-scoped harness notes, folded when the turn ends
+        self._behavior_inputs: list[dict[str, str]] = []  # net-new {type, description} inputs for the next model step
+        self._behavior_status: str | None = None  # status of this step's behavior expectation
+        self._behavior_note_item: dict[str, Any] | None = None  # the step-scoped note to remove after the call
         self.state_loaded = False           # start() has read the session's transcript and metadata
         self.meta: dict[str, Any] = {
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
@@ -967,6 +978,7 @@ class Agent:
         self.model_adapter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         self._turn_prefix_item: dict[str, Any] | None = None
         self.turn_blocks: list[dict[str, Any]] = []
+        self.instance_home: Path | None = None   # Multi-FreeHand home (set by the Worker)
         self.turn_expect_pending: Callable[[str], bool] | None = None
         self.empty_reply_after_tool_ends = False
         self.log_to_stderr = True
@@ -1173,16 +1185,27 @@ class Agent:
             self.save_transcript()
             self.save_meta()
 
-    def append_note(self, text: str) -> None:
+    def append_note(self, text: str) -> dict[str, Any]:
         """A turn-scoped harness note. It is visible to the model during this turn and removed when the turn ends."""
         note = self.provider.note(text)
         self.items.append(note)
         self._ephemeral_note_items.append(note)
         self._step_hints.append(note)
+        return note
 
-    def append_step_input(self, item: dict[str, Any]) -> None:
+    def _add_behavior_input(self, kind: str, description: Any) -> None:
+        if not isinstance(description, str):
+            return
+        label = kind.strip() if isinstance(kind, str) else ""
+        text = description.strip()
+        if label and text:
+            self._behavior_inputs.append({"type": label, "description": text})
+
+    def append_step_input(self, item: dict[str, Any], behavior_text: str | None = None) -> None:
         self.items.append(item)
         self._step_inputs.append(item)
+        text = item_text(item) if behavior_text is None else behavior_text
+        self._add_behavior_input("input", text)
 
     def append_tool_result(self, call_id: Any, result: str) -> None:
         self.items.append(self.provider.tool_result(call_id, result))
@@ -1208,10 +1231,13 @@ class Agent:
         )
 
     def append_turn_message(
-        self, item: dict[str, Any], persistent_item: dict[str, Any], delivery_id: str = ""
+        self, item: dict[str, Any], persistent_item: dict[str, Any], delivery_id: str = "",
+        behavior_text: str | None = None,
     ) -> None:
         self.items.append(item)
         self._step_inputs.append(item)
+        text = item_text(persistent_item) if behavior_text is None else behavior_text
+        self._add_behavior_input("input", text)
         self.turn_blocks.append(
             {
                 "kind": "message",
@@ -1221,6 +1247,71 @@ class Agent:
                 "persistent_item": persistent_item,
             }
         )
+
+    # ---- step-scoped behavior features -------------------------------------------------------------------------- #
+    def _behavior_home(self) -> Path | None:
+        raw = getattr(self, "instance_home", None) or self.workdir or self.cfg.get("workdir")
+        return Path(raw) if raw else None
+
+    def _prepare_behavior(self) -> None:
+        """Ask the behavior script for expected behavior and append it for this model call only."""
+        # Effective input: only net-new {type, description} items; message bodies, tool results and turn-scoped text are excluded.
+        inputs = self._behavior_inputs
+        self._behavior_inputs = []
+        self._behavior_status = None
+        try:
+            home = self._behavior_home()
+            if home is None or not _behavior.settings(self.cfg)["enabled"]:
+                self._behavior_status = "disabled"
+                return
+            if not inputs:
+                self._behavior_status = "no_input"
+                return
+            output, error = _behavior.expect_behavior(home, self.cfg, inputs)
+        except Exception as exc:  # noqa: BLE001  -- behavior guidance must never break the model loop
+            output, error = None, f"{exc.__class__.__name__}: {exc}"
+        if error:
+            self._behavior_status = "expect_error"
+            try:
+                self.journal("behavior_error", command="expect_behavior", error=error[:1000])
+            except Exception:  # noqa: BLE001
+                pass
+            self.observe("behavior_error", command="expect_behavior", error=error[:1000])
+            return
+        if not output:
+            self._behavior_status = "no_output"
+            return
+        lines = ["[harness] Expected behaviors and descriptions based on past experience, for reference only:"]
+        lines.extend(f"{item['type']}: {item['description']}" for item in output)
+        note_text = "\n".join(lines)
+        note = self.append_note(note_text)
+        self._behavior_note_item = note
+        self._behavior_status = "injected"
+        self.journal("behavior_expect", items=len(output))
+        self.observe("behavior_expect", output=output[:20])
+
+    def _finish_behavior(self) -> None:
+        status = self._behavior_status
+        self._behavior_status = None
+        if status is not None and self._req is not None:
+            self.trace.behavior(self._req, status)
+
+    def _remove_behavior_note(self) -> None:
+        note = self._behavior_note_item
+        self._behavior_note_item = None
+        if note is None:
+            return
+        for index, item in enumerate(self.items):
+            if item is note:
+                del self.items[index]
+                break
+        self._ephemeral_note_items = [item for item in self._ephemeral_note_items if item is not note]
+        self._step_hints = [item for item in self._step_hints if item is not note]
+
+    def _reset_behavior(self) -> None:
+        self._remove_behavior_note()
+        self._behavior_inputs = []
+        self._behavior_status = None
 
     def _turn_block_active(self, block: dict[str, Any]) -> bool:
         if block.get("kind") != "expect":
@@ -1869,11 +1960,14 @@ class Agent:
         )
 
     def _model_call_for_step(self) -> dict[str, Any]:
+        self._req = None
         try:
             return self.call_model()
         finally:
             self._step_hints = []
             self._step_inputs = []
+            self._finish_behavior()
+            self._remove_behavior_note()
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
@@ -2193,7 +2287,8 @@ class Agent:
         if warning_percent <= 0 or self.meta['last_context_tokens'] * 100 <= configured_window * warning_percent:
             return ""
         return (f"[harness] Suggestion: more than {warning_percent:g}% of the context window is used; "
-                "update your memory and skill, then reorganize or compact your context to avoid exhausting it.")
+                "based on your context, update and tidy files in your home directory, then compact your context "
+                "to avoid exhausting it.")
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
@@ -2228,6 +2323,7 @@ class Agent:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
                 self.items = [self.provider.user([{"type": "input_text", "text": task}])]
+                self._add_behavior_input("input", task)
                 self.save_transcript()
                 self.log(f"start: model={self.cfg.get('model', '')} effort={self.cfg['reasoning_effort']} "
                          f"api={self.cfg['api_base']}")
@@ -2295,6 +2391,7 @@ class Agent:
         finally:
             self.notes.clear()
             self._step_hints = []
+            self._reset_behavior()
             self.discard_ephemeral_notes()
 
     def _run_turn(self, interactive: bool = False) -> tuple[str, str]:
@@ -2341,6 +2438,7 @@ class Agent:
             self.record_step_boundary(m["turn"])
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self)
+            self._prepare_behavior()
             try:
                 resp = self._model_call_for_step()
             except ModelError as exc:
@@ -2475,6 +2573,8 @@ class Agent:
                     args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
+                description = args.get("description") if isinstance(args, dict) else None
+                self._add_behavior_input(str(name or ""), description)
                 m["tool_calls"] += 1
                 self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
                 # output: where a bash command's output is being written, for a display to show it as it comes

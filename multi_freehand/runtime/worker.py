@@ -261,6 +261,7 @@ class Worker:
                 agent.prompt_path = prompt_path
                 agent.bash_env = self._bash_env()
                 agent.workdir = self.home
+                agent.instance_home = self.home
                 agent.tool_handlers = {"message": self._tool_message, "fork": self._tool_fork, "merge": self._tool_merge}
                 self._last_merge_hint = ""
                 agent.before_step = self._before_step
@@ -289,7 +290,7 @@ class Worker:
                     + prefix
                 )
                 agent.append_note(
-                    "[harness] Turn start: a quick search of memory and skills for anything relevant is recommended."
+                    "[harness] Turn start: a quick search of your home directory for anything relevant is recommended."
                 )
                 for delivery in batch:
                     if isinstance(delivery, dict):
@@ -336,6 +337,11 @@ class Worker:
             agent.save_transcript()
         agent.remove_items(self._is_stale_ephemeral_item)
 
+    @staticmethod
+    def _behavior_description(delivery: dict[str, Any]) -> str:
+        description = delivery.get("description")
+        return description.strip() if isinstance(description, str) else ""
+
     def _append_delivery(self, agent: Any, delivery: dict[str, Any]) -> None:
         source = delivery.get("source")
         body = delivery.get("message")
@@ -348,6 +354,7 @@ class Worker:
             self._turn_delivery_ids.append(delivery_id)
         plain_text = messages.render_message_text(delivery)
         extra = messages.render_turn_sections(delivery)
+        behavior_text = self._behavior_description(delivery)
         if extra:
             combined = agent.provider.user([{"type": "input_text", "text": f"{plain_text}\n\n{extra}"}])
             persistent = agent.provider.user([{"type": "input_text", "text": plain_text}])
@@ -355,9 +362,13 @@ class Worker:
                 combined,
                 persistent,
                 delivery_id if isinstance(delivery_id, str) else "",
+                behavior_text=behavior_text,
             )
         else:
-            agent.append_step_input(agent.provider.user([{"type": "input_text", "text": plain_text}]))
+            agent.append_step_input(
+                agent.provider.user([{"type": "input_text", "text": plain_text}]),
+                behavior_text=behavior_text,
+            )
 
     def _prefix_files_note(self) -> str:
         # Measure the same content as the prefix, even if files change during the turn.

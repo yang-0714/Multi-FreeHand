@@ -18,6 +18,13 @@ class SharedStateTests(unittest.TestCase):
         template = (Path(prompts.__file__).with_name("current_template.md")).read_text(encoding="utf-8")
         self.assertEqual(current.read_text(encoding="utf-8"), template)
         self.assertTrue(cfg.shared_memory_dir(self.home).is_dir())
+        self.assertTrue(cfg.shared_behavior_dir(self.home).is_dir())
+        behavior_script = cfg.shared_behavior_dir(self.home) / "behavior_features.py"
+        self.assertTrue(behavior_script.is_file())
+        self.assertIn("expect_behavior", behavior_script.read_text(encoding="utf-8"))
+        behavior_script.write_text("# custom behavior script\n", encoding="utf-8")
+        cfg.ensure_layout(self.home)
+        self.assertEqual(behavior_script.read_text(encoding="utf-8"), "# custom behavior script\n")
         self.assertTrue(cfg.shared_skill_dir(self.home).is_dir())
         self.assertTrue(cfg.shared_script_dir(self.home).is_dir())
         self.assertFalse((self.home / "memory").exists())

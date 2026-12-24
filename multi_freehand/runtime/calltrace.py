@@ -13,6 +13,10 @@ agent edits its context. Two files:
         {"kind": "edit", "ts": ..., "turn": 9, "when": "mid-turn", "removed": [h, ...], "added": [h, ...], "after": [...]}
                      per tool call result, bound to the logical step that requested the call:
         {"kind": "tool_result", "ts": ..., "step": 3, "call_id": "c1", "result": h}
+                     the behavior-feature state for a request (its input and output are already in the linked
+                     request/response records; status is disabled, no_input, expect_error, no_output or
+                     injected):
+        {"n": 7, "kind": "behavior", "ts": ..., "status": "injected"}
                      and notes about a request, such as a streamed reasoning summary:
         {"n": 7, "kind": "summary", "ts": ..., "text": "**Checking the tests** ..."}
     A Claude request line may also carry "cache_points": [i, ...]: the items that were sent with a
@@ -142,6 +146,10 @@ class Trace:
             "kind": "tool_result", "ts": round(time.time(), 3), "step": step,
             "call_id": call_id, "result": self.put(result),
         })
+
+    def behavior(self, n: int, status: str) -> None:
+        """Record the behavior-feature state of request n."""
+        self._write({"n": n, "kind": "behavior", "ts": round(time.time(), 3), "status": status})
 
     def note(self, n: int | None, kind: str, **fields: Any) -> None:
         """Something else about request n, e.g. a streamed reasoning summary ("summary", text=...)."""

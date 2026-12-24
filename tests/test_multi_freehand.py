@@ -107,6 +107,8 @@ def multi_tool_step(*calls: tuple[str, dict], text: str = "") -> dict:
             }
         )
     for name, args in calls:
+        if name == "bash" and "description" not in args:
+            args = {**args, "description": "test command"}
         output.append(
             {
                 "type": "function_call",
@@ -2741,11 +2743,20 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(spec["default"], 4096)
         for needle in ("4096", "context window", "finer-grained", "avoid raising this limit"):
             self.assertIn(needle, spec["description"])
-        self.assertIsNone(runtime_agent.invalid_arguments("bash", {"command": "true", "max_chars": 100}))
+        self.assertIn("description", runtime_agent.invalid_arguments("bash", {"command": "true"}) or "")
+        self.assertIn(
+            "description",
+            runtime_agent.invalid_arguments("bash", {"command": "true", "description": "  "}) or "",
+        )
+        self.assertIsNone(runtime_agent.invalid_arguments(
+            "bash", {"command": "true", "description": "print ok", "max_chars": 100}
+        ))
         for bad in (0, -1, True, 1.5, "many", float("inf")):
             self.assertIn(
                 "max_chars",
-                runtime_agent.invalid_arguments("bash", {"command": "true", "max_chars": bad}) or "",
+                runtime_agent.invalid_arguments(
+                    "bash", {"command": "true", "description": "print ok", "max_chars": bad}
+                ) or "",
             )
 
         chat = self.create_chat("local", "alice")
@@ -2799,16 +2810,17 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait(chat["id"])
         self.assertEqual(len(seen), 1)
         self.assertIn("more than 50% of the context window is used", seen[0])
-        self.assertIn("Turn start: a quick search of memory and skills for anything relevant is recommended.", seen[0])
+        self.assertIn("Turn start: a quick search of your home directory for anything relevant is recommended.", seen[0])
         self.assertIn(
-            "update your memory and skill, then reorganize or compact your context to avoid exhausting it",
+            "based on your context, update and tidy files in your home directory, then compact your context "
+            "to avoid exhausting it",
             seen[0],
         )
         texts = [runtime_agent.item_text(item) for item in json.loads(seen[0])]
         prefix_index = next(i for i, text in enumerate(texts) if text.startswith("[harness] turn prefix"))
         memory_note_index = next(
             i for i, text in enumerate(texts)
-            if "Turn start: a quick search of memory and skills for anything relevant is recommended." in text
+            if "Turn start: a quick search of your home directory for anything relevant is recommended." in text
         )
         self.assertNotIn("Turn start:", texts[prefix_index])
         self.assertLess(prefix_index, memory_note_index)

@@ -188,7 +188,7 @@ def _compact_trace(trace_dir: Path, cutoff: float) -> bool:
             if isinstance(item.get("result"), str):
                 referenced.add(item["result"])
             rewritten.append(item)
-        elif kind in ("summary", "refusal"):
+        elif kind in ("summary", "refusal", "behavior"):
             n = record.get("n")
             if (type(n) is int and n >= keep_from) or (
                 n is None and _timestamp(record.get("ts")) >= cutoff
