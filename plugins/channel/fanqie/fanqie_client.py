@@ -7,9 +7,11 @@ no external API service is used.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -70,6 +72,58 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _connect_any(
+    address: tuple[str, int],
+    timeout: float | None = socket._GLOBAL_DEFAULT_TIMEOUT,
+    source_address: tuple[str, int] | None = None,
+) -> socket.socket:
+    """Connect with IPv6 first; some ABox egresses blackhole IPv4 while IPv6 works."""
+    host, port = address
+    if timeout is socket._GLOBAL_DEFAULT_TIMEOUT:
+        timeout = socket.getdefaulttimeout()
+    deadline = None if timeout is None else time.monotonic() + timeout
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    infos.sort(key=lambda info: 0 if info[0] == socket.AF_INET6 else 1)
+    errors: list[OSError] = []
+    for family, socktype, proto, _, sockaddr in infos:
+        sock: socket.socket | None = None
+        try:
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                raise TimeoutError("timed out")
+            attempt_timeout = remaining if remaining is not None else timeout
+            if family == socket.AF_INET6 and (attempt_timeout is None or attempt_timeout > 2.0):
+                attempt_timeout = 2.0
+            sock = socket.socket(family, socktype, proto)
+            sock.settimeout(attempt_timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            sock.settimeout(timeout)
+            return sock
+        except OSError as exc:
+            errors.append(exc)
+            if sock is not None:
+                sock.close()
+    if errors:
+        raise errors[-1]
+    raise OSError("getaddrinfo returns an empty list")
+
+
+class _FastHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_any
+
+
+class _FastHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):  # noqa: N802
+        if hasattr(self, "_check_hostname"):
+            return self.do_open(_FastHTTPSConnection, req, context=self._context,
+                                check_hostname=self._check_hostname)
+        return self.do_open(_FastHTTPSConnection, req, context=self._context)
+
+
 def default_fetch(
     method: str,
     url: str,
@@ -78,7 +132,7 @@ def default_fetch(
     timeout: float,
 ) -> Response:
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = urllib.request.build_opener(_NoRedirect, _FastHTTPSHandler())
     try:
         raw = opener.open(request, timeout=timeout)
     except urllib.error.HTTPError as exc:

@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -279,6 +280,50 @@ class FanqieClientTests(unittest.TestCase):
         with self.assertRaises(fc.ApiError) as again:
             client.request("/page/1")
         self.assertEqual(again.exception.kind, "UPSTREAM_RATE_LIMIT")
+
+    def test_connection_prefers_ipv6_and_falls_back_to_ipv4(self):
+        infos = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", 443, 0, 0)),
+        ]
+        attempts = []
+        sockets = []
+
+        class FakeSocket:
+            def __init__(self, family, socktype, proto):
+                self.family = family
+                self.timeouts = []
+                self.closed = False
+
+            def settimeout(self, value):
+                self.timeouts.append(value)
+
+            def bind(self, addr):
+                pass
+
+            def connect(self, addr):
+                attempts.append((self.family, addr))
+                if self.family == socket.AF_INET6:
+                    raise OSError("ipv6 unreachable")
+
+            def close(self):
+                self.closed = True
+
+        def make_socket(family, socktype, proto):
+            sock = FakeSocket(family, socktype, proto)
+            sockets.append(sock)
+            return sock
+
+        with mock.patch.object(fc.socket, "getaddrinfo", return_value=infos), \
+                mock.patch.object(fc.socket, "socket", side_effect=make_socket):
+            result = fc._connect_any(("fanqienovel.com", 443), 5)
+
+        self.assertEqual([family for family, _ in attempts], [socket.AF_INET6, socket.AF_INET])
+        self.assertTrue(sockets[0].closed)
+        self.assertIs(result, sockets[1])
+        self.assertEqual(sockets[0].timeouts, [2.0])
+        self.assertTrue(0 < sockets[1].timeouts[0] <= 5)
+        self.assertEqual(sockets[1].timeouts[-1], 5)
 
 
 class FanqieAccountTests(unittest.TestCase):
