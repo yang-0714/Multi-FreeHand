@@ -2363,6 +2363,53 @@ class MultiFreehandTests(unittest.TestCase):
         agent.meta = {"session_id": "own-session"}
         self.assertEqual(providers.cache_session_id(agent), "own-session")
 
+    def test_responses_marks_shared_user_prefix_for_forked_task(self) -> None:
+        provider = providers.Responses()
+
+        def user(text: str) -> dict:
+            return {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
+
+        def assistant(text: str) -> dict:
+            return {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
+
+        class StubAgent:
+            def __init__(self, items: list[dict], meta: dict, model: str = "gpt-5.6-luna") -> None:
+                self.cfg = {"model": model}
+                self.prompt = "system prompt"
+                self.tools: list = []
+                self.items = items
+                self.meta = meta
+
+        shared_user = user("shared question")
+        shared_assistant = assistant("shared answer")
+        parent = StubAgent(
+            [shared_user, shared_assistant, provider.note("[harness] turn prefix"), user("new question")],
+            {"session_id": "parent-session"},
+        )
+        task = StubAgent(
+            [shared_user, shared_assistant, user("task question")],
+            {"session_id": "task-session", "cache_session_id": "parent-session", "cache_model": "gpt-5.6-luna"},
+        )
+        parent_body = provider.body(parent, False)
+        task_body = provider.body(task, False)
+
+        def breakpoints(body: dict) -> list[tuple[int, int]]:
+            return [
+                (i, j)
+                for i, item in enumerate(body["input"])
+                for j, part in enumerate(item.get("content") or [])
+                if isinstance(part, dict) and "prompt_cache_breakpoint" in part
+            ]
+
+        self.assertEqual(breakpoints(parent_body), [(0, 0), (1, 0)])
+        self.assertEqual(breakpoints(task_body), [(0, 0), (1, 0)])
+        self.assertEqual(parent_body["prompt_cache_key"], "parent-session")
+        self.assertEqual(task_body["prompt_cache_key"], "parent-session")
+        self.assertNotIn("prompt_cache_breakpoint", shared_user["content"][0])
+
+        other_model = provider.body(StubAgent([shared_user, shared_assistant], {"session_id": "x"}, "gpt-5.5"), False)
+        self.assertEqual(breakpoints(other_model), [])
+
     def test_fork_multiple_tasks_in_one_step_share_branch_point(self) -> None:
         alice = self.create_chat("local", "alice")
         push_script(

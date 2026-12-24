@@ -356,6 +356,42 @@ class Responses:
             part["prompt_cache_breakpoint"] = {"mode": "explicit"}
         return {"type": "message", "role": "developer", "content": [part]}
 
+    @staticmethod
+    def _mark_user_breakpoint(item: Any) -> dict[str, Any] | None:
+        """Copy a user message with an explicit cache breakpoint on its last text part, if it has one."""
+        if not isinstance(item, dict) or item.get("type") != "message" or item.get("role") != "user":
+            return None
+        content = item.get("content")
+        if not isinstance(content, list):
+            return None
+        for i in range(len(content) - 1, -1, -1):
+            part = content[i]
+            if isinstance(part, dict) and part.get("type") == "input_text" and part.get("text"):
+                marked = {**part, "prompt_cache_breakpoint": {"mode": "explicit"}}
+                return {**item, "content": [*content[:i], marked, *content[i + 1:]]}
+        return None
+
+    def prefix_breakpoint_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Mark the last user prompt before the last assistant reply with an explicit cache breakpoint.
+
+        The gateway's implicit cache only reuses a request that extends the previous one; an explicit breakpoint
+        lets a forked Task read the shared prefix before its own turn context starts. Only user input_text parts
+        are honored (assistant output_text breakpoints are ignored), and the transcript itself is not modified."""
+        last_assistant = -1
+        for i in range(len(items) - 1, -1, -1):
+            item = items[i]
+            if isinstance(item, dict) and item.get("type") == "message" and item.get("role") == "assistant":
+                last_assistant = i
+                break
+        limit = last_assistant if last_assistant >= 0 else len(items)
+        for i in range(limit - 1, -1, -1):
+            marked = self._mark_user_breakpoint(items[i])
+            if marked is not None:
+                out = list(items)
+                out[i] = marked
+                return out
+        return items
+
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
         items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
@@ -363,6 +399,8 @@ class Responses:
         effort = cfg.get("reasoning_effort") or "medium"
         model = deployment(cfg["model"], cfg.get("accounts"))
         breakpoint = bool(CACHE_BREAKPOINT_MODEL.search(model))
+        if breakpoint:
+            items = self.prefix_breakpoint_items(items)
         body: dict[str, Any] = {
             "model": model, "input": [self.prompt_item(agent.prompt, breakpoint), *items], "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
