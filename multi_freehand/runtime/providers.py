@@ -377,7 +377,7 @@ class Responses:
         if breakpoint:
             body["prompt_cache_options"] = {"mode": "implicit", "ttl": "30m"}
         if cfg.get("prompt_cache_key", True):
-            body["prompt_cache_key"] = agent.meta["session_id"]
+            body["prompt_cache_key"] = cache_session_id(agent)
         if cfg.get("max_output_tokens") and not plan:            # rejected with a ChatGPT sign-in
             body["max_output_tokens"] = int(cfg["max_output_tokens"])
         return body
@@ -391,7 +391,7 @@ class Responses:
         if cfg.get("prompt_cache_key", True):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
-            headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
+            headers["session_id"] = str(uuid.UUID(cache_session_id(agent)))
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         body, headers = adapt_model_request(agent, body, headers)
         agent.sending(body, "input")
@@ -754,7 +754,7 @@ def adapt_model_request(
     adapter = getattr(agent, "model_adapter", None)
     if adapter is None:
         return body, headers
-    adapted = adapter({"body": body, "headers": headers, "session": str(agent.meta.get("session_id") or "")})
+    adapted = adapter({"body": body, "headers": headers, "session": cache_session_id(agent)})
     if (
         not isinstance(adapted, dict)
         or not isinstance(adapted.get("body"), dict)
@@ -1118,7 +1118,7 @@ class Chat:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
-            headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
+            headers["x-session-id"] = str(uuid.UUID(cache_session_id(agent)))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
         body, headers = adapt_model_request(agent, body, headers)
@@ -1274,6 +1274,22 @@ def deployment(model: Any, accounts: Any) -> str:
         if prefix and account and name.startswith(prefix) and len(name) > len(prefix):
             return f"{prefix.rstrip('-')}/{name[len(prefix):]}@{account}"
     return name
+
+
+def cache_session_id(agent: Any) -> str:
+    """The session ID used for prompt-cache affinity. A forked Task inherits its parent's cache session when both
+    use the same deployment; if the Task later switches to another model, it falls back to its own session ID."""
+    meta = getattr(agent, "meta", None)
+    if not isinstance(meta, dict):
+        return ""
+    inherited = meta.get("cache_session_id")
+    if isinstance(inherited, str) and inherited:
+        expected = meta.get("cache_model")
+        cfg = getattr(agent, "cfg", None)
+        cfg = cfg if isinstance(cfg, dict) else {}
+        if not expected or expected == deployment(cfg.get("model"), cfg.get("accounts")):
+            return inherited
+    return str(meta.get("session_id") or "")
 
 
 def takes_system(model: str) -> bool:

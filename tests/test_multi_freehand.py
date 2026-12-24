@@ -2287,6 +2287,66 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("task finished", task_text)
         self.assertIn("Handle invoice 42 from TURN1.", task_text)
 
+    def test_fork_inherits_cache_session_for_same_model_only(self) -> None:
+        cfg.write_config(self.home, {
+            "model_routing": {"version": 1, "roles": {"chat": "shared-model", "task": "shared-model"}},
+        })
+        alice = self.create_chat("local", "alice")
+        push_script(
+            alice["id"],
+            tool_step("fork", {"steps_back": 1, "title": "Same model", "description": "Use shared cache."}),
+            text_step("first delegated"),
+        )
+        self.router.receive_external("local", "alice", message={"text": "first fork"})
+        self.wait(alice["id"])
+        parent_meta = json.loads(
+            (cfg.session_dir(self.home, alice["id"]) / ".state" / "meta.json").read_text(encoding="utf-8")
+        )
+        tasks = [record for record in cfg.list_agent_records(self.home) if record.get("kind") == "task"]
+        self.assertEqual(len(tasks), 1)
+        first = tasks[0]
+        first_meta = json.loads(
+            (cfg.session_dir(self.home, first["id"]) / ".state" / "meta.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(first_meta.get("cache_session_id"), parent_meta["session_id"])
+        self.assertEqual(first_meta.get("cache_model"), "shared-model")
+
+        cfg.write_config(self.home, {
+            "model_routing": {"version": 1, "roles": {"chat": "shared-model", "task": "other-model"}},
+        })
+        push_script(
+            alice["id"],
+            tool_step("fork", {"steps_back": 1, "title": "Other model", "description": "Use another model."}),
+            text_step("second delegated"),
+        )
+        self.router.receive_external("local", "alice", message={"text": "second fork"})
+        self.wait(alice["id"])
+        tasks = [record for record in cfg.list_agent_records(self.home) if record.get("kind") == "task"]
+        self.assertEqual(len(tasks), 2)
+        second = next(record for record in tasks if record["id"] != first["id"])
+        second_meta = json.loads(
+            (cfg.session_dir(self.home, second["id"]) / ".state" / "meta.json").read_text(encoding="utf-8")
+        )
+        self.assertNotIn("cache_session_id", second_meta)
+        self.assertNotIn("cache_model", second_meta)
+
+    def test_prompt_cache_session_inherits_only_for_matching_model(self) -> None:
+        class StubAgent:
+            def __init__(self, meta: dict, config: dict) -> None:
+                self.meta = meta
+                self.cfg = config
+
+        agent = StubAgent(
+            {"session_id": "own-session", "cache_session_id": "parent-session",
+             "cache_model": "gw/shared-model@team-a"},
+            {"model": "gw-shared-model", "accounts": {"gw-": "team-a"}},
+        )
+        self.assertEqual(providers.cache_session_id(agent), "parent-session")
+        agent.cfg = {"model": "gw-other-model", "accounts": {"gw-": "team-a"}}
+        self.assertEqual(providers.cache_session_id(agent), "own-session")
+        agent.meta = {"session_id": "own-session"}
+        self.assertEqual(providers.cache_session_id(agent), "own-session")
+
     def test_fork_multiple_tasks_in_one_step_share_branch_point(self) -> None:
         alice = self.create_chat("local", "alice")
         push_script(
@@ -4265,6 +4325,18 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(body, {"model": "m", "adapted": True})
         self.assertEqual(headers, {"x-test": "1"})
         self.assertEqual(seen[0]["session"], "session-2")
+
+        class InheritedAgent:
+            meta = {"session_id": "session-3", "cache_session_id": "parent-session", "cache_model": "m"}
+            cfg = {"model": "m", "accounts": None}
+
+            @staticmethod
+            def model_adapter(payload: dict) -> dict:
+                seen.append(payload)
+                return {"body": payload["body"], "headers": {}}
+
+        providers.adapt_model_request(InheritedAgent(), {"model": "m"}, {})
+        self.assertEqual(seen[-1]["session"], "parent-session")
 
         self.router.create_chat("local", "alice")
         cfg.write_config(self.home, {"model_adapter": "abox"})

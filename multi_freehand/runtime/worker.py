@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import config as cfg, credentials, messages, plugins, prompts
-from .agent import Agent as FreeHandAgent, FORK_CHAT_ONLY_ERROR, item_text
+from . import config as cfg, credentials, messages, plugins, prompts, providers
+from .agent import Agent as FreeHandAgent, DEFAULT_CONFIG as AGENT_DEFAULT_CONFIG, FORK_CHAT_ONLY_ERROR, item_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -467,6 +467,7 @@ class Worker:
                 description=description.strip(),
                 transcript_items=snapshot,
             )
+            self._inherit_fork_cache(agent, record)
         except Exception as exc:  # noqa: BLE001
             return f"fork: {exc}; nothing was created"
         return json.dumps(
@@ -480,6 +481,38 @@ class Worker:
             },
             ensure_ascii=False,
         )
+
+    def _inherit_fork_cache(self, agent: Any, record: dict[str, Any]) -> None:
+        """Let a forked Task share its parent Chat's prompt-cache shard when both resolve to the same deployment."""
+        parent_cfg = getattr(agent, "cfg", None)
+        parent_cfg = parent_cfg if isinstance(parent_cfg, dict) else {}
+        parent_model = str(parent_cfg.get("model") or "")
+        if not parent_model:
+            return
+        home_config = cfg.read_config(self.home)
+        child_model = str(cfg.agent_runtime_settings(self.home, str(record["id"]), record).get("model") or "")
+        if not child_model:
+            return
+        child_cfg = dict(AGENT_DEFAULT_CONFIG)
+        child_cfg.update(home_config)
+        child_cfg["model"] = child_model
+        for key in ("provider", "api_base", "auth", "model_adapter"):
+            if parent_cfg.get(key) != child_cfg.get(key):
+                return
+        child_target = providers.deployment(child_model, child_cfg.get("accounts"))
+        parent_target = providers.deployment(parent_model, parent_cfg.get("accounts"))
+        if parent_target != child_target:
+            return
+        cache_id = providers.cache_session_id(agent)
+        if not cache_id:
+            return
+        meta_path = cfg.session_dir(self.home, str(record["id"])) / ".state" / "meta.json"
+        meta = cfg.read_json(meta_path, {})
+        if not isinstance(meta, dict):
+            meta = {"turn": 0, "status": "idle", "finish_summary": None, "step_boundaries": []}
+        meta["cache_session_id"] = cache_id
+        meta["cache_model"] = child_target
+        cfg.write_json(meta_path, meta)
 
     def _before_step(self, agent: Any) -> None:
         if self.record["kind"] == "chat":

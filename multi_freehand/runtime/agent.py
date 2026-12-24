@@ -232,8 +232,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "is one, otherwise the API key from api_key_env, otherwise no Authorization header; google sends an "
                 "access token from the Google Cloud sign-in (Vertex AI)",
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
-        "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
-                            "every turn of the session to the same prompt cache",
+        "prompt_cache_key": "send the cache session ID as prompt_cache_key and as the session_id header, so the provider "
+                            "routes every turn of the session to the same prompt cache; a forked Task inherits its "
+                            "parent Chat's cache session when both use the same model",
         "reasoning_effort": "low | medium | high: reasoning effort of every model call",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
@@ -927,7 +928,8 @@ class Agent:
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
             "transcript_sha": "", "version": VERSION, "cost_known": True,
-            "session_id": uuid.uuid4().hex, "auth": None, "step_boundaries": [],
+            "session_id": uuid.uuid4().hex, "cache_session_id": "", "cache_model": "",
+            "auth": None, "step_boundaries": [],
         }
         self.stream_listener: Callable[[str, dict[str, Any]], Any] | None = None   # sees every streamed event
         self._pending_summaries: list[str] = []
