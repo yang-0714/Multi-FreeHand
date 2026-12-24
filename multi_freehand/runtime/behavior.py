@@ -3,9 +3,10 @@
 The runtime does not implement any matching algorithm itself. Python files in
 ``agents/shared/behavior/`` bind exactly one behavior function with
 ``@behavior.bind``. Before a model step the runtime calls that function with
-the step's net-new ``{type, description}`` inputs, injects any expected
-behavior items as a harness note, removes the note right after the call, and
-records the step's outcome in the call trace.
+a bounded context dict (turn inputs, turn descriptions, and the latest
+completed step's tool results), injects any expected behavior descriptions
+as a harness note, removes the note right after the call, and records the
+step's outcome in the call trace.
 
 Behavior code runs in-process and is loaded once, or again when the Agent
 explicitly runs ``multi-freehand behavior reload``. It must be local and
@@ -14,6 +15,7 @@ small local CPU model is fine if it is fast and cached.
 """
 from __future__ import annotations
 
+import copy
 import importlib.util
 import sys
 import threading
@@ -252,48 +254,36 @@ def reload(home: Path) -> dict[str, Any]:
         return _load_locked(Path(home), state)
 
 
-def _parse_outputs(raw: Any) -> tuple[list[dict[str, str]] | None, str | None]:
+def _parse_outputs(raw: Any) -> tuple[list[str] | None, str | None]:
     if not isinstance(raw, list):
         return None, "expect_behavior must return a list"
-    outputs: list[dict[str, str]] = []
+    outputs: list[str] = []
     for item in raw:
-        if not isinstance(item, dict):
-            return None, "expect_behavior output items must be objects with 'type' and 'description'"
-        kind = item.get("type")
-        description = item.get("description")
-        if not isinstance(kind, str) or not kind.strip():
-            return None, "expect_behavior output item 'type' must be a non-empty string"
-        kind = kind.strip()
-        if kind == "input":
-            return None, "expect_behavior output 'type' cannot be 'input'"
-        if not isinstance(description, str):
-            return None, "expect_behavior output item 'description' must be a string"
-        description = description.strip()
+        if not isinstance(item, str):
+            return None, "expect_behavior output items must be strings"
+        description = item.strip()
         if description:
-            outputs.append({"type": kind, "description": description})
+            outputs.append(description)
     return outputs, None
 
 
 def expect_behavior(
-    home: Path, config: dict[str, Any] | None, inputs: list[dict[str, str]],
-) -> tuple[list[dict[str, str]] | None, str | None]:
-    """Call the bound behavior function; return (expected behavior items or None, error or None)."""
+    home: Path, config: dict[str, Any] | None, context: dict[str, Any],
+) -> tuple[list[str] | None, str | None]:
+    """Call the bound behavior function; return (expected behavior descriptions or None, error or None)."""
     opts = settings(config)
     if not opts["enabled"]:
         return None, None
+    if not isinstance(context, dict):
+        return None, "behavior context must be a dict"
     state = ensure_loaded(Path(home))
     with state.lock:
         fn = state.fn
         load_error = state.error
     if fn is None:
         return None, load_error or "no behavior function bound"
-    copied = [
-        {"type": str(item["type"]), "description": str(item["description"])}
-        for item in inputs
-        if isinstance(item, dict) and "type" in item and "description" in item
-    ]
     try:
-        raw = fn(copied)
+        raw = fn(copy.deepcopy(context))
     except (Exception, SystemExit) as exc:
         return None, f"expect_behavior failed: {exc.__class__.__name__}: {exc}"
     return _parse_outputs(raw)

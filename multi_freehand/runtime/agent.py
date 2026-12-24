@@ -75,6 +75,9 @@ image_mime = _providers.image_mime
 VERSION = "0.1.5"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
 RETRY_DELAY_S = 0.2
+BEHAVIOR_MAX_TEXT = 400
+BEHAVIOR_MAX_INPUTS = 20
+BEHAVIOR_MAX_TOOLS = 8
 CONNECTION_RETRY_DELAY_S = 5.0
 NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError)
 # Error codes that retrying cannot fix (Sign in with ChatGPT errors-and-recovery, plus API quota exhaustion).
@@ -927,7 +930,11 @@ class Agent:
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next model step
         self._ephemeral_note_items: list[dict[str, Any]] = []  # turn-scoped harness notes, folded when the turn ends
-        self._behavior_inputs: list[dict[str, str]] = []  # net-new {type, description} inputs for the next model step
+        self._behavior_inputs: list[str] = []  # net-new input descriptions for the next model step
+        self._behavior_descriptions: list[str] = []  # net-new tool-call descriptions for the next model step
+        self._behavior_turn_inputs: list[str] = []  # all input descriptions accumulated during this turn
+        self._behavior_turn_descriptions: list[str] = []  # all tool-call descriptions accumulated during this turn
+        self._behavior_tool_results: list[str] = []  # tool result previews from the latest completed step
         self._behavior_status: str | None = None  # status of this step's behavior expectation
         self._behavior_note_item: dict[str, Any] | None = None  # the step-scoped note to remove after the call
         self.state_loaded = False           # start() has read the session's transcript and metadata
@@ -1194,19 +1201,29 @@ class Agent:
         self._step_hints.append(note)
         return note
 
-    def _add_behavior_input(self, kind: str, description: Any) -> None:
+    def _add_behavior_input(self, text: Any) -> None:
+        if not isinstance(text, str):
+            return
+        value = text.strip()
+        if value:
+            self._behavior_inputs.append(value)
+            self._behavior_turn_inputs.append(value)
+
+    def _add_behavior_description(self, description: Any) -> None:
         if not isinstance(description, str):
             return
-        label = kind.strip() if isinstance(kind, str) else ""
-        text = description.strip()
-        if label and text:
-            self._behavior_inputs.append({"type": label, "description": text})
+        value = description.strip()
+        if value:
+            self._behavior_descriptions.append(value)
+            self._behavior_turn_descriptions.append(value)
 
     def append_step_input(self, item: dict[str, Any], behavior_text: str | None = None) -> None:
         self.items.append(item)
         self._step_inputs.append(item)
         text = item_text(item) if behavior_text is None else behavior_text
-        self._add_behavior_input("input", text)
+        if not text.strip():
+            text = item_text(item)
+        self._add_behavior_input(text)
 
     def append_tool_result(self, call_id: Any, result: str) -> None:
         self.items.append(self.provider.tool_result(call_id, result))
@@ -1238,7 +1255,9 @@ class Agent:
         self.items.append(item)
         self._step_inputs.append(item)
         text = item_text(persistent_item) if behavior_text is None else behavior_text
-        self._add_behavior_input("input", text)
+        if not text.strip():
+            text = item_text(persistent_item)
+        self._add_behavior_input(text)
         self.turn_blocks.append(
             {
                 "kind": "message",
@@ -1254,21 +1273,45 @@ class Agent:
         raw = getattr(self, "instance_home", None) or self.workdir or self.cfg.get("workdir")
         return Path(raw) if raw else None
 
+    @staticmethod
+    def _bounded_behavior_text(value: Any) -> str:
+        text = str(value).strip() if value is not None else ""
+        if len(text) <= BEHAVIOR_MAX_TEXT:
+            return text
+        return text[: BEHAVIOR_MAX_TEXT - 3] + "..."
+
+    def _bounded_behavior_list(self, values: list[str], limit: int) -> list[str]:
+        items = [self._bounded_behavior_text(value) for value in values]
+        item_list = [item for item in items if item]
+        return item_list[-limit:]
+
+    def _behavior_context(self) -> dict[str, Any]:
+        return {
+            "inputs": self._bounded_behavior_list(self._behavior_turn_inputs, BEHAVIOR_MAX_INPUTS),
+            "descriptions": self._bounded_behavior_list(self._behavior_turn_descriptions, BEHAVIOR_MAX_INPUTS),
+            "tool_results": self._bounded_behavior_list(self._behavior_tool_results, BEHAVIOR_MAX_TOOLS),
+        }
+
+    def _record_behavior_tool_results(self, results: list[str]) -> None:
+        self._behavior_tool_results = self._bounded_behavior_list(results, BEHAVIOR_MAX_TOOLS)
+
     def _prepare_behavior(self) -> None:
         """Call the bound behavior function and append its guidance for this model call only."""
-        # Effective input: only net-new {type, description} items; message bodies, tool results and turn-scoped text are excluded.
         inputs = self._behavior_inputs
         self._behavior_inputs = []
+        descriptions = self._behavior_descriptions
+        self._behavior_descriptions = []
         self._behavior_status = None
         try:
             home = self._behavior_home()
             if home is None or not _behavior.settings(self.cfg)["enabled"]:
                 self._behavior_status = "disabled"
                 return
-            if not inputs:
+            if not inputs and not descriptions:
                 self._behavior_status = "no_input"
                 return
-            output, error = _behavior.expect_behavior(home, self.cfg, inputs)
+            context = self._behavior_context()
+            output, error = _behavior.expect_behavior(home, self.cfg, context)
         except Exception as exc:  # noqa: BLE001  -- behavior guidance must never break the model loop
             output, error = None, f"{exc.__class__.__name__}: {exc}"
         if error:
@@ -1283,7 +1326,7 @@ class Agent:
             self._behavior_status = "no_output"
             return
         lines = ["[harness] Expected behaviors and descriptions based on past experience, for reference only:"]
-        lines.extend(f"{item['type']}: {item['description']}" for item in output)
+        lines.extend(output)
         note_text = "\n".join(lines)
         note = self.append_note(note_text)
         self._behavior_note_item = note
@@ -1312,6 +1355,10 @@ class Agent:
     def _reset_behavior(self) -> None:
         self._remove_behavior_note()
         self._behavior_inputs = []
+        self._behavior_descriptions = []
+        self._behavior_turn_inputs = []
+        self._behavior_turn_descriptions = []
+        self._behavior_tool_results = []
         self._behavior_status = None
 
     def _turn_block_active(self, block: dict[str, Any]) -> bool:
@@ -2324,7 +2371,7 @@ class Agent:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
                 self.items = [self.provider.user([{"type": "input_text", "text": task}])]
-                self._add_behavior_input("input", task)
+                self._add_behavior_input(task)
                 self.save_transcript()
                 self.log(f"start: model={self.cfg.get('model', '')} effort={self.cfg['reasoning_effort']} "
                          f"api={self.cfg['api_base']}")
@@ -2400,6 +2447,7 @@ class Agent:
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
         # Keep session-wide turn numbers while giving each run its own loop budget.
+        self._behavior_tool_results = []
         start_turn = self.meta["turn"]
         tools_at_start = self.meta.get("tool_calls", 0)
         empty_replies = 0
@@ -2527,6 +2575,7 @@ class Agent:
                 return "stopped_refusal", refused
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
+                self._behavior_tool_results = []
                 if self.empty_reply_after_tool_ends and m.get("tool_calls", 0) > tools_at_start:
                     # A routed agent may already have acted through a tool (for example an explicit message);
                     # an empty final response then legitimately ends the turn instead of being retried as failure.
@@ -2565,9 +2614,11 @@ class Agent:
                 self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
+            step_results: list[str] = []
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
+                tool_name = str(name) if isinstance(name, str) and name else "tool"
                 try:
                     args = json.loads(call.get("arguments") or "{}")
                 except json.JSONDecodeError as exc:
@@ -2575,7 +2626,7 @@ class Agent:
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
                 description = args.get("description") if isinstance(args, dict) else None
-                self._add_behavior_input(str(name or ""), description)
+                self._add_behavior_description(description)
                 m["tool_calls"] += 1
                 self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
                 # output: where a bash command's output is being written, for a display to show it as it comes
@@ -2595,7 +2646,9 @@ class Agent:
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
                 self.append_tool_result(call.get("call_id"), result)
+                step_results.append(f"{tool_name}: {result}")
                 self.observe("tool_end", name=name, args=args, result=result)
+            self._record_behavior_tool_results(step_results)
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             gate = None
             if not calls and resp.get("status") != "incomplete" and self.before_turn_end is not None:

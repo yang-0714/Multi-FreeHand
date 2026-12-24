@@ -354,7 +354,7 @@ class Worker:
             self._turn_delivery_ids.append(delivery_id)
         plain_text = messages.render_message_text(delivery)
         extra = messages.render_turn_sections(delivery)
-        behavior_text = self._behavior_description(delivery)
+        behavior_text = self._behavior_description(delivery) or None
         if extra:
             combined = agent.provider.user([{"type": "input_text", "text": f"{plain_text}\n\n{extra}"}])
             persistent = agent.provider.user([{"type": "input_text", "text": plain_text}])

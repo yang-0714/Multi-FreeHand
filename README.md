@@ -134,7 +134,15 @@ Chat 前缀顺序为：角色与当前渠道插件说明、Other Chats、共享 
 
 共享短期状态放在 `agents/shared/current.md`（仅 Chat 每轮读取），长期记忆放在 `agents/shared/memory/`，共享技能和脚本分别放在 `agents/shared/skills/`、`agents/shared/scripts/`，behavior 绑定函数与数据放在 `agents/shared/behavior/`，Agent 直接用 bash 读写，不再经过 internal plugin CLI 或结构化状态。初始化仅在 `agents/shared/current.md` 不存在时复制内置默认人设模板，在 `agents/shared/behavior/behavior_features.py` 不存在时复制默认 behavior 模块；已有内容即使为空也保持原样，此后由 Agent 自行修改维护。备份、迁移实例需包含 `agents/shared/`。
 
-`behavior_features` 默认关闭。开启后，runtime 在首次使用时加载 `agents/shared/behavior/*.py` 中的 Python 模块，只接受一个通过 `@behavior.bind`（`from multi_freehand.runtime import behavior`）绑定的函数；不能绑定多个函数，也不会自动扫描文件变化。每个模型 step 前，runtime 在进程内直接调用这个函数，传入本 step 净增的 delivery description（`type` 为 `input`，渠道用户正文或 Agent 自己写的 description）和上一步工具调用（`type` 为工具名，`description` 为工具调用 description）组成的列表 `[{"type": "...", "description": "..."}, ...]`；有效输入为空时不调用。函数返回同形式的列表，其中 `type` 可以是 `output`（对应纯文本输出）或工具名，不能是 `input`。返回列表非空时 runtime 追加临时 `[harness]` note，格式为第一行 `[harness] Expected behaviors and descriptions based on past experience, for reference only:`，之后每个元素一行 `{type}: {description}`；模型调用结束后立即移除。返回空列表或空描述时不追加内容。函数在 runtime 进程内运行，必须本地确定性执行，不请求外部模型或网络；如需语义匹配可在本地缓存轻量 CPU 模型，保证开销小且具泛化性；默认模块直接返回空列表。修改 behavior 文件后，Agent 需显式执行 `multi-freehand behavior reload`（control action 为 `behavior_reload`）重新加载；加载失败（语法错误、多个绑定、无绑定、无模块）时保留旧的绑定并返回错误，新绑定从后续 step 生效。每个 step 的 trace 会记录 `{"kind": "behavior", "n": ..., "status": ...}`，状态为 `disabled`、`no_input`、`expect_error`、`no_output` 或 `injected`。
+`behavior_features` 默认关闭。开启后，runtime 在首次使用时加载 `agents/shared/behavior/*.py` 中的 Python 模块，只接受一个通过 `@behavior.bind`（`from multi_freehand.runtime import behavior`）绑定的函数；不能绑定多个函数，也不会自动扫描文件变化。每个模型 step 前，runtime 在进程内直接调用这个函数，传入一个临时构造并深拷贝的有界上下文字典；本 step 没有新的输入文本或 description 时不调用。上下文只有三部分：
+
+- `inputs`：当前 turn 累计的所有输入 description，包括投递消息的 description（发送方填写的投递语义摘要；缺失时回退为消息文本）以及任务文本。
+- `descriptions`：当前 turn 累计的所有工具调用 description，即工具调用参数中的 `description`。
+- `tool_results`：最近一个已完成 step 的工具结果预览，格式为 `"工具名: 结果文本"`；最近一步没有工具调用时为空列表。
+
+`inputs`、`descriptions` 仅覆盖当前 turn，下一 turn 重新开始。限制：`inputs`、`descriptions` 最多保留最近 20 条，`tool_results` 最多保留最近 8 条，所有文本单条最多 400 字符（超出时保留前 397 字符并追加 `...`）。
+
+函数返回字符串列表，每个非空字符串是一条期望的行为指导描述。返回列表非空时 runtime 追加临时 `[harness]` note，格式为第一行 `[harness] Expected behaviors and descriptions based on past experience, for reference only:`，之后每个元素一行描述文本；模型调用结束后立即移除。返回空列表或空白字符串时不追加内容；非列表或元素不是字符串会记录 `expect_error`。函数在 runtime 进程内运行，必须本地确定性执行，不请求外部模型或网络；如需语义匹配可在本地缓存轻量 CPU 模型，保证开销小且具泛化性；默认模块直接返回空列表。修改 behavior 文件后，Agent 需显式执行 `multi-freehand behavior reload`（control action 为 `behavior_reload`）重新加载；加载失败（语法错误、多个绑定、无绑定、无模块）时保留旧的绑定并返回错误，新绑定从后续 step 生效。每个 step 的 trace 会记录 `{"kind": "behavior", "n": ..., "status": ...}`，状态为 `disabled`、`no_input`、`expect_error`、`no_output` 或 `injected`。
 
 上下文压缩默认关闭。开启后按 `threshold_tokens` 或 `context_window - reserve_tokens` 触发摘要，保留最近约 `keep_recent_tokens`；即使关闭主动压缩，临近窗口也会兜底压缩，真实溢出时会强制压缩并重试。压缩前会移除当前 turn 的临时块，压缩后按原顺序恢复 turn prefix、仍有效的 `attachment` 和尚未满足的 `expect`，放在当前 turn 保留内容之前。
 
