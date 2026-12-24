@@ -109,7 +109,7 @@ Message tool notes:
   Inbound notifications arrive with peer issue:<owner>/<repo>#<number> or
   review:<owner>/<repo>#<number>:<comment_id>, so replying to the same channel peer comments on the same
   issue/PR or replies to the same inline review comment; to post elsewhere use target issue:... or review:...
-  explicitly. A channel target has no expect map; timeout_s waits for any inbound reply from the same peer.
+  explicitly. A channel target has no expect map; timeout_s bounds how long the send may take before delivery.
 
 Inbound message delivery:
   Edit delivery.md (a Markdown table) in the bound Chat's agent folder (beside current.md). Table columns:

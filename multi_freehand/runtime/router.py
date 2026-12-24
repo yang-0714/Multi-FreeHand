@@ -1028,13 +1028,15 @@ class Router:
             self._notify_source(request, self._timeout_notice(request))
 
     def _match_reply(self, source: str, target: str, message: Any) -> list[dict[str, Any]]:
-        """Match an agent reply (source -> target) against reverse pending requests."""
+        """Match an agent reply (source -> target) against reverse pending requests with an expect."""
         self._ensure_pending_loaded()
         now = time.time()
         matched: list[dict[str, Any]] = []
         with self._state_lock:
             for request_id, request in list(self._pending.items()):
                 if request.get("kind") != "agent":
+                    continue
+                if request.get("expect") is None:
                     continue
                 if request.get("source") != target or request.get("target") != source:
                     continue
@@ -1120,7 +1122,35 @@ class Router:
     ) -> list[dict[str, Any]]:
         self._expire_pending_requests(time.time())
         self._ensure_agent_runtime()
-        return self._mailboxes.take_pending(agent_id, deliveries)
+        batch = self._mailboxes.take_pending(agent_id, deliveries)
+        self._complete_consumed_deliveries(batch)
+        return batch
+
+    def _complete_consumed_deliveries(self, deliveries: list[dict[str, Any]]) -> None:
+        """End pending transactions whose message was consumed by the target and has no expect."""
+        delivery_ids = {
+            str(delivery.get("id"))
+            for delivery in deliveries
+            if isinstance(delivery, dict)
+            and isinstance(delivery.get("id"), str)
+            and delivery.get("id")
+        }
+        if not delivery_ids:
+            return
+        self._ensure_pending_loaded()
+        with self._state_lock:
+            removed = False
+            for delivery_id in delivery_ids:
+                request = self._pending.get(delivery_id)
+                if (
+                    isinstance(request, dict)
+                    and request.get("kind") == "agent"
+                    and request.get("expect") is None
+                ):
+                    self._pending.pop(delivery_id, None)
+                    removed = True
+            if removed:
+                self._save_pending_locked()
 
     def pending_agent_count(self, agent_id: str) -> int:
         self._ensure_agent_runtime()
@@ -1379,6 +1409,7 @@ class Router:
             if self._channel_ready:
                 return
             self._channel_ready = True
+            changed = False
             for request_id, request in list(self._pending.items()):
                 if request.get("kind") != "channel":
                     continue
@@ -1386,9 +1417,12 @@ class Router:
                 if stage == "queued" and request.get("channel") == "local":
                     self._deliver_local(request)
                     continue
-                if stage in ("queued", "sent"):
+                if stage == "queued":
                     continue
                 self._pending.pop(request_id)
+                changed = True
+                if stage == "sent":
+                    continue
                 if stage == "sending":
                     recovery.append(
                         (
@@ -1400,7 +1434,7 @@ class Router:
                             ),
                         )
                     )
-            if recovery:
+            if changed:
                 self._save_pending_locked()
         for request, notice in recovery:
             self._notify_source(request, notice)
@@ -1508,24 +1542,15 @@ class Router:
                 return {"updated": False, "id": job_id}
             now = time.time()
             if status == "ok":
-                deadline = current.get("deadline_at")
+                request = self._pending.pop(job_id)
+                stage = "removed"
+                deadline = request.get("deadline_at")
                 if (
                     isinstance(deadline, (int, float))
                     and not isinstance(deadline, bool)
                     and float(deadline) <= now
                 ):
-                    request = self._pending.pop(job_id)
-                    stage = "removed"
                     notice = self._timeout_notice(request)
-                elif current.get("timeout_s") is not None:
-                    current["stage"] = "sent"
-                    current["sent_at"] = now
-                    if isinstance(message_id, str) and message_id:
-                        current["message_id"] = message_id
-                    stage = "sent"
-                else:
-                    self._pending.pop(job_id, None)
-                    stage = "removed"
                 self._save_pending_locked()
             else:
                 request = self._pending.pop(job_id)
@@ -1602,78 +1627,6 @@ class Router:
         except Exception as exc:  # noqa: BLE001
             fail(delivered=False, error=str(exc))
 
-    def _notify_sender(
-        self,
-        sender: str,
-        channel: str,
-        account: str,
-        peer: str | None,
-        message: dict[str, Any],
-    ) -> None:
-        self._notify_agent(
-            sender,
-            messages.channel_address(channel, account, peer),
-            message,
-            log_channel=True,
-        )
-
-    def _peer_matches(self, expected: Any, incoming: Any) -> bool:
-        if expected in (None, ""):
-            return True
-        return str(expected) == str(incoming if incoming is not None else "")
-
-    def _match_channel_expects(
-        self,
-        channel: str,
-        account: str,
-        peer: str | None,
-        raw: dict[str, Any],
-        *,
-        bound: bool,
-    ) -> list[dict[str, Any]]:
-        self._ensure_pending_loaded()
-        now = time.time()
-        with self._state_lock:
-            candidates = [
-                dict(entry)
-                for entry in self._pending.values()
-                if entry.get("kind") == "channel"
-                and entry.get("stage") in ("sending", "sent")
-                and entry.get("channel") == channel
-                and entry.get("account") == account
-                and self._peer_matches(entry.get("peer"), peer)
-                and (
-                    entry.get("deadline_at") is None
-                    or float(entry["deadline_at"]) > now
-                )
-            ]
-        matched: list[dict[str, Any]] = []
-        for entry in candidates:
-            with self._state_lock:
-                current = self._pending.get(str(entry.get("id")))
-                if current is None:
-                    continue
-                self._pending.pop(str(entry.get("id")), None)
-                self._save_pending_locked()
-            matched.append(entry)
-            if not bound:
-                self._notify_sender(
-                    str(entry.get("source") or ""),
-                    channel,
-                    account,
-                    peer,
-                    {
-                        "type": "expect_matched",
-                        "status": "matched",
-                        "description": entry.get("description") or "",
-                        "channel": channel,
-                        "account": account,
-                        "peer": peer,
-                        "message": raw,
-                    },
-                )
-        return matched
-
     # ---- messages -------------------------------------------------------------------------------------------------- #
     @_serialized
     def send(self, envelope: Any, caller: str | None = None) -> dict[str, Any]:
@@ -1698,10 +1651,7 @@ class Router:
             message = _validate_channel_message(env.get("message"))
             expect = env.get("expect")
             if expect:
-                raise ValueError(
-                    "channel expect must be omitted or an empty map; "
-                    "channel timeout_s waits for any inbound reply from the same peer"
-                )
+                raise ValueError("channel expect must be omitted or an empty map")
             if delay_s is not None:
                 now = cfg.now()
                 deliver_at = now + float(delay_s)
@@ -1822,7 +1772,6 @@ class Router:
             messages.validate_expect(expect)
         self._ensure_channel_runtime()
         chat = cfg.find_chat(self.home, channel, account)
-        was_bound = chat is not None
         if channel == "local":
             if chat is None:
                 chat = self.create_chat(channel, account)
@@ -1842,25 +1791,12 @@ class Router:
             if expect is not None:
                 envelope["expect"] = expect
             result = self.send(envelope)
-        matched = self._match_channel_expects(
-            channel, account, peer, body, bound=was_bound
-        )
         if chat is None:
-            if matched:
-                return {
-                    "delivered": "notice",
-                    "matched": True,
-                    "matched_expects": [entry.get("id") for entry in matched],
-                    "source": source,
-                }
             raise ValueError(
                 f"no Chat is bound to channel {channel} account {account}; "
                 f"create one with `multi-freehand agent create chat --channel {channel} --account {account}`"
             )
-        response = {**(result or {}), "chat": chat["id"], "source": source}
-        if matched:
-            response["matched_expects"] = [entry.get("id") for entry in matched]
-        return response
+        return {**(result or {}), "chat": chat["id"], "source": source}
 
     def status(self) -> list[dict[str, Any]]:
         agents: list[dict[str, Any]] = []

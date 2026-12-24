@@ -3184,7 +3184,17 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(
             [e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"], []
         )
-        self.router.send(
+        with self.assertRaisesRegex(ValueError, "channel expect must be omitted or an empty map"):
+            self.router.send(
+                {
+                    "source": source,
+                    "target": "channel:local:notimeouttarget:bob",
+                    "message": {"text": "bad expect"},
+                    "expect": {"want": "pong"},
+                    "description": "channel expect",
+                }
+            )
+        result = self.router.send(
             {
                 "source": source,
                 "target": "channel:local:notimeouttarget:bob",
@@ -3194,29 +3204,22 @@ class MultiFreehandTests(unittest.TestCase):
                 "description": "empty channel expect",
             }
         )
-        self.wait_until(
-            lambda: len(self.pending_requests()) == 1
-            and self.pending_requests()[0].get("stage") == "sent",
-            message="timed channel send did not reach sent",
-        )
-        entry = self.pending_requests()[0]
-        self.assertEqual(entry["kind"], "channel")
-        self.assertEqual(entry["stage"], "sent")
-        self.assertEqual(entry["timeout_s"], 5)
-        self.assertIsNotNone(entry.get("deadline_at"))
-        self.assertIsNone(entry.get("expect"))
-        push_script(target["id"], text_step("inbound"))
-        matched = self.router.receive_external(
-            "local", "notimeouttarget", peer="bob", message={"text": "pong"}
-        )
-        self.assertIn("matched_expects", matched)
-        self.wait(target["id"])
+        self.assertTrue(result.get("queued"))
+        self.wait_outbox("local", 2)
         self.assertEqual(self.pending_requests(), [])
+        self.router._tick_runtime(time.time() + 10)
         self.assertEqual(
             [e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"], []
         )
+        push_script(target["id"], text_step("inbound"))
+        inbound = self.router.receive_external(
+            "local", "notimeouttarget", peer="bob", message={"text": "pong"}
+        )
+        self.assertNotIn("matched_expects", inbound)
+        self.wait(target["id"])
+        self.assertEqual(self.pending_requests(), [])
 
-    def test_channel_expect_match_raw_inbound_and_timeout(self) -> None:
+    def test_channel_send_success_ends_transaction_and_inbound_does_not_match(self) -> None:
         target = self.create_chat("local", "target")
         sender = self.create_chat("local", "expectsender")
         source = f"agent:{sender['id']}"
@@ -3229,19 +3232,13 @@ class MultiFreehandTests(unittest.TestCase):
                 "description": "await pong",
             }
         )
-        self.wait_until(
-            lambda: len(self.pending_requests()) == 1
-            and self.pending_requests()[0].get("stage") == "sent",
-            message="channel send did not reach sent",
-        )
-        requests = self.pending_requests()
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0]["stage"], "sent")
+        self.wait_outbox("local", 1)
+        self.assertEqual(self.pending_requests(), [])
         raw = {"text": "pong", "raw_extra": {"n": 1}, "spaced": "  keep  "}
         push_script(target["id"], text_step("inbound handled"))
         result = self.router.receive_external("local", "target", peer="bob", message=raw)
         self.assertEqual(result["chat"], target["id"])
-        self.assertIn("matched_expects", result)
+        self.assertNotIn("matched_expects", result)
         self.wait(target["id"])
         inbound_inputs = [
             event["inputs"][0]["message"]
@@ -3250,107 +3247,35 @@ class MultiFreehandTests(unittest.TestCase):
         ]
         self.assertEqual(inbound_inputs[-1], raw)
         self.assertEqual(self.pending_requests(), [])
+        self.router._tick_runtime(time.time() + 10)
         self.assertEqual(
             [e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"],
             [],
         )
 
-        seen: list[str] = []
-        push_script(sender["id"], capture_step(seen, "expect timeout ack"))
-        self.router.send(
-            {
-                "source": source,
-                "target": "channel:local:target:bob",
-                "message": {"text": "ping again"},
-                "timeout_s": 0.3,
-                "description": "await answer",
-            }
-        )
-        self.wait_until(
-            lambda: len(seen) >= 1,
-            timeout=8,
-            message="timeout notice was not delivered",
-        )
-        self.wait(sender["id"])
-        self.assertIn("[harness] Channel message to channel:local:target:bob timed out", seen[0])
-        self.assertIn("status=timeout", seen[0])
-        self.assertIn("timeout=0.3s", seen[0])
-        self.assertIn("description=await answer", seen[0])
-        self.assertIn("error=message timed out after 0.3s", seen[0])
-        self.assertEqual(self.pending_requests(), [])
-
-    def test_channel_expect_match_unbound_notifies_sender(self) -> None:
+    def test_channel_inbound_without_bound_chat_raises_after_send_completes(self) -> None:
         sender = self.create_chat("local", "unboundsender")
         source = f"agent:{sender['id']}"
-        push_script(sender["id"], text_step("unbound match ack"))
         self.router.send(
             {
                 "source": source,
                 "target": "channel:qq:unbound:bob",
                 "message": {"text": "hello"},
                 "timeout_s": 5,
-                "description": "unbound wait",
+                "description": "unbound send",
             }
         )
         job = self.router.channel_take_ready("qq", "unbound")
-        self.router.channel_send_result(job["id"], "ok")
-        self.wait_until(
-            lambda: len(self.pending_requests()) == 1
-            and self.pending_requests()[0].get("stage") == "sent",
-            message="unbound channel send did not reach sent",
-        )
-        result = self.router.receive_external("qq", "unbound", peer="bob", message={"text": "reply"})
-        self.assertTrue(result.get("matched"))
-        self.wait(sender["id"])
-        notice = [
-            event["inputs"][0]["message"]
-            for event in events_of(self.home, sender["id"])
-            if event.get("kind") == "turn_start"
-        ][-1]
-        self.assertEqual(notice["type"], "expect_matched")
-        self.assertEqual(notice["status"], "matched")
-        self.assertEqual(notice["description"], "unbound wait")
-        self.assertEqual(notice["message"], {"text": "reply"})
-
-    def test_channel_reply_from_different_peer_does_not_match(self) -> None:
-        target = self.create_chat("local", "expectfail")
-        sender = self.create_chat("local", "expectfailsender")
-        source = f"agent:{sender['id']}"
-        push_script(target["id"], text_step("other peer handled"), text_step("same peer handled"))
-        self.router.send(
-            {
-                "source": source,
-                "target": "channel:local:expectfail:bob",
-                "message": {"text": "hello"},
-                "timeout_s": 5,
-                "description": "wait for bob",
-            }
-        )
-        self.wait_until(
-            lambda: len(self.pending_requests()) == 1
-            and self.pending_requests()[0].get("stage") == "sent",
-            message="channel send did not reach sent",
-        )
-        result = self.router.receive_external(
-            "local", "expectfail", peer="alice", message={"text": "wrong peer"}
-        )
-        self.assertEqual(result["chat"], target["id"])
-        self.assertNotIn("matched_expects", result)
-        self.wait(target["id"])
-        self.assertEqual(len(self.pending_requests()), 1)
-        result = self.router.receive_external(
-            "local", "expectfail", peer="bob", message={"text": "from bob"}
-        )
-        self.assertEqual(result["chat"], target["id"])
-        self.assertIn("matched_expects", result)
-        self.wait(target["id"])
+        self.assertEqual(self.router.channel_send_result(job["id"], "ok")["stage"], "removed")
         self.assertEqual(self.pending_requests(), [])
+        with self.assertRaisesRegex(ValueError, "no Chat is bound"):
+            self.router.receive_external("qq", "unbound", peer="bob", message={"text": "reply"})
         self.assertEqual(
             [e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"],
             [],
         )
 
-    def test_channel_restart_recovery_send_notice_and_pending_expect(self) -> None:
+    def test_channel_restart_recovery_send_notice_and_completed_send(self) -> None:
         sender = self.create_chat("local", "recoversender")
         source = f"agent:{sender['id']}"
         seen: list[str] = []
@@ -3398,24 +3323,19 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(persisted_job["id"], restored_send["id"])
         self.assertEqual(
             self.router.channel_send_result(persisted_job["id"], "ok", message_id="m-2")["stage"],
-            "sent",
+            "removed",
         )
-        self.assertEqual(len(self.pending_requests()), 1)
-        self.assertEqual(self.pending_requests()[0]["stage"], "sent")
+        self.assertEqual(self.pending_requests(), [])
         self.router.close()
         restored = Router(self.home, url="http://127.0.0.1:0", agent_factory=factory)
         self.router = restored
         restored.start()
-        self.assertEqual(len(self.pending_requests()), 1)
-        result = restored.receive_external("qq", "recover2", peer="bob", message={"text": "yes"})
-        self.assertTrue(result.get("matched"))
-        self.wait_until(
-            lambda: len([e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"]) >= 2,
-            timeout=8,
-            message="restored expect match notice was not delivered",
-        )
-        self.wait(sender["id"])
         self.assertEqual(self.pending_requests(), [])
+        restored._tick_runtime(time.time() + 10)
+        self.assertEqual(
+            len([e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"]),
+            1,
+        )
 
     # ---- delayed messages ----------------------------------------------------------------------------------------- #
     def test_message_delay_s_agent_delivery_and_wake(self) -> None:
@@ -3517,7 +3437,6 @@ class MultiFreehandTests(unittest.TestCase):
         sender = self.create_chat("local", "clocksender")
         push_script(
             sender["id"],
-            text_step("clock tick ack"),
             text_step("clock timeout ack"),
             text_step("clock self ack"),
         )
@@ -3533,7 +3452,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.router.send(
             {
                 "source": f"agent:{sender['id']}",
-                "target": "channel:local:clockexpect:bob",
+                "target": "channel:qq:clockexpect:bob",
                 "message": {"text": "wait"},
                 "timeout_s": 0.05,
                 "description": "clock timeout",
@@ -3544,7 +3463,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "source": f"agent:{sender['id']}",
                 "target": f"agent:{sender['id']}",
                 "message": {"text": "clock ping"},
-                "delay_s": 0.05,
+                "delay_s": 1.5,
                 "description": "clock ping",
             }
         )
@@ -3558,9 +3477,8 @@ class MultiFreehandTests(unittest.TestCase):
             "multi-freehand-scheduled-messages",
         ):
             self.assertFalse(any(thread.name == separated for thread in threading.enumerate()))
-        outbox = self.wait_outbox("local", 2)
+        outbox = self.wait_outbox("local", 1)
         self.assertEqual([(r["target"], r["message"]) for r in outbox], [
-            ("channel:local:clockexpect:bob", {"text": "wait"}),
             ("channel:local:clocktarget:bob", {"text": "tick"}),
         ])
         self.wait_until(
@@ -3575,10 +3493,14 @@ class MultiFreehandTests(unittest.TestCase):
                     if event.get("kind") == "turn_start"
                 ]
             )
-            >= 1,
-            message="runtime clock did not wake the delayed self message",
+            >= 2,
+            message="runtime clock did not deliver the timeout notice and delayed self message",
         )
         self.wait(sender["id"])
+        self.assertEqual(
+            len([e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"]),
+            2,
+        )
 
     # ---- agent send / expect deadlines ---------------------------------------------------------------------------- #
     def test_agent_message_timeout_notice_and_mailbox_cleanup(self) -> None:
@@ -3881,14 +3803,16 @@ class MultiFreehandTests(unittest.TestCase):
             sender_turns,
         )
 
-    def test_agent_timeout_without_expect_accepts_any_reply(self) -> None:
+    def test_agent_timeout_without_expect_ends_on_target_consumption(self) -> None:
         sender = self.create_chat("local", "agentanyreplysender")
         target = self.create_chat("local", "agentanyreplytarget")
         source = f"agent:{sender['id']}"
         target_source = f"agent:{target['id']}"
-        push_script(
-            target["id"],
-            tool_step(
+        observed_pending: list[list[dict]] = []
+
+        def check_consumed(_agent) -> dict:
+            observed_pending.append(self.pending_requests())
+            return tool_step(
                 "message",
                 {
                     "source": target_source,
@@ -3896,9 +3820,9 @@ class MultiFreehandTests(unittest.TestCase):
                     "message": {"text": "plain ack"},
                     "description": "plain ack",
                 },
-            ),
-            text_step("target done"),
-        )
+            )
+
+        push_script(target["id"], check_consumed, text_step("target done"))
         push_script(sender["id"], text_step("sender ack"))
         self.router.send(
             {
@@ -3906,12 +3830,13 @@ class MultiFreehandTests(unittest.TestCase):
                 "target": target_source,
                 "message": {"text": "ping"},
                 "delivery": "queue",
-                "description": "any reply",
+                "description": "consume ends transaction",
                 "timeout_s": 10,
             }
         )
         self.wait(target["id"], timeout=10)
         self.wait(sender["id"], timeout=10)
+        self.assertEqual(observed_pending, [[]])
         self.assertFalse(
             any(e.get("kind") == "expect_gate" for e in events_of(self.home, target["id"]))
         )
@@ -3955,11 +3880,25 @@ class MultiFreehandTests(unittest.TestCase):
         target = self.create_chat("local", "agentpersisttarget")
         source = f"agent:{sender['id']}"
         push_script(sender["id"], text_step("persisted agent timeout ack"))
+        ready = threading.Event()
+        release = threading.Event()
 
-        def boom(_agent):
-            raise RuntimeError("target stopped")
+        def hold_target(_agent) -> dict:
+            ready.set()
+            release.wait(2)
+            return text_step("target done")
 
-        push_script(target["id"], boom)
+        push_script(target["id"], hold_target, text_step("target idle"))
+        self.router.send(
+            {
+                "source": source,
+                "target": f"agent:{target['id']}",
+                "message": {"text": "hold target busy"},
+                "delivery": "queue",
+                "description": "hold target busy",
+            }
+        )
+        self.assertTrue(ready.wait(5), "target turn did not start")
         result = self.router.send(
             {
                 "source": source,
@@ -3971,7 +3910,11 @@ class MultiFreehandTests(unittest.TestCase):
             }
         )
         self.assertEqual(result.get("delivered"), "agent")
-        self.wait(target["id"], timeout=10)
+        self.assertEqual(self.router.pending_agent_count(target["id"]), 1)
+        timer = threading.Timer(0.1, release.set)
+        timer.daemon = True
+        timer.start()
+        self.router.close()
         path = self.home / "runtime" / "pending-requests.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(len(data["requests"]), 1)
@@ -3980,7 +3923,6 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(request["id"], result["id"])
         self.assertEqual(request["description"], "survive restart")
         self.assertEqual(request["timeout_s"], 5)
-        self.router.close()
         self.router = Router(self.home, url="http://127.0.0.1:0", agent_factory=factory)
         self.assertEqual(len(self.pending_requests()), 1)
         self.router._tick_runtime(time.time() + 10)

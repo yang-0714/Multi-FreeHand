@@ -70,7 +70,7 @@ Channel actions (messages, chats, history, members, etc.):
   The message tool targets channel:lark:<account>[:<chat_id>] with a structured message map containing
   any combination of text, markdown, image, file, video (+ videoCover), audio, or content (+ msgType);
   the channel worker sends each content field through lark-cli in that order.
-  A channel target has no expect map; timeout_s waits for any inbound reply from the same peer.
+  A channel target has no expect map; timeout_s bounds how long the send may take before delivery.
 
 Configuration (states/plugins/lark/config.json):
   accounts.<account>: {title, cli (default ["lark-cli"]), cliEnv, webhookHost, webhookPort,

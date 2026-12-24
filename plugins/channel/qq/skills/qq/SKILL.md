@@ -84,7 +84,7 @@ Message tool notes:
   Target channel:qq:<account>[:<peer>] with a structured message map containing any combination of text,
   image, video, audio, file (URLs) or fileInfo; optional scope, replyTo, fileName.
   The channel worker sends each content field through QQ in that order, uploading URL media first.
-  A channel target has no expect map; timeout_s waits for any inbound reply from the same peer.
+  A channel target has no expect map; timeout_s bounds how long the send may take before delivery.
 
 Runtime-only operations: system, worker (not agent commands).
 

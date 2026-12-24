@@ -14,7 +14,6 @@ class InboundDeliveryTests(unittest.TestCase):
             try:
                 with patch.object(router, "_ensure_channel_runtime"), \
                      patch.object(cfg, "find_chat", return_value={"id": "chat-test"}), \
-                     patch.object(router, "_match_channel_expects", return_value=[]), \
                      patch.object(router, "send", return_value={"id": "delivery"}) as send:
                     for channel, explicit, expected in [
                         ("other", None, "queue"), ("local", None, "remind"),

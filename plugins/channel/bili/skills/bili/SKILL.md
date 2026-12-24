@@ -111,7 +111,7 @@ Channel actions:
   {"image": "<Bilibili image URL>"} (optionally with width/height), sent in that order through the
   private-message API. Video and other comment peers accept {"text": "..."} and post or reply through
   bilibili_api. Links can be sent in text.
-  A channel target has no expect map; timeout_s waits for any inbound reply from the same peer.
+  A channel target has no expect map; timeout_s bounds how long the send may take before delivery.
 
 Configuration:
   states/plugins/bili/config.json accounts.<account>: {title, baseURL, apiURL, passportURL, navURL, cli, python, poll: {enabled,

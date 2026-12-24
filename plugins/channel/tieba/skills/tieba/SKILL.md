@@ -152,7 +152,7 @@ Message tool notes:
   Inbound @ mentions arrive with peer mention:<tid>:<pid> and private messages arrive with peer <uid>, so
   replying to the same channel peer replies to the mention or sends a private message to that user; to reply
   elsewhere use target thread:<tid>, floor:<tid>:<pid>, or dm:<uid> explicitly.
-  A channel target has no expect map; timeout_s waits for any inbound reply from the same peer.
+  A channel target has no expect map; timeout_s bounds how long the send may take before delivery.
 
 Inbound message delivery:
   Edit delivery.md (a Markdown table) in the bound Chat's agent folder (beside current.md). Table columns:

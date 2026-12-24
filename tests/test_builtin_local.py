@@ -41,7 +41,7 @@ class BuiltinLocalTests(unittest.TestCase):
                 rows = viewer._chat_outbox_messages(home, "local", "main")
                 self.assertEqual([r["text"] for r in rows], ["once"])
                 state = json.loads((home / "runtime/pending-requests.json").read_text())
-                self.assertEqual([r["stage"] for r in state["requests"]], ["sent"])
+                self.assertEqual(state["requests"], [])
             finally:
                 second.close()
 
