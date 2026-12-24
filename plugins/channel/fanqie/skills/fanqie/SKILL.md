@@ -47,7 +47,7 @@ multi-freehand plugin fanqie export-highlights '{"account":"default","book_id":"
 multi-freehand plugin fanqie logout '{"account":"default"}'
 ```
 
-- 用户明确要求连接本人账号时，先调用 `login-start`，把返回的 `qrcode_path` 或 `qrcode`（data URL）给用户展示并让用户按官方提示扫码；每次轮询间隔约 3 秒，`status` 为 `done` 后停止，`expired` 后重新生成。不要把密码或 Cookie 发给模型。
+- 用户明确要求连接本人账号时，优先引导用户在 Web 的 Plugins → fanqie → 账号弹窗中扫码登录；也可以调用 `login-start`，把返回的 `qrcode_path` 或 `qrcode`（data URL）给用户展示并让用户按官方提示扫码；每次轮询间隔约 3 秒，`status` 为 `done` 后停止，`expired` 后重新生成。不要把密码或 Cookie 发给模型。
 - 凭据保存在 `states/plugins/fanqie/accounts/<account>.json`（0600），不写入 Agent 文件或仓库；只读官方账号数据，不修改官方书架、进度或收藏。
 - 书架是当前书架，阅读进度是官方当前返回的云端记录；`read_progress` 不直接当作百分比，缺少进度不能推断从未读过。
 - 先通过 `highlight-books` 找到有收藏的书，再调用 `highlights`；下一页用 `cursor`，保持账号和书籍不变；即使本页没有划线，只要 `has_more=true` 仍可继续。`notes_count` 只是官方统计，不提供独立想法正文。

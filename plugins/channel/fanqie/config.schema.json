@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "title": "番茄小说",
+  "default": {},
+  "properties": {
+    "accounts": {
+      "type": "object",
+      "title": "账号",
+      "additionalProperties": {
+        "type": "object",
+        "title": "番茄小说账号",
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "会话标题"
+          }
+        }
+      }
+    }
+  }
+}

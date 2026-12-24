@@ -1,7 +1,0 @@
-{
-  "storage": "../../_shared/storage.py",
-  "kind": "tool",
-  "description": "番茄小说：搜索小说/听书/漫画/短剧、书籍详情、目录、官网可见正文与书评；扫码登录后读取本人书架、阅读进度和收藏划线；另提供本地书架、笔记、阅读统计、备份恢复、追更和候选找书。",
-  "runtime": ["python3", "runtime.py"],
-  "system": ["python3", "runtime.py", "system"]
-}

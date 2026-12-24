@@ -580,6 +580,20 @@ class AccountStore:
         profile_name(account)
         return self.root / f"{account}.json"
 
+    @staticmethod
+    def _with_cookies(value: dict[str, Any]) -> dict[str, Any]:
+        """Keep channel credential (`sessionid`) and cookie map in sync."""
+        cookies = value.get("cookies")
+        if isinstance(cookies, dict):
+            sessionid = cookies.get("sessionid")
+            if isinstance(sessionid, str) and sessionid and value.get("sessionid") != sessionid:
+                return {**value, "sessionid": sessionid}
+            return value
+        sessionid = value.get("sessionid")
+        if isinstance(sessionid, str) and sessionid:
+            return {**value, "cookies": {"sessionid": sessionid}}
+        return value
+
     def read(self, account: str) -> dict[str, Any]:
         path = self.path(account)
         try:
@@ -588,9 +602,10 @@ class AccountStore:
             return {}
         except (OSError, ValueError) as exc:
             raise ApiError(500, f"无法读取本机账号文件: {exc}", "ACCOUNT_STORAGE_ERROR") from None
-        return value if isinstance(value, dict) else {}
+        return self._with_cookies(value if isinstance(value, dict) else {})
 
     def write(self, account: str, value: dict[str, Any]) -> None:
+        value = self._with_cookies(value)
         path = self.path(account)
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")

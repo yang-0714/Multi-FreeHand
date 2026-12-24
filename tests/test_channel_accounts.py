@@ -102,15 +102,18 @@ class ChannelStoreTests(unittest.TestCase):
     def test_inventory_defaults_and_credential_store(self) -> None:
         inventory = channels.channel_inventory(self.home)
         by_id = {item["id"]: item for item in inventory}
-        self.assertEqual(set(by_id), {"lark", "qq", "bili", "tieba", "github", "boss"})
+        self.assertEqual(set(by_id), {"lark", "qq", "bili", "tieba", "github", "boss", "fanqie"})
         lark = by_id["lark"]
         self.assertEqual(lark["label"], "飞书")
         self.assertEqual(lark["create"]["url"], "https://open.feishu.cn/app")
         self.assertEqual([field["key"] for field in lark["fields"]], ["appId", "appSecret", "verificationToken"])
-        for channel_id in ("lark", "qq", "bili", "tieba", "github", "boss"):
+        for channel_id in ("lark", "qq", "bili", "tieba", "github", "boss", "fanqie"):
             self.assertEqual(by_id[channel_id]["accounts"], [])
         self.assertEqual(by_id["bili"].get("login"), "qr")
         self.assertEqual(by_id["tieba"].get("login"), "qr")
+        self.assertEqual(by_id["fanqie"].get("login"), "qr")
+        self.assertEqual([field["key"] for field in by_id["fanqie"]["fields"]], ["sessionid"])
+        self.assertTrue(by_id["fanqie"]["fields"][0]["secret"])
         self.assertEqual([field["key"] for field in by_id["tieba"]["fields"]], ["bduss"])
         self.assertTrue(by_id["tieba"]["fields"][0]["secret"])
         self.assertNotIn("login", by_id["github"])
@@ -455,8 +458,8 @@ class ChannelViewerApiTests(unittest.TestCase):
         self.assertEqual(plugins_by_id["lark"]["relative"], "channel/lark")
         self.assertNotIn("memory", plugins_by_id)
         channels_by_id = {item["id"]: item for item in workbench["channels"]}
-        self.assertEqual(set(channels_by_id), {"lark", "qq", "bili", "tieba", "github", "boss"})
-        for channel_id in ("lark", "qq", "bili", "tieba", "github", "boss"):
+        self.assertEqual(set(channels_by_id), {"lark", "qq", "bili", "tieba", "github", "boss", "fanqie"})
+        for channel_id in ("lark", "qq", "bili", "tieba", "github", "boss", "fanqie"):
             self.assertEqual(channels_by_id[channel_id]["accounts"], [])
 
         self.request("/api/channels/lark/accounts", "POST", {"account": "work", "title": "工作"})

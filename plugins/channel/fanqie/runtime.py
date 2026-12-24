@@ -28,7 +28,7 @@ from fanqie_reading import ReadingStore, reading_action  # noqa: E402
 
 PLUGIN = "fanqie"
 PDIR = Path(__file__).resolve().parent
-SEED: dict[str, Any] = {}
+SEED: dict[str, Any] = c.channel_seed()
 
 OPS = {
     "search": "搜索番茄小说/听书/漫画/短剧：args {key, tab_type?, offset?, cursor?}；tab_type 3小说、2听书、8漫画、11短剧。",
@@ -38,6 +38,7 @@ OPS = {
     "batch": "批量读取同一本书最多20章正文：args {book_id, item_ids: [章节ID...]}。",
     "comments": "读取整本书书评：args {book_id, count?, offset?, cursor?}。",
     "capabilities": "列出可用操作及能力边界。",
+    "verify": "校验番茄账号登录状态：args {account?}。",
     "login-start": "生成番茄账号扫码登录二维码：args {account?}。",
     "login-poll": "查询扫码登录状态并保存凭证：args {account?, key?/login_id?}。",
     "account-status": "查看番茄账号登录状态：args {account?}。",
@@ -53,7 +54,7 @@ OPS = {
 CAPABILITIES = {
     "mode": "direct_website",
     "public": ["search", "detail", "directory", "chapter", "batch", "comments"],
-    "account": ["login-start", "login-poll", "account-status", "logout", "bookshelf", "progress",
+    "account": ["verify", "login-start", "login-poll", "account-status", "logout", "bookshelf", "progress",
                 "highlight-books", "highlights", "export-highlights"],
     "local": ["list", "get", "save", "notes-list", "notes-add", "notes-update", "notes-delete",
               "notes-export", "stats", "activity", "backup-export", "backup-preview", "backup-restore",
@@ -70,8 +71,9 @@ SYSTEM_PROMPT = (
     "例如 `multi-freehand plugin fanqie search '{\"key\":\"书名\"}'`；"
     "运行 `multi-freehand plugin fanqie --help` 查看全部操作。"
     "公开搜索/详情/目录/章节/书评无需登录；个人书架、阅读进度和收藏划线需要用户先扫码："
-    "`login-start` 返回二维码 `qrcode_path`/`qrcode`，用户扫码后约每 3 秒调用一次 `login-poll`"
-    "（传 `key` 或 `login_id`）直到 `status` 为 `done`。"
+    "可在 Web 的 Plugins → fanqie 账号弹窗扫码登录，或使用 `login-start` 返回二维码 "
+    "`qrcode_path`/`qrcode`，用户扫码后约每 3 秒调用一次 `login-poll`（传 `key` 或 `login_id`）"
+    "直到 `status` 为 `done`。"
     "本地书架、笔记、阅读统计、备份和追更使用 `local-reading`（参数带 `action`）。"
     "账号凭据保存在 `states/plugins/fanqie/accounts/`。"
 )
@@ -94,6 +96,28 @@ def _account(args: dict[str, Any]) -> str:
     if not isinstance(account, str) or not account.strip():
         raise ApiError(400, "account 无效", "INVALID_ARGUMENT")
     return account.strip()
+
+
+def _account_and_config(args: dict[str, Any], ctx: c.Ctx | None) -> tuple[str, dict[str, Any]]:
+    if ctx is None:
+        return _account(args), {}
+    return c.account_of(PLUGIN, args, ctx)
+
+
+def verify(account: str, config: dict[str, Any]) -> dict[str, Any]:
+    result = _account_client().status(account)
+    if result.get("status") != "connected":
+        raise ValueError("番茄小说账号未登录或登录已失效，请先扫码登录")
+    return {"ok": True, "account": account, "status": "connected"}
+
+
+def account_profile(account: str, config: dict[str, Any]) -> dict[str, Any]:
+    result = _account_client().status(account)
+    if result.get("status") != "connected":
+        raise ValueError("番茄小说账号未登录或登录已失效，请先扫码登录")
+    title = config.get("title") if isinstance(config, dict) else ""
+    name = title.strip() if isinstance(title, str) and title.strip() else account
+    return c.account_profile("番茄小说", name)
 
 
 def _bool_arg(value: Any) -> bool:
@@ -159,6 +183,7 @@ def _login_status(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) -> Any:
+    account, config = _account_and_config(args, ctx)
     if op == "search":
         client = _website_client()
         return client.search(
@@ -184,42 +209,42 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
         )
     if op == "capabilities":
         return CAPABILITIES
+    if op == "verify":
+        return verify(account, config)
     if op == "login-start":
-        account = _account(args)
         result = _account_client().login_start(account)
         return _login_status(result)
     if op == "login-poll":
-        account = _account(args)
         key = args.get("key") or args.get("login_id")
         if not isinstance(key, str) or not key:
             raise ApiError(400, "key/login_id 必填", "INVALID_ARGUMENT")
         return _login_status(_account_client().login_poll(account, key))
     if op == "account-status":
-        return _account_client().status(_account(args))
+        return _account_client().status(account)
     if op == "logout":
-        return _account_client().logout(_account(args))
+        return _account_client().logout(account)
     if op == "bookshelf":
         return _account_client().bookshelf(
-            _account(args),
+            account,
             integer_arg(args.get("offset"), 0, 0, 100000),
             integer_arg(args.get("limit"), 20, 1, 100),
         )
     if op == "progress":
         return _account_client().progress(
-            _account(args),
+            account,
             args.get("book_id") or None,
             integer_arg(args.get("offset"), 0, 0, 100000),
             integer_arg(args.get("limit"), 20, 1, 100),
         )
     if op == "highlight-books":
         return _account_client().highlight_books(
-            _account(args),
+            account,
             integer_arg(args.get("offset"), 0, 0, 100000),
             integer_arg(args.get("limit"), 20, 1, 100),
         )
     if op == "highlights":
         return _account_client().highlights(
-            _account(args),
+            account,
             args.get("book_id"),
             integer_arg(args.get("limit"), 20, 1, 100),
             args.get("cursor"),
@@ -227,7 +252,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
     if op == "export-highlights":
         return _account_client().export_highlights(
             args.get("book_id"),
-            _account(args),
+            account,
             args.get("format") if isinstance(args.get("format"), str) else "markdown",
         )
     if op == "local-reading":
@@ -236,6 +261,15 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
             raise ApiError(400, "local-reading 需要 action", "INVALID_ARGUMENT")
         return reading_action(action, args, _reading_store(), _website_client())
     raise ValueError(f"unknown operation: {op}")
+
+
+def listen(account: str, config: dict[str, Any]) -> None:
+    """Fanqie is a read-only channel with no inbound message polling."""
+    return
+
+
+def send_job(account: str, config: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
+    return {"sent": False, "error": "番茄小说插件是只读渠道，不支持发送消息"}
 
 
 def system(state: dict[str, Any], data: dict[str, Any], _ctx: c.Ctx) -> str:
@@ -248,6 +282,20 @@ def run_agent_operation(op: str) -> int:
 
 def main() -> int:
     argv = sys.argv[1:]
+    if argv[:1] == ["worker"]:
+        try:
+            return c.worker_entry(
+                PLUGIN,
+                PDIR,
+                listen,
+                send_job,
+                receive_enabled=lambda config: False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    if argv[:1] == ["_account"]:
+        return c.run_account_hook(PLUGIN, PDIR, account_profile)
     if argv and argv[0] in ("--help", "-h", "help"):
         print(c.help_text(PLUGIN, OPS, extra=SYSTEM_PROMPT))
         return 0

@@ -8,10 +8,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from multi_freehand.runtime import config as cfg, plugin_registry, plugins, prompts
+from multi_freehand.runtime import channels, config as cfg, plugin_registry, plugins, prompts
+from multi_freehand.runtime.channel_workers import channel_worker_specs
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1] / "plugins"
-FANQIE_DIR = PLUGIN_ROOT / "tool/fanqie"
+FANQIE_DIR = PLUGIN_ROOT / "channel/fanqie"
 if str(FANQIE_DIR) not in sys.path:
     sys.path.insert(0, str(FANQIE_DIR))
 
@@ -48,25 +49,65 @@ class FanqiePluginInstallTests(unittest.TestCase):
         self.home = Path(tmp.name) / "home"
         cfg.ensure_layout(self.home)
 
-    def test_plugin_is_discovered_as_tool_and_prompted(self):
+    def test_plugin_is_discovered_as_external_channel_and_web_configurable(self):
         plugin = plugin_registry.get_plugin(self.home, "fanqie")
         self.assertIsNotNone(plugin)
-        self.assertEqual(plugin["kind"], "tool")
+        self.assertEqual(plugin["kind"], "external")
         self.assertTrue(plugin["enabled"])
-        self.assertIsNone(plugin["channel"])
-        section = plugins.tool_plugins_section(self.home)
-        self.assertIn("## Tool plugins", section)
-        self.assertIn("### fanqie", section)
-        self.assertIn("multi-freehand plugin fanqie search", section)
-        prompt = prompts.system_prompt(self.home)
+        self.assertIsNotNone(plugin["channel"])
+        self.assertEqual(plugin["channel"]["label"], "番茄小说")
+        self.assertEqual(plugin["channel"]["login"], "qr")
+        self.assertEqual(plugin["account"], ["python3", "runtime.py", "_account"])
+        self.assertEqual(plugins.tool_plugins_section(self.home), "")
+        item = next(p for p in plugin_registry.plugin_inventory(self.home) if p["id"] == "fanqie")
+        self.assertIn("accounts", item["configSchema"]["properties"])
+
+        channels.add_channel_account(self.home, "fanqie", "default", "我的番茄")
+        channels.set_channel_credential(self.home, "fanqie", "default", {"sessionid": "secret-session"})
+        channel = next(c for c in channels.channel_inventory(self.home) if c["id"] == "fanqie")
+        self.assertEqual(channel["label"], "番茄小说")
+        self.assertEqual(channel["login"], "qr")
+        self.assertEqual(channel["accounts"][0]["account"], "default")
+        self.assertTrue(channel["accounts"][0]["configured"])
+        self.assertNotIn("secret-session", json.dumps(channel, ensure_ascii=False))
+        self.assertIn("fanqie-default", channel_worker_specs(self.home))
+
+    def test_web_qr_login_uses_channel_runtime(self):
+        channels.add_channel_account(self.home, "fanqie", "default")
+        started_payload = {
+            "account": "default",
+            "login_id": "login-1",
+            "key": "login-1",
+            "status": "pending",
+            "image": "data:image/png;base64,AA==",
+        }
+        with mock.patch(
+            "multi_freehand.runtime.plugins.run_cli",
+            return_value=json.dumps(started_payload),
+        ) as run_cli:
+            started = channels.start_channel_login(self.home, "fanqie", "default")
+        self.assertEqual(started["image"], "data:image/png;base64,AA==")
+        self.assertTrue(started["session"])
+        self.assertEqual(run_cli.call_args[0][0:2], (self.home, "fanqie"))
+        self.assertEqual(run_cli.call_args[0][2][0], "login-start")
+        with mock.patch(
+            "multi_freehand.runtime.plugins.run_cli",
+            return_value=json.dumps({"account": "default", "status": "done"}),
+        ) as poll_cli:
+            result = channels.poll_channel_login(self.home, started["session"])
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(poll_cli.call_args[0][2][0], "login-poll")
+
+    def test_channel_prompt_only_for_bound_chat(self):
+        record = {"kind": "chat", "channel": "fanqie", "account": "default"}
+        prompt = plugins.channel_binding_prompt(self.home, record)
         self.assertIn("### fanqie", prompt)
         self.assertIn("番茄小说", prompt)
-        self.assertIn("multi-freehand plugin fanqie --help", prompt)
-
-    def test_disabled_plugin_is_not_in_prompt(self):
-        cfg.write_json(self.home / "runtime/plugins.json", {"fanqie": {"enabled": False}})
-        self.assertEqual(plugins.tool_plugins_section(self.home), "")
+        self.assertIn("multi-freehand plugin fanqie search", prompt)
         self.assertNotIn("### fanqie", prompts.system_prompt(self.home))
+        cfg.write_json(self.home / "runtime/plugins.json", {"fanqie": {"enabled": False}})
+        disabled = plugins.channel_binding_prompt(self.home, record)
+        self.assertIn("No channel plugin is registered for `fanqie`", disabled)
 
     def test_plugin_cli_runs_capabilities(self):
         env = dict(os.environ)
@@ -283,8 +324,18 @@ class FanqieAccountTests(unittest.TestCase):
         self.assertEqual(result["status"], "connected")
         self.assertNotIn("private-session", json.dumps(result))
         self.assertEqual(client.store.read("alice")["cookies"]["sessionid"], "private-session")
+        self.assertEqual(client.store.read("alice")["sessionid"], "private-session")
         self.assertEqual(client.status("alice")["status"], "connected")
         self.assertEqual(client.status("bob")["status"], "disconnected")
+
+    def test_channel_sessionid_credential_is_compatible_with_cookie_state(self):
+        store = fc.AccountStore(self.accounts)
+        store.write("alice", {"sessionid": "flat-secret"})
+        state = store.read("alice")
+        self.assertEqual(state["sessionid"], "flat-secret")
+        self.assertEqual(state["cookies"], {"sessionid": "flat-secret"})
+        store.write("bob", {"cookies": {"sessionid": "qr-secret"}, "connected_at": "2026-01-01T00:00:00Z"})
+        self.assertEqual(store.read("bob")["sessionid"], "qr-secret")
 
     def test_bookshelf_progress_and_highlights_are_isolated(self):
         store = fc.AccountStore(self.accounts)
@@ -426,6 +477,32 @@ class FanqieRuntimeTests(unittest.TestCase):
             fake_account.bookshelf.assert_called_once_with("default", 0, 5)
             with self.assertRaises(fc.ApiError):
                 fanqie_runtime.execute("login-poll", {}, {}, None)
+
+    def test_channel_verify_account_profile_and_readonly_send(self):
+        fake = mock.Mock()
+        fake.status.return_value = {"account": "alice", "status": "connected"}
+        with mock.patch.object(fanqie_runtime, "_account_client", lambda: fake):
+            self.assertEqual(
+                fanqie_runtime.verify("alice", {}),
+                {"ok": True, "account": "alice", "status": "connected"},
+            )
+            self.assertEqual(
+                fanqie_runtime.execute("verify", {"account": "alice"}, {}, None),
+                {"ok": True, "account": "alice", "status": "connected"},
+            )
+            self.assertEqual(
+                fanqie_runtime.account_profile("alice", {"title": "我的番茄"}),
+                {"name": "我的番茄", "title": "番茄小说:我的番茄"},
+            )
+        fake.status.return_value = {"account": "alice", "status": "disconnected"}
+        with mock.patch.object(fanqie_runtime, "_account_client", lambda: fake):
+            with self.assertRaises(ValueError):
+                fanqie_runtime.verify("alice", {})
+            with self.assertRaises(ValueError):
+                fanqie_runtime.account_profile("alice", {})
+        receipt = fanqie_runtime.send_job("alice", {}, {"peer": "x", "message": {"text": "hi"}})
+        self.assertIs(receipt["sent"], False)
+        self.assertIn("只读", receipt["error"])
 
     def test_local_reading_ops(self):
         fake = FakeWebsite(lambda *_: (_ for _ in ()).throw(AssertionError("no network")))
