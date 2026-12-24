@@ -274,6 +274,7 @@ class Router:
 
     def start(self) -> None:
         cfg.ensure_layout(self.home)
+        cfg.migrate_model_routing(self.home)
         for marker in (self.home / "states").glob("*/running"):
             try:
                 marker.unlink()

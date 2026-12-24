@@ -1124,7 +1124,7 @@ function renderModelDefaults(force) {
   var taskSelect = $('defaultTaskModel');
   if (!force && (document.activeElement === chatSelect || document.activeElement === taskSelect)) return;
   var candidates = agentCandidateList([
-    defaults.chat, defaults.task, defaults.global
+    defaults.chat, defaults.task
   ]);
   var chatValue = defaults.chat || '';
   var taskValue = defaults.task || '';
@@ -1155,10 +1155,10 @@ function agentMetaText(agent, kind) {
 function agentRowHtml(agent, kind, defaults) {
   var isChat = kind === 'chat';
   var fallbackRole = isChat ? defaults.chat : defaults.task;
-  var fallback = agent.roleModel || fallbackRole || agent.globalModel || '未设置';
+  var fallback = agent.roleModel || fallbackRole || '未设置';
   var selectedModel = agent.modelOverride || '';
   var candidates = agentCandidateList([
-    selectedModel, agent.model, agent.roleModel, agent.globalModel, fallback,
+    selectedModel, agent.model, agent.roleModel, fallback,
     defaults.chat, defaults.task
   ]);
   var title = agent.title || agent.id;
@@ -1166,7 +1166,6 @@ function agentRowHtml(agent, kind, defaults) {
   var modelTitle = '当前生效：' + (agent.model || '未设置');
   if (agent.modelSource === 'agent') modelTitle += '（Agent 覆盖）';
   else if (agent.modelSource === 'role') modelTitle += '（' + (agent.kind || '角色') + ' 默认）';
-  else if (agent.modelSource === 'global') modelTitle += '（全局默认）';
   var modelControl = '<select data-agent-field="model" data-agent-id="' + esc(agent.id) + '" aria-label="' +
     esc(title + ' 模型') + '" title="' + esc(modelTitle) + '">' +
     agentOptionsHtml(candidates, selectedModel, '默认') +
@@ -1199,7 +1198,7 @@ function agentTableSignature(kind) {
     agents: list.map(function (agent) {
       return [
         agent.id, agent.kind, agent.title, agent.channel, agent.account, agent.model,
-        agent.modelOverride, agent.modelSource, agent.roleModel, agent.globalModel,
+        agent.modelOverride, agent.modelSource, agent.roleModel,
         agent.reasoningEffort, agent.reasoningEffortOverride, agent.globalReasoningEffort,
         agent.running, agent.pending
       ];

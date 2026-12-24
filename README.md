@@ -199,7 +199,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 }
 ```
 
-- 模型按 `model_routing.agents.<id>`、`model_routing.roles.<chat|task>`、全局 `model` 的顺序选择；`agent_settings.<id>.reasoning_effort` 设置推理强度。
+- 模型按 `model_routing.agents.<id>`、`model_routing.roles.<chat|task>` 的顺序选择；未配置角色默认和 Agent 覆盖的 Agent 无法调用模型；`agent_settings.<id>.reasoning_effort` 设置推理强度。
 - `compaction` 默认关闭；支持 `enabled`、`threshold_tokens`、`reserve_tokens`、`keep_recent_tokens` 和 `model_overrides`。
 - `context_warning_percent` 默认 `50`，设为 `0` 关闭上下文占用提醒。
 - `task_archive_grace_hours` 默认 `24`（1 天），同时控制 Task 清理提醒的结束时间阈值和 `merge` 延迟归档的宽限时间；设为 `0` 时结束即可归档。

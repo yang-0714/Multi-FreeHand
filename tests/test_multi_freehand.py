@@ -1788,7 +1788,11 @@ class MultiFreehandTests(unittest.TestCase):
             self.home,
             {
                 **cfg.read_config(self.home),
-                "model": "gpt-6.1-sol",
+                "model_routing": {
+                    "version": 1,
+                    "roles": {"chat": "gpt-6.1-sol", "task": "gpt-6.1-sol"},
+                    "agents": {},
+                },
                 "context_window": 100000,
                 "compaction": {
                     "enabled": False,
@@ -1822,7 +1826,11 @@ class MultiFreehandTests(unittest.TestCase):
             self.home,
             {
                 **cfg.read_config(self.home),
-                "model": "gpt-6.1-sol",
+                "model_routing": {
+                    "version": 1,
+                    "roles": {"chat": "gpt-6.1-sol", "task": "gpt-6.1-sol"},
+                    "agents": {},
+                },
                 "context_window": 100000,
                 "compaction": {
                     "enabled": False,
@@ -1851,7 +1859,11 @@ class MultiFreehandTests(unittest.TestCase):
             self.home,
             {
                 **cfg.read_config(self.home),
-                "model": "gpt-6.1-sol",
+                "model_routing": {
+                    "version": 1,
+                    "roles": {"chat": "gpt-6.1-sol", "task": "gpt-6.1-sol"},
+                    "agents": {},
+                },
                 "context_window": 100000,
                 "compaction": {
                     "enabled": False,
@@ -1889,7 +1901,11 @@ class MultiFreehandTests(unittest.TestCase):
             self.home,
             {
                 **cfg.read_config(self.home),
-                "model": "gpt-6.1-sol",
+                "model_routing": {
+                    "version": 1,
+                    "roles": {"chat": "gpt-6.1-sol", "task": "gpt-6.1-sol"},
+                    "agents": {},
+                },
                 "context_window": 500,
                 "compaction": {
                     "enabled": False,
@@ -5588,7 +5604,6 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(
             self.home,
             {
-                "model": "global-model",
                 "reasoning_effort": "medium",
                 "model_routing": {
                     "version": 1,
@@ -5611,6 +5626,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(active["model"], "role-model")
         self.assertEqual(active["modelSource"], "role")
         self.assertEqual(active["modelOverride"], "")
+        self.assertNotIn("globalModel", active)
         self.assertEqual(active["reasoningEffort"], "medium")
         self.assertEqual(active["reasoningEffortOverride"], "")
         self.assertTrue(active["wakeEnabled"])
@@ -5679,7 +5695,6 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(
             self.home,
             {
-                "model": "global-model",
                 "model_routing": {
                     "version": 1,
                     "roles": {"chat": "role-model", "task": "task-model"},
@@ -5832,7 +5847,6 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(
             self.home,
             {
-                "model": "supported-responses",
                 "provider": "openai-responses",
                 "api_base": f"http://127.0.0.1:{port}/v1",
                 "api_key_env": "MULTI_FREEHAND_TEST_CATALOG_KEY",
@@ -5854,7 +5868,6 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(
             self.home,
             {
-                "model": "global-model",
                 "reasoning_effort": "medium",
                 "model_routing": {
                     "version": 1,
@@ -5890,11 +5903,11 @@ class MultiFreehandTests(unittest.TestCase):
         workbench = request_json("/api/workbench")
         self.assertEqual(workbench["modelDefaults"]["chat"], "chat-role-model")
         self.assertEqual(workbench["modelDefaults"]["task"], "task-role-model")
-        self.assertEqual(set(workbench["modelDefaults"]), {"chat", "task", "global"})
+        self.assertEqual(set(workbench["modelDefaults"]), {"chat", "task"})
         self.assertNotIn("rootAgent", workbench)
         self.assertEqual(
             workbench["modelCandidates"],
-            ["global-model", "chat-role-model", "task-role-model"],
+            ["chat-role-model", "task-role-model"],
         )
         chat_rows = {item["id"]: item for item in workbench["chatAgents"]}
         self.assertEqual(set(chat_rows), {chat["id"], other["id"]})
@@ -5926,7 +5939,7 @@ class MultiFreehandTests(unittest.TestCase):
         task_rows = {item["id"]: item for item in updated["taskAgents"]}
         self.assertEqual(task_rows[open_task["id"]]["model"], "gpt-5.6-luna")
         self.assertNotIn("rootAgent", updated)
-        self.assertEqual(set(updated["modelDefaults"]), {"chat", "task", "global"})
+        self.assertEqual(set(updated["modelDefaults"]), {"chat", "task"})
 
         new_chat = self.create_chat("local", "newbie", title="New chat")
         new_chat_settings = cfg.agent_runtime_settings(self.home, new_chat["id"])
@@ -5980,7 +5993,6 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(
             self.home,
             {
-                "model": "initial-model",
                 "reasoning_effort": "high",
                 "context_window": 100000,
                 "max_output_tokens": 4096,
@@ -6089,7 +6101,6 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.write_config(
             self.home,
             {
-                "model": "valid-model",
                 "model_routing": {
                     "version": 1,
                     "roles": {"chat": "valid-model"},
@@ -6103,6 +6114,44 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.ensure_session_config(self.home, session, chat["id"])
         saved = json.loads((session / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["model"], "valid-model")
+
+    def test_legacy_global_model_migrates_to_role_defaults(self) -> None:
+        cfg.write_config(self.home, {"model": "legacy-model"})
+        cfg.migrate_model_routing(self.home)
+        migrated = cfg.read_config(self.home)
+        self.assertNotIn("model", migrated)
+        self.assertEqual(
+            migrated["model_routing"]["roles"],
+            {"chat": "legacy-model", "task": "legacy-model"},
+        )
+        chat = self.create_chat("local", "legacy")
+        settings = cfg.agent_runtime_settings(self.home, chat["id"])
+        self.assertEqual(settings["model"], "legacy-model")
+        self.assertEqual(settings["modelSource"], "role")
+        session = cfg.session_dir(self.home, chat["id"])
+        cfg.ensure_session_config(self.home, session, chat["id"])
+        saved = json.loads((session / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["model"], "legacy-model")
+
+    def test_global_model_is_not_used_as_fallback(self) -> None:
+        chat = self.create_chat("local", "no-model")
+        cfg.write_config(
+            self.home,
+            {
+                "model": "legacy-model",
+                "model_routing": {"version": 1, "roles": {}, "agents": {}},
+            },
+        )
+        settings = cfg.agent_runtime_settings(self.home, chat["id"])
+        self.assertEqual(settings["model"], "")
+        self.assertEqual(settings["modelSource"], "")
+        self.assertNotIn("globalModel", settings)
+        session = cfg.session_dir(self.home, chat["id"])
+        cfg.ensure_session_config(self.home, session, chat["id"])
+        saved = json.loads((session / "config.json").read_text(encoding="utf-8"))
+        self.assertNotIn("model", saved)
+        self.assertEqual(viewer.model_defaults_payload(self.home), {"chat": "", "task": ""})
+        self.assertEqual(viewer.model_candidates(self.home), [])
 
     def test_bash_workdir_is_fixed_to_instance_home(self) -> None:
         chat = self.create_chat("local", "workdir-check")

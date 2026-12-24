@@ -309,12 +309,9 @@ def model_defaults_payload(home: Path) -> dict[str, Any]:
     config = cfg.read_config(home)
     routing = config.get("model_routing") if isinstance(config.get("model_routing"), dict) else {}
     roles = routing.get("roles") if isinstance(routing.get("roles"), dict) else {}
-    global_model = cfg._model_name(config.get("model"))
-    task_model = cfg._model_name(roles.get("task")) or global_model
     return {
-        "chat": cfg._model_name(roles.get("chat")) or global_model,
-        "task": task_model,
-        "global": global_model,
+        "chat": cfg._model_name(roles.get("chat")),
+        "task": cfg._model_name(roles.get("task")),
     }
 
 
@@ -360,7 +357,6 @@ def model_candidates(home: Path) -> list[str]:
             ordered.append(name)
 
     config = cfg.read_config(home)
-    add(config.get("model"))
     routing = config.get("model_routing") if isinstance(config.get("model_routing"), dict) else {}
     roles = routing.get("roles") if isinstance(routing.get("roles"), dict) else {}
     for key in ("chat", "task"):

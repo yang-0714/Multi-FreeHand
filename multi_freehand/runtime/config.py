@@ -218,6 +218,29 @@ def write_config(home: Path, data: dict[str, Any]) -> None:
     write_json(config_path(home), data)
 
 
+def migrate_model_routing(home: Path) -> None:
+    """Move the removed top-level `model` fallback into missing role defaults."""
+    data = read_config(home)
+    if "model" not in data:
+        return
+    updated = dict(data)
+    legacy = _model_name(data.get("model"))
+    if legacy:
+        routing = updated.get("model_routing")
+        routing = dict(routing) if isinstance(routing, dict) else {"version": 1}
+        if type(routing.get("version")) is not int:
+            routing["version"] = 1
+        roles = routing.get("roles")
+        roles = dict(roles) if isinstance(roles, dict) else {}
+        for key in ("chat", "task"):
+            if not _model_name(roles.get(key)):
+                roles[key] = legacy
+        routing["roles"] = roles
+        updated["model_routing"] = routing
+    updated.pop("model", None)
+    write_config(home, updated)
+
+
 def validate_agent_id(agent_id: str) -> str:
     if not isinstance(agent_id, str) or not ID_RE.fullmatch(agent_id):
         raise ValueError("agent id must be letters, digits, `_`, `.` and `-` (up to 64 characters)")
@@ -460,13 +483,12 @@ def agent_runtime_settings(
     per = per_agents.get(agent_id) if isinstance(per_agents.get(agent_id), dict) else {}
     override_model = _model_name(agents_map.get(agent_id))
     role_model = _model_name(roles_map.get(kind))
-    global_model = _model_name(data.get("model"))
     if override_model:
         model, source = override_model, "agent"
     elif role_model:
         model, source = role_model, "role"
     else:
-        model, source = global_model, "global"
+        model, source = "", ""
     effort_override = _reasoning_effort(per.get("reasoning_effort"))
     global_effort = _reasoning_effort(data.get("reasoning_effort"))
     return {
@@ -474,7 +496,6 @@ def agent_runtime_settings(
         "modelOverride": override_model,
         "modelSource": source if model else "",
         "roleModel": role_model,
-        "globalModel": global_model,
         "reasoningEffort": effort_override or global_effort,
         "reasoningEffortOverride": effort_override,
         "globalReasoningEffort": global_effort,
@@ -489,6 +510,7 @@ def ensure_session_config(home: Path, session_root: Path, agent_id: str | None =
     loaded = read_json(home_cfg, None) if home_cfg.exists() else None
     if isinstance(loaded, dict):
         data = dict(loaded)
+        data.pop("model", None)
     else:
         # Missing or temporarily unreadable home config: keep the session's last valid settings.
         data = existing

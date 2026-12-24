@@ -192,7 +192,6 @@ def base_model(model: Any) -> str:
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "model": "gpt-6-astra",
     "api_base": "https://api.openai.com/v1",
     "provider": "openai-responses",
     "api_key_env": "OPENAI_API_KEY",
@@ -1462,7 +1461,7 @@ class Agent:
         category = details.get("category") if isinstance(details, dict) else None
         self.journal("refusal", details=details, discarded_blocks=len(resp.get("output") or []))
         self.trace.note(self._req, "refusal", category=category, discarded_blocks=len(resp.get("output") or []))
-        self.log(f"classifier refusal [{category or 'unknown'}] on {self.cfg['model']}: stopped")
+        self.log(f"classifier refusal [{category or 'unknown'}] on {self.cfg.get('model', '')}: stopped")
         return ("the model's safety classifier declined this turn" + (f" ({category})" if category else "")
                 + "; nothing from that response was kept or run")
 
@@ -1758,6 +1757,8 @@ class Agent:
         return f"{host} answered HTTP {status}: {detail}"
 
     def call_model(self) -> dict[str, Any]:
+        if not self.cfg.get("model"):
+            raise ModelError(0, "no model configured for this agent; set a Chat or Task default model or an Agent override in the Web settings")
         force_refresh = refreshed = False
         unreadable = retries = connection_retries = 0
         limit = self._retry_limit("stream_max_retries")
@@ -2228,7 +2229,7 @@ class Agent:
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
                 self.items = [self.provider.user([{"type": "input_text", "text": task}])]
                 self.save_transcript()
-                self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
+                self.log(f"start: model={self.cfg.get('model', '')} effort={self.cfg['reasoning_effort']} "
                          f"api={self.cfg['api_base']}")
             else:
                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
