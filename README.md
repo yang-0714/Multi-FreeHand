@@ -155,6 +155,7 @@ runtime 启动时会对所有已启用插件执行与手动启用相同的依赖
 | --- | --- |
 | 内置渠道 | Local 随 runtime 启用，供工作台和桌宠共用 |
 | 外部渠道 | [飞书](plugins/channel/lark/README.md)、[QQ](plugins/channel/qq/README.md)、[B 站](plugins/channel/bili/README.md)、[百度贴吧](plugins/channel/tieba/README.md)、[GitHub](plugins/channel/github/README.md) |
+| 工具插件 | [番茄小说](plugins/tool/fanqie/README.md)：搜索/阅读番茄小说、扫码书架与划线、本地书架笔记与统计 |
 | 共享状态 | `agents/shared/current.md` 保存仅 Chat 每轮注入的短期共享状态，`agents/shared/memory/` 保存长期记忆，`agents/shared/skills/` 和 `agents/shared/scripts/` 保存共享技能与脚本，`agents/shared/behavior/` 保存 behavior 脚本与数据；由 runtime 直接管理，无插件 CLI |
 | 运行后端 | [ABox 连接与部署](plugins/backend/abox/README.md) |
 

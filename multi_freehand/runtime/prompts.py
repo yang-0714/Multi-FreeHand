@@ -75,6 +75,9 @@ def system_prompt(home: Path) -> str:
     """The shared system prompt: identical for every agent so prompt caches can be reused."""
     home = Path(home)
     parts: list[str] = [FIXED_PROMPT, WORKSPACE_NOTE.format(home=home)]
+    tool_block = plugins.tool_plugins_section(home)
+    if tool_block:
+        parts.append(tool_block)
     mcp_block = mcp_section(home)
     if mcp_block:
         parts.append(mcp_block)

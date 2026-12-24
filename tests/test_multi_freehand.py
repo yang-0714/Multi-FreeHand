@@ -893,7 +893,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(channel_worker_specs(self.home), {})
         self.assertFalse((self.home / "plugins").exists())
         plugin_ids = [plugin["id"] for plugin in plugin_registry.list_plugins(self.home)]
-        self.assertEqual(plugin_ids, ["abox", "bili", "boss", "github", "lark", "qq", "tieba"])
+        self.assertEqual(plugin_ids, ["abox", "bili", "boss", "fanqie", "github", "lark", "qq", "tieba"])
 
     def test_chat_binding_and_explicit_channel_reply(self) -> None:
         with self.assertRaisesRegex(ValueError, "no Chat is bound"):
