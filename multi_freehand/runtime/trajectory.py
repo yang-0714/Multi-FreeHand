@@ -79,8 +79,18 @@ class TurnTrajectory:
                 {"turn": self.turn, "visible": visible, "calls": results, "origin": origin})
 
     def finish(self, refs: object, view: dict[str, RecordedStep]) -> tuple[list[Triple], list[RecordedStep]]:
-        if not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in view for ref in refs):
-            raise ValueError("finish.steps must list retained tool step IDs, or []")
+        error = ""
+        if not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs):
+            error = "finish.steps must be an array of step IDs."
+        else:
+            for ref in refs:
+                if ref not in view:
+                    error = f"Unknown step {ref!r}."
+                    break
+        if error:
+            guidance = (f"Available: {', '.join(view)}. Retry with valid IDs or []." if view
+                        else "Use steps: [].")
+            raise ValueError(f"{error} {guidance}")
         triples = []
         rows = []
         for ref in dict.fromkeys(refs):

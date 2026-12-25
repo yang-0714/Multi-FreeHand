@@ -3225,6 +3225,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("timeout=0.05s", seen[0])
         self.assertIn("description=slow send", seen[0])
         self.assertIn("error=message timed out after 0.05s", seen[0])
+        self.assertIn("Check whether it was delivered before resending.", seen[0])
         broken_job = self.router.channel_take_ready("qq", "target")
         self.assertEqual(broken_job["id"], broken["id"])
         self.assertEqual(
@@ -3244,6 +3245,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("description=broken send", seen[1])
         self.assertIn("exit_code=3", seen[1])
         self.assertIn("error=boom", seen[1])
+        self.assertIn("Check the error and retry only if delivery is still needed.", seen[1])
         transcript = transcript_text(self.home, cfg.session_dir(self.home, sender["id"]))
         self.assertNotIn("Channel message to channel:qq:target:bob", transcript)
         self.assertNotIn("slow send", transcript)

@@ -756,7 +756,7 @@ class Router:
         if len(eligible) <= 32:
             return ""
         return (f"{len(eligible)} completed Tasks are past the archive grace period. "
-                f"Oldest: {min(eligible)[1]}.")
+                f"Review the oldest Task ({min(eligible)[1]}), retain useful material, then archive it with merge.")
 
     def archive_pending_tasks(self, now: float | None = None) -> list[str]:
         current = cfg.now() if now is None else float(now)

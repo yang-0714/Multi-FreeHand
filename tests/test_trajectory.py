@@ -82,7 +82,7 @@ class TrajectoryTests(unittest.TestCase):
             self.assertTrue(all("first hint" not in request for request in requests[1:]))
             self.assertIn("[harness] step 1.1", requests[1])
             self.assertIn("[harness] step 1.2", requests[1])
-            self.assertIn("retained tool step IDs", requests[4])
+            self.assertIn("Unknown step '1.8'. Available: 1.1, 1.2, 1.3. Retry with valid IDs or [].", requests[4])
             self.assertEqual(agent.run_turn(), ("done", "second turn"))
             self.assertNotIn("[harness] step 1.", requests[-1])
             self.assertIn("[harness] step 2.1", requests[-1])

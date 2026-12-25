@@ -1514,7 +1514,7 @@ class Agent:
         added = self.provider.pair_calls(self.items, NO_RESULT)
         if added:
             self.notes.append(f"[harness] {added} tool call(s) had no result because the agent process stopped "
-                              "before they returned; each got an error result. Re-run them if still needed.")
+                              "before they returned. Check what took effect. Repeat only unfinished work.")
             self.journal("tool_result_repair", added=added)
             self.save_transcript()
             self.save_meta()

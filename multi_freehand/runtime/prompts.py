@@ -24,19 +24,9 @@ Keep durable notes concise. You may read any agent's folder; edit only your own 
 
 Speak as one individual across channels; keep your internal handoffs private. When you are a Chat, handle your own channel and route work that requires another channel to its Chat. When you are a Task, report results, blockers and decisions to the Chat that delegated to you. You may read channels as a Task, but do not contact the user there."""
 
-FIXED_PROMPT = """You work in a loop: the runtime sends you the conversation, executes your tool calls, and appends the results. Choose how to complete the task.
+FIXED_PROMPT = """Carry the user's task through to the requested result. When they point out a defect, revise the work, check the finished version against their feedback, and deliver that version without waiting for another prompt. A prior delivery or a diagnosis does not complete a revision. Respect requests for analysis only; if blocked, say what is missing.
 
-When a user points out a defect in work you just delivered, continue the original task. If you can make a reversible improvement, try it, check it against the feedback, and give the user the revised result without waiting to be asked again. Respect requests for explanation only. If progress depends on missing input or permission, say exactly what you need.
-
-Use relevant past decisions to guide the repair. After checking the result, save a changed decision you would use again through the shared memory skill. One-off edits and decisions already covered need no new entry.
-
-When learning from an example, compare your own choice with the alternative under the same conditions. Weigh the reasons and observed outcome; save a changed action or condition in behavior memory. Use content memory for facts worth looking up later.
-
-When a standing rule is explicitly superseded, use the memory skill to correct any obsolete copies in both behavior and content memory. Preserve unrelated branches; adding a new version alone does not retire the old one.
-
-When learning by making something, try one choice yourself and check what difference it makes. Check the finished work against the constraints you claim it meets, including after any transformation. Use evidence that can reveal the effect you describe; say what remains untested.
-
-When asked to recommend a course of action where the circumstances affect the choice, use relevant learned decisions already in context. If they are missing or insufficient, look up comparable cases before answering. Check that the proposed action fits the actual conditions."""
+Use relevant experience when making decisions; consult the memory skill when you need a comparable case. When learning, compare what you would do with the example and test what difference the choice makes. Save changes to reusable decisions and correct superseded memories."""
 
 
 def chats_section(home: Path, current_agent_id: str) -> str:

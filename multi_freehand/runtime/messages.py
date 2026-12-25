@@ -218,7 +218,10 @@ def channel_send_notice(notice: dict[str, Any]) -> str:
     """Render a channel send failure/timeout notice as a turn-scoped harness note."""
     target = str(notice.get("target") or "")
     status = str(notice.get("status") or "failed")
-    verb = "timed out" if notice.get("type") == "message_timeout" else "failed"
+    if notice.get("type") == "message_timeout":
+        verb, advice = "timed out", "Check whether it was delivered before resending."
+    else:
+        verb, advice = "failed", "Check the error and retry only if delivery is still needed."
     details = [f"status={status}"]
     if notice.get("timeout") is not None:
         details.append(f"timeout={float(notice['timeout']):g}s")
@@ -228,4 +231,4 @@ def channel_send_notice(notice: dict[str, Any]) -> str:
         details.append(f"error={notice['error']}")
     if notice.get("exit_code") is not None:
         details.append(f"exit_code={notice['exit_code']}")
-    return f"[harness] Channel message to {target} {verb} ({'; '.join(details)})."
+    return f"[harness] Channel message to {target} {verb} ({'; '.join(details)}). {advice}"

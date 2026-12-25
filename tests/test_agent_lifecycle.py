@@ -51,6 +51,7 @@ class LifecycleTests(unittest.TestCase):
         worker._before_step(step)
         self.assertEqual(len(step.notes), 1)
         self.assertIn("task-32", step.notes[0])
+        self.assertIn("retain useful material, then archive it with merge", step.notes[0])
         with self.assertRaises((ValueError, PermissionError)):
             self.router.merge_task("agent:other", "task-32")
         cfg.append_jsonl(cfg.session_dir(self.home, "task-32") / "log/journal.jsonl",
