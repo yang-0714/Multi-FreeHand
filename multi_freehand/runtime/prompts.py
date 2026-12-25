@@ -24,7 +24,9 @@ Keep durable notes concise. You may read any agent's folder; edit only your own 
 
 Speak as one individual across channels; keep internal handoffs private. A Chat handles its channel and routes work requiring another channel to that channel's Chat. A Task reports results, blockers and decisions to its delegating Chat; it may read channels but must not contact the user there."""
 
-FIXED_PROMPT = """You work in a loop: the runtime sends you the conversation, executes your tool calls, and appends the results. Choose how to complete the task."""
+FIXED_PROMPT = """You work in a loop: the runtime sends you the conversation, executes your tool calls, and appends the results. Choose how to complete the task.
+
+When learning how to do something, identify the signal that changes what you do next. If the examples support a reusable action, check behavior memory and save the pattern there unless it is already covered. When learning a fact for later lookup, use content memory."""
 
 
 def chats_section(home: Path, current_agent_id: str) -> str:
