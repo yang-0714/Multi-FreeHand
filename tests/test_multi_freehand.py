@@ -708,6 +708,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("exceed 2,048 characters", seen[1])
         self.assertIn(f"`{cfg.agent_file(self.home, alice['id'])}`: 2049 characters", seen[1])
         self.assertEqual(seen[1].count("exceed 2,048 characters"), 1)
+        self.assertIn("Move reusable procedures into skills", seen[1])
 
     def test_prefix_length_notes_use_loaded_snapshot_and_reset_next_turn(self) -> None:
         alice = self.create_chat("local", "alice")
@@ -843,7 +844,8 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(captured), 2)
         self.assertNotIn("Unread messages are queued", captured[0])
         self.assertIn("[harness] Unread messages are queued", captured[1])
-        self.assertNotIn("you may delegate", captured[1])
+        self.assertIn("Fork a Task", captured[1])
+        self.assertIn("Finish this turn", captured[1])
         self.assertNotIn("min elapsed", captured[1])
 
     def test_channel_receive_marks_delivery_for_pending_hint(self) -> None:
@@ -1145,8 +1147,8 @@ class MultiFreehandTests(unittest.TestCase):
         message_tool = next(tool for tool in runtime_agent.tool_specs() if tool["name"] == "message")
         message_description = message_tool["description"]
         self.assertIn("once the message is accepted", message_description)
-        self.assertIn("Skip courtesy replies", message_description)
-        self.assertIn("unless confirmation was requested", message_description)
+        self.assertIn("Use message only to transfer useful information", message_description)
+        self.assertIn("Do not send acknowledgements, confirmations, or similar handshake messages", message_description)
         for param in (
             "source",
             "target",
@@ -2898,6 +2900,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertIn("Context usage exceeds 50%", seen[0])
         self.assertEqual(seen[0].count("Context usage exceeds"), 1)
+        self.assertIn("Trim transcript.json", seen[0])
 
         seen.clear()
         cfg.write_config(

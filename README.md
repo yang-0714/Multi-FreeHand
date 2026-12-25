@@ -126,7 +126,7 @@ Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、�
 
 ### Turn 上下文与压缩
 
-每个 turn 开始时，框架会重建动态的 turn prefix，并加入本次投递的消息、`attachment` 和 `expect`。这些临时块在 turn 结束时折叠；harness note（例如压缩提示、前缀文件过长提示、Task 过多整理提醒、`expect` 提醒和状态行）也按临时内容处理。
+每个 turn 开始时，框架会重建动态的 turn prefix，并加入本次投递的消息、`attachment` 和 `expect`。这些临时块在 turn 结束时折叠。每步追加的状态行在同一 turn 的后续步骤仍可见，turn 结束时清除。命中的记忆路径是独立的 note，只在本次模型调用中可见。
 
 本轮载入的笔记去除首尾空白后超过 2,048 字符时，turn 前缀末尾列出路径和字符数，不截断正文。同一轮不重复追加，中途修改在下一轮重新检查。
 
@@ -136,7 +136,7 @@ Chat 的 turn 前缀标明自身身份、渠道地址、渠道 skill 路径和�
 
 共享笔记放在 `agents/shared/current.md`，技能和脚本分别放在 `agents/shared/skills/` 与 `agents/shared/scripts/`。
 
-只有单独调用 `finish(steps, description)` 且满足所有 expect 才正常收尾。模型从当前上下文的两段步号中选择要记住的工具步骤；`[]` 表示不写入。runtime 异步保存各步的真实动作描述、工具结果与真实后继，数据库位于 `states/memory/graph.sqlite3`。压缩后可见步骤重新编号，trace 保留原始的「压缩轮次.turn.step」。
+只有单独调用 `finish(steps, description)` 且满足所有 expect 才正常收尾。选的是动作值得复用的工具步骤，`[]` 表示不写入。例如选 `1.4`，runtime 异步保存「1.3 的工具动作和 1.4 新收到的消息，在各自的工具结果和消息内容下 → 1.4 自身的工具动作描述」。并行调用的每个动作各记一条；不需要等 1.5，也不会自动补一条通往 finish 的边。数据库位于 `states/memory/graph.sqlite3`。压缩后可见步骤重新编号，trace 保留原始的「压缩轮次.turn.step」。
 
 行为记忆回答“遇到这个结果，下一步怎么做”。Agent 可从 bash 主动学习：`multi-freehand memory add '动作' '观察结果' '下一步'` 同步写入自构三元组，无需引用自己的步骤。给新情境找参照，用 `multi-freehand memory cases '要做的决定和眼下的条件'` 按相似度查看最多五条已存三元组；根据已知动作和结果推演路径，用 `multi-freehand memory query '动作' '观察结果'`。实例初始化时会把用法复制到 `agents/shared/skills/memory/SKILL.md`，供 Chat 和 Task 共用。
 
@@ -144,11 +144,9 @@ Chat 的 turn 前缀标明自身身份、渠道地址、渠道 skill 路径和�
 
 内容原文失效时，先用 `memory search` 核对，再用 `memory replace '完整旧原文' '完整新原文'` 精确修订。同一规则若有两种写法，可用 `memory replace '旧原文一' '旧原文二' '唯一新原文'` 合并。只替换明确列出的旧原文；相似的其他条目保留，均未命中时不新增。行为分支的删除仍使用 `memory forget ID`。
 
-收到带文本的渠道消息时，runtime 将本步同一渠道会话的消息合并，用各会话自己的正文分别查找小鱼通过 `memory add` 主动保存的行为分支。每个会话有关联时最多带入两条“动作、条件、后继”，在当前回合保持可见，收尾时移除；无匹配或关闭行为记忆时不提示。这使新会话在还没有工具结果时也能用上过去学到的判断。`finish.steps` 产生的工具轨迹仍参与后续路径查询，不作为新消息的主动学习提示。升级前未记载来源的记录继续支持 `query` 和 `cases`，不推测其来源。
+`memory cases` 供 Agent 主动检索行为案例。收到渠道消息时，runtime 不自动注入历史三元组。
 
-若本次输入带入了已学分支，发回同一渠道会话的首条文本先留作草稿，不实际发送。模型用下一次调用对照用户的条件检查建议，再调用 `message` 交付；未交付的草稿不能用 `finish` 收尾。其他会话的发送、无命中的回复不增加这一步。 若带入经验的 local 会话尚无确认送达的文本便尝试收尾，会收到一次提醒，可补发到正确会话；无须答复时仍可静默结束。
-
-每次模型调用前，行为记忆图按上一步的动作和工具结果检索，只沿真实有向边展开。首跳用样本可信度加权求工具结果的边向量，按匹配度打分，再乘边内平均可信度；后续跳按各输出簇的样本权重总和估计转移概率。输出簇中心仍是未加权均值归一化；围绕中心补全输入、命名节点，再沿这些输入的真实出边展开。`finish` 是终点。
+模型调用前用与保存时相同的始态查询：合并本步新收到的外部消息和同一 turn 紧邻上一步的工具调用，以描述匹配起点，以消息内容和工具结果匹配条件。首步可以只凭新消息查询；两种来源都没有就不查，也不写样本。首跳用样本可信度加权求条件向量，按匹配度打分，再乘边内平均可信度；后续跳按各输出簇的样本权重总和估计转移概率。输出簇中心为未加权均值归一化；围绕中心补全、命名节点，再沿节点中输入样本的真实出边展开。
 
 默认返回最多三条、每条最多三跳，仅当步显示。模型选择工具后，memory 将实际 description 与每个展示路径的第一跳输出中心比较（并行工具取最接近者）。同一请求每条真实转移最多更新一次：`w += learning_rate × s × (y − w)`；`s` 是样本输出与中心的相似度，`y` 是实际选择与中心的相似度，两者截在 [0,1]。不完整响应、被拒绝的收尾及无有效动作不更新。`memory query`、案例提示、内容搜索本身不提供选择反馈。
 
@@ -305,7 +303,7 @@ python3 -m unittest discover -s tests
 - `multi_freehand/cli.py`：CLI 与本地控制服务；
 - `multi_freehand/runtime/{router,worker,mailbox}.py`：路由、工作队列和 turn 执行；
 - `multi_freehand/runtime/{agent,providers,compaction}.py`：ReAct 循环、工具、provider、上下文压缩；
-- `multi_freehand/runtime/trajectory.py`：工具步骤、可见编号及真实后继；`memory.py` 管理异步写入，`memory_graph.py` 负责轨迹存储和检索；
+- `multi_freehand/runtime/trajectory.py`：可见步号、决策前的始态和所选步骤的动作；`memory.py` 管理异步写入，`memory_graph.py` 负责轨迹存储和检索；
 - `multi_freehand/runtime/{viewer,viewertrace}.py` 与 `web/`：Web 工作台和 Trace；
 - `multi_freehand/runtime/{plugin_registry,plugin_settings,plugins}.py`：插件发现、配置、安装与钩子；
 - `multi_freehand/runtime/{mcp,prompts}.py`：MCP 与提示词；

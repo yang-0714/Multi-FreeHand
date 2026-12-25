@@ -39,7 +39,7 @@ def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(f"{field} must be nonempty text")
         graph = memory.service(router.home).graph
         if action == "memory_add":
-            graph.insert([(body["input"], body["tool_result"], body["output"])], learned=True, cfg=settings)
+            graph.insert([(body["input"], body["tool_result"], body["output"])], cfg=settings)
             return {"inserted": 1}
         return {"paths": graph.query(body["input"], body["tool_result"], settings)}
     if action == "agent_list":

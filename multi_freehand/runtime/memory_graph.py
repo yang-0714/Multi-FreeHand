@@ -15,11 +15,6 @@ import numpy as np
 
 from .memory import DEFAULTS
 
-# A proactive hint has a higher bar than a user-initiated search for comparable cases.
-HINT_MIN_SIMILARITY = 0.25
-HINT_LIMIT = 2
-
-
 def label(texts, representative):
     """Common contiguous token runs supported by a majority of descriptions."""
     if len(set(texts)) == 1:
@@ -90,18 +85,17 @@ class Graph:
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS edges(id INTEGER PRIMARY KEY AUTOINCREMENT,
           input TEXT, result TEXT, output TEXT, x BLOB, r BLOB, y BLOB,
-          hit_x REAL, hit_r REAL, hit_y REAL, learned INTEGER NOT NULL DEFAULT 0,
+          hit_x REAL, hit_r REAL, hit_y REAL,
           weight REAL NOT NULL DEFAULT 0.5, protected INTEGER NOT NULL DEFAULT 0);
         DROP INDEX IF EXISTS expiry;
         CREATE INDEX IF NOT EXISTS last_hit ON edges(max(hit_x,hit_r,hit_y));
         CREATE TABLE IF NOT EXISTS pending(id INTEGER PRIMARY KEY, triples TEXT NOT NULL);
         """)
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(edges)")}
-        for name, spec in (("learned","INTEGER NOT NULL DEFAULT 0"), ("weight","REAL NOT NULL DEFAULT 0.5"),
+        for name, spec in (("weight","REAL NOT NULL DEFAULT 0.5"),
                            ("protected","INTEGER NOT NULL DEFAULT 0")):
             if name not in columns:
                 self.db.execute(f"ALTER TABLE edges ADD COLUMN {name} {spec}")
-        self.db.execute("CREATE INDEX IF NOT EXISTS learned_edges ON edges(id) WHERE learned=1")
         self.lock = threading.RLock()
         self.index = None
 
@@ -115,16 +109,16 @@ class Graph:
             row = self.db.execute("SELECT id, triples FROM pending ORDER BY id LIMIT 1").fetchone()
         return (row[0], json.loads(row[1])) if row else None
 
-    def insert(self, triples, job=None, *, learned=False, cfg=None):
+    def insert(self, triples, job=None, *, cfg=None):
         """Encode outside the lock; commit the edges and queue acknowledgement together."""
         cfg = DEFAULTS if cfg is None else cfg
         w = cfg["initial_weight"]
         rows = []
         for x,r,y in triples:
             vectors = [np.asarray(v, dtype="float32").tobytes() for v in self.encode((x,r,y))]
-            rows.append((x,r,y,*vectors,*([time.time()]*3),int(learned),w,int(w >= cfg["protect_weight"])))
+            rows.append((x,r,y,*vectors,*([time.time()]*3),w,int(w >= cfg["protect_weight"])))
         with self.lock, self.db:
-            self.db.executemany("INSERT INTO edges(input,result,output,x,r,y,hit_x,hit_r,hit_y,learned,weight,protected) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            self.db.executemany("INSERT INTO edges(input,result,output,x,r,y,hit_x,hit_r,hit_y,weight,protected) VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
             if job is not None:
                 self.db.execute("DELETE FROM pending WHERE id=?", (job,))
             self.index = None
@@ -145,14 +139,13 @@ class Graph:
 
     def _index(self):
         if self.index is None:
-            rows = list(self.db.execute("SELECT id,x,learned FROM edges ORDER BY id"))
+            rows = list(self.db.execute("SELECT id,x FROM edges ORDER BY id"))
             if not rows:
                 return None
-            vectors = np.stack([np.frombuffer(v, dtype="float32") for _,v,_ in rows])
+            vectors = np.stack([np.frombuffer(v, dtype="float32") for _,v in rows])
             self.index = hnswlib.Index(space="cosine", dim=vectors.shape[1])
             self.index.init_index(max_elements=len(rows), ef_construction=100, M=16)
-            self.index.add_items(vectors, [i for i,_,_ in rows])
-            self.learned_ids = {i for i,_,learned in rows if learned}
+            self.index.add_items(vectors, [i for i,_ in rows])
         return self.index
 
     def patterns(self, text, cfg):
@@ -181,31 +174,28 @@ class Graph:
                 self.index = None
             return removed
 
-    def _neighbors(self, source, cfg, *, learned_only=False):
+    def _neighbors(self, source, cfg):
         idx = self.index
-        k = min(len(self.learned_ids) if learned_only else idx.get_current_count(), cfg["neighbors"])
+        k = min(idx.get_current_count(), cfg["neighbors"])
         if k == 0:
             return []
         idx.set_ef(max(50,k))
-        options = {"filter": self.learned_ids.__contains__, "num_threads": 1} if learned_only else {}
-        ids, distances = idx.knn_query(source, k=k, **options)
+        ids, distances = idx.knn_query(source, k=k)
         return [(int(i), float(d)) for i, d in zip(ids[0], distances[0])]
 
-    def cases(self, text, cfg, *, learned_only=False):
+    def cases(self, text, cfg):
         """Return observed transitions for comparison, without inferring a path."""
         if not isinstance(text, str) or not text.strip():
             raise ValueError("case description must be nonempty text")
         self.expire(cfg)
         with self.lock:
-            if learned_only and not self.db.execute("SELECT 1 FROM edges WHERE learned=1 LIMIT 1").fetchone():
-                return []
             if self._index() is None:
                 return []
         vector, = self.encode([text.strip()])
         with self.lock, self.db:
             if self._index() is None:
                 return []
-            distances = dict(self._neighbors(vector, cfg, learned_only=learned_only))
+            distances = dict(self._neighbors(vector, cfg))
             if not distances:
                 return []
             slots = ",".join("?" for _ in distances)
@@ -216,10 +206,8 @@ class Graph:
                 ranked.append((score, i, (action, condition, successor)))
             selected = {}
             for score, i, triple in sorted(ranked, reverse=True):
-                if learned_only and score < HINT_MIN_SIMILARITY:
-                    break
                 selected.setdefault(triple, (i, score))
-                if len(selected) == (HINT_LIMIT if learned_only else 5):
+                if len(selected) == 5:
                     break
             now = time.time()
             self.db.executemany("UPDATE edges SET hit_x=?,hit_r=?,hit_y=? WHERE id=?",
@@ -303,7 +291,7 @@ class Graph:
         paths, heads = {}, {}
         for action, result in dict.fromkeys(observations):
             for path, head in self._paths(action, result, cfg):
-                paths[" → ".join(path)] = None
+                paths["->".join(path)] = None
                 if head.ids not in heads:
                     heads[head.ids] = FirstHop(head.center, head.ids, np.clip(head.vectors @ head.center, 0, 1))
         return list(paths), tuple(heads.values())

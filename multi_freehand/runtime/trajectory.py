@@ -5,17 +5,26 @@ import json
 from typing import Any, TypedDict
 
 ToolResult = tuple[str, str, str]  # call ID, action description, observed result
-Triple = tuple[str, str, str]  # action description, observed result, successor
+Triple = tuple[str, str, str]  # origin description, evidence at decision time, selected action
+Observation = tuple[str, str]  # description and evidence available before the model call
+
+
+def step_origin(previous: list[ToolResult], incoming: list[Observation]) -> list[Observation]:
+    """One decision can depend jointly on parallel calls and newly delivered messages."""
+    parts = [(x, r) for _, x, r in previous] + incoming
+    if not parts:
+        return []
+    return [("\n".join(x for x, _ in parts), "\n".join(r for _, r in parts))]
 
 
 class Step(TypedDict):
     turn: int
     visible: str
     calls: list[ToolResult]
+    origin: list[Observation]
 
 
 class RecordedStep(Step, total=False):
-    next: list[str]
     saved: bool
 
 
@@ -34,7 +43,7 @@ def visible_steps(meta: dict, items: list[dict]) -> dict[str, RecordedStep]:
         elif item.get("type") == "function_call_output":
             results[key] = item.get("output")
     return {row["visible"]: row for row in meta.get("trajectory", [])
-            if all(actions.get(k) == x and results.get(k) == r for k, x, r in row["calls"])}
+            if "origin" in row and all(actions.get(k) == x and results.get(k) == r for k, x, r in row["calls"])}
 
 
 def rebase(meta: dict, retained: dict[str, RecordedStep]) -> None:
@@ -57,7 +66,6 @@ class TurnTrajectory:
         self.turn = meta["trajectory_turn"] = meta.get("trajectory_turn", 0) + 1
         meta["visible_turn"] = meta.get("visible_turn", 0) + 1
         meta["visible_count"] = 0
-        self.last: RecordedStep | None = None
 
     def number_step(self, step: int) -> tuple[str, str]:
         meta = self.meta
@@ -65,13 +73,10 @@ class TurnTrajectory:
         return (f"{meta['visible_turn']}.{meta['visible_count']}",
                 f"{meta.get('compression_epoch', 1)}.{self.turn}.{step}")
 
-    def record(self, visible: str, results: list[ToolResult], call_count: int) -> None:
-        if self.last is not None and (len(self.last["calls"]) == 1 or call_count == 1):
-            self.last["next"] = [description for _, description, _ in results]
-        self.last = None
+    def record(self, visible: str, origin: list[Observation], results: list[ToolResult], call_count: int) -> None:
         if len(results) == call_count and results:
-            self.last = {"turn": self.turn, "visible": visible, "calls": results}
-            self.meta.setdefault("trajectory", []).append(self.last)
+            self.meta.setdefault("trajectory", []).append(
+                {"turn": self.turn, "visible": visible, "calls": results, "origin": origin})
 
     def finish(self, refs: object, view: dict[str, RecordedStep]) -> tuple[list[Triple], list[RecordedStep]]:
         if not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in view for ref in refs):
@@ -82,11 +87,7 @@ class TurnTrajectory:
             row = view[ref]
             if row.get("saved"):
                 continue
-            outputs = ["finish"] if row is self.last else row.get("next", [])
-            if not outputs:
-                raise ValueError(f"step {ref} has no unambiguous successor")
-            triples.extend((action, result, output) for _, action, result in row["calls"] for output in outputs)
+            triples.extend((action, result, output) for action, result in row["origin"]
+                           for _, output, _ in row["calls"])
             rows.append(row)
-        if self.last is not None:
-            self.last["next"] = ["finish"]
         return triples, rows

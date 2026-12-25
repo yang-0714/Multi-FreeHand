@@ -298,8 +298,8 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
                     "type": "array",
                     "items": {"type": "string"},
                     "description": (
-                        'Choose the currently visible tool steps you consider worth remembering. '
-                        'List their IDs (e.g. ["1.2"]), or use [] if none are worth remembering.'
+                        'Which actions from the visible tool steps are worth remembering? '
+                        'List the IDs of the steps where you took those actions (e.g. ["1.2"]), or [] for none.'
                     ),
                 },
                 "description": {
@@ -351,10 +351,9 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "name": "message",
         "description": (
             "Send a message to an agent or an external channel. Returns an id once the message is accepted. "
-            "Skip courtesy replies such as 'received' or 'confirmed' unless confirmation was requested. "
-            "After sending a Task its assignment, let it report back; do not repeat a pending request just to prompt a reply. "
-            "When a Task reports back to you as a Chat, use its result to continue the work or answer the user. "
-            "Reply to the Task only if you need something from it or it explicitly asked for acknowledgment."
+            "Use message only to transfer useful information: a Chat sends its Task only requirements, and a Task sends its Chat only results. "
+            "Do not send acknowledgements, confirmations, or similar handshake messages; they waste tokens. "
+            "After sending a Task its assignment, let it report back; do not repeat a pending request just to prompt a reply."
         ),
         "parameters": {
             "type": "object",
@@ -961,7 +960,7 @@ class Agent:
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next model step
         self._ephemeral_note_items: list[dict[str, Any]] = []  # turn-scoped harness notes, folded when the turn ends
-        self._step_note = None
+        self._request_notes: list[dict[str, Any]] = []
         self._visible_step = None
         self.state_loaded = False           # start() has read the session's transcript and metadata
         self.meta: dict[str, Any] = {
@@ -1013,9 +1012,7 @@ class Agent:
         self.model_adapter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         self._turn_prefix_item: dict[str, Any] | None = None
         self.turn_blocks: list[dict[str, Any]] = []
-        self.incoming_situations: dict[tuple[str, str], list[str]] = {}
-        self.learned_reply_checks: dict[tuple[str, str], str | None] = {}
-        self.unanswered_reminders: set[tuple[str, str]] = set()
+        self.incoming_observations: list[trajectory.Observation] = []
         self.instance_home: Path | None = None   # Multi-FreeHand home (set by the Worker)
         self.turn_expect_pending: Callable[[str], bool] | None = None
         self.log_to_stderr = True
@@ -1278,36 +1275,24 @@ class Agent:
         native = _providers.convert(self.items, self.provider.name, _providers.RESPONSES)
         return trajectory.visible_steps(self.meta, native)
 
-    def _step_context(self, previous, cfg):
+    def _append_request_note(self, text: str) -> None:
+        note = self.provider.note(text)
+        self.items.append(note)
+        self._request_notes.append(note)
+        self._step_hints.append(note)
+
+    def _step_context(self, origin, cfg):
         ticket = ()
-        lines = [self.status_line() if self.cfg.get("status_line", True) else f"[harness] step {self._visible_step}"]
-        incoming, self.incoming_situations = self.incoming_situations, {}
-        if (previous or incoming) and cfg["enabled"]:
+        self.append_note(self.status_line() if self.cfg.get("status_line", True)
+                         else f"[harness] step {self._visible_step}")
+        if origin and cfg["enabled"]:
             try:
                 graph = _memory.service(self.instance_home or self.state_dir.parent).graph
-                for peer, texts in incoming.items():
-                    cases = graph.cases("\n".join(texts), cfg, learned_only=True)
-                    if cases:
-                        self.learned_reply_checks.setdefault(peer, None)
-                        text = (f"[harness] Previously learned decisions for {json.dumps(peer, ensure_ascii=False)} "
-                                "(action, condition, next action). "
-                                "Before recommending a change, identify what the user wants to keep unchanged. "
-                                "If that is ambiguous, lead with an option that works under both readings, or ask "
-                                "which requirement is fixed. Offer a choice that relaxes a requirement only as "
-                                "a conditional alternative. Verify your example against the requirement.\n"
-                                + "\n".join(json.dumps([c["input"], c["tool_result"], c["output"]], ensure_ascii=False)
-                                            for c in cases))
-                        item = self.append_note(text)
-                        self.turn_blocks.append({"kind": "learned", "item": item, "text": text, "peer": peer})
-                if previous:
-                    paths, ticket = graph.suggest([(x, r) for _, x, r in previous], cfg)
-                    if paths:
-                        lines.append("Possible paths inferred from past experience:\n" + "\n".join(paths))
+                paths, ticket = graph.suggest(origin, cfg)
+                if paths:
+                    self._append_request_note("Possible actions inferred from past experience:\n" + "\n".join(paths))
             except Exception as exc:
                 self.journal("memory_query_error", error=str(exc))
-        self._step_note = self.provider.note("\n".join(lines))
-        self.items.append(self._step_note)
-        self._step_hints.append(self._step_note)
         return ticket
 
     def _report_choice(self, ticket, descriptions, cfg):
@@ -1968,9 +1953,10 @@ class Agent:
         finally:
             self._step_hints = []
             self._step_inputs = []
-            if self._step_note is not None:
-                self.items[:] = [item for item in self.items if item is not self._step_note]
-                self._step_note = None
+            if self._request_notes:
+                temporary = {id(note) for note in self._request_notes}
+                self.items[:] = [item for item in self.items if id(item) not in temporary]
+                self._request_notes.clear()
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
@@ -2290,7 +2276,8 @@ class Agent:
         warning_percent = max(0.0, min(100.0, float(raw_warning)))
         if warning_percent <= 0 or self.meta['last_context_tokens'] * 100 <= configured_window * warning_percent:
             return ""
-        return f"[harness] Context usage exceeds {warning_percent:g}%."
+        return (f"[harness] Context usage exceeds {warning_percent:g}%. Save key decisions and open work "
+                "in current.md. Trim transcript.json, keeping the request and essential evidence.")
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
@@ -2358,6 +2345,8 @@ class Agent:
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                 self.append_step_input(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
+                if text.strip():
+                    self.incoming_observations.append((text, text))
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
                 self.save_transcript()
@@ -2391,8 +2380,7 @@ class Agent:
             return self._run_turn(interactive)
         finally:
             self.notes.clear()
-            self.learned_reply_checks.clear()
-            self.unanswered_reminders.clear()
+            self.incoming_observations.clear()
             self._step_hints = []
             self._turn_input_items = []
             self.discard_ephemeral_notes()
@@ -2539,6 +2527,8 @@ class Agent:
             # Step results and newly arrived notices share one injection before the next request.
             self.flush_notes()
             for text, images in self.take_pending():
+                if text.strip():
+                    self.incoming_observations.append((text, text))
                 self.append_step_input(self.provider.user([{"type": "input_text", "text": text}, *images]))
                 self.journal("user", text=text, queued=True, images=len(images))
                 self.observe("delivered", text=text, images=images)
@@ -2559,8 +2549,8 @@ class Agent:
             self._visible_step, self._trace_step = history.number_step(m["turn"] - start_turn)
             view = self._visible_steps()
             cfg = {**_memory.DEFAULTS, **self.cfg.get("memory", {})}
-            ticket = self._step_context(previous, cfg)
-            previous = []
+            origin = trajectory.step_origin(previous, self.incoming_observations)
+            ticket = self._step_context(origin, cfg)
             try:
                 resp = self._model_call_for_step()
             except ModelError as exc:
@@ -2574,7 +2564,12 @@ class Agent:
                 return "error", str(exc)
             self.edited_pending = False      # the API accepted what we sent
             if resp.get("_steered"):
-                self.steered(list(resp["_steered"]))
+                texts = list(resp["_steered"])
+                self.steered(texts)
+                # A live continuation saw new input after the prediction was made.
+                self.incoming_observations.extend((t, t) for t in texts if t.strip())
+                origin = trajectory.step_origin(previous, self.incoming_observations)
+                ticket = ()
             self.account(resp)
             self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             self.save_meta()
@@ -2612,6 +2607,8 @@ class Agent:
                              attempt=empty_replies, max_retries=2, layer="empty")
                 self._sleep(RETRY_DELAY_S)
                 continue
+            previous = []
+            self.incoming_observations.clear()
             empty_replies = 0
             wants_finish = any(call.get("name") == "finish" for call in calls)
             if wants_finish or not calls:
@@ -2642,7 +2639,7 @@ class Agent:
             previous = self._execute_tools(calls, chosen)
             if resp.get("status") != "incomplete":
                 self._report_choice(ticket, chosen, cfg)
-            history.record(self._visible_step, previous, len(calls))
+            history.record(self._visible_step, origin, previous, len(calls))
             self.load_transcript_if_edited(when="mid-turn")
             warning = self._context_warning()
             if warning and warning != last_warning:

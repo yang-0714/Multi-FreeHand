@@ -370,14 +370,14 @@
           <div class="card">
             <div class="what">
               <b>行为记忆</b>
-              <span>根据上一步工具结果检索历史路径；finish 可选择要记住的步骤</span>
+              <span>根据本步新消息和本轮紧邻上一步的工具调用及结果预测路径；finish 选择值得记住的动作</span>
             </div>
             <button type="button" class="switch" id="memoryEnabled" role="switch" aria-checked="false" aria-label="启用行为记忆"></button>
           </div>
           <div class="card">
             <div class="what">
               <b>输入半径</b>
-              <span>动作描述与历史输入的余弦距离阈值（1 - cos）；越大召回范围越宽</span>
+              <span>本步始态描述与历史输入的最大余弦距离（1 - cos）；越大召回范围越宽</span>
             </div>
             <input id="memoryInputRadius" type="number" step="0.01" min="0" max="2" placeholder="0.18" aria-label="行为记忆输入半径">
           </div>
@@ -391,7 +391,7 @@
           <div class="card">
             <div class="what">
               <b>最低结果相似度</b>
-              <span>第一跳当前工具结果与候选边的最低余弦相似度；低于该值的边会被排除</span>
+              <span>当前条件（工具结果、消息内容）与首跳候选边所需条件的最低余弦相似度</span>
             </div>
             <input id="memoryMinResultSimilarity" type="number" step="0.01" min="-1" max="1" placeholder="0.55" aria-label="行为记忆最低结果相似度">
           </div>
