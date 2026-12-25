@@ -335,15 +335,15 @@
             <input id="contextWarningPercent" type="number" step="1" min="0" max="100" placeholder="50" aria-label="压缩提示阈值百分比">
           </div>
           <p class="lede" id="compactionStatus" role="status" hidden></p>
-          <h3>Behavior</h3>
+          <h3>轨迹记忆</h3>
           <div class="card">
             <div class="what">
-              <b>行为指导</b>
-              <span>每个模型 step 前调用 agents/shared/behavior/ 中绑定的唯一函数，并注入临时行为提示；关闭时不加载和调用</span>
+              <b>轨迹记忆</b>
+              <span>根据上一步工具结果检索历史路径；finish 可选择要记住的步骤</span>
             </div>
-            <button type="button" class="switch" id="behaviorEnabled" role="switch" aria-checked="false" aria-label="启用行为指导"></button>
+            <button type="button" class="switch" id="memoryEnabled" role="switch" aria-checked="false" aria-label="启用轨迹记忆"></button>
           </div>
-          <p class="lede" id="behaviorStatus" role="status" hidden></p>
+          <p class="lede" id="memoryStatus" role="status" hidden></p>
           <h3>存储与清理</h3>
           <div class="card">
             <div class="what">
@@ -1382,7 +1382,7 @@ function renderRuntimeSettings(force) {
   var wake = runtime.wake || {};
   var comp = runtime.compaction || {};
   var retention = runtime.retention || {};
-  var beh = runtime.behaviorFeatures || {};
+  var beh = runtime.memory || {};
   $('wakeEnabled').setAttribute('aria-checked', String(wake.enabled !== false));
   setRuntimeInput('wakeCap', wake.capYuan, force);
   setRuntimeInput('wakeRefill', wake.refillYuanPerMinute, force);
@@ -1390,7 +1390,7 @@ function renderRuntimeSettings(force) {
   setRuntimeInput('wakeInterval', wake.intervalSeconds, force);
   $('compactionEnabled').setAttribute('aria-checked', String(Boolean(comp.enabled)));
   $('statusLineEnabled').setAttribute('aria-checked', String(runtime.statusLine !== false));
-  $('behaviorEnabled').setAttribute('aria-checked', String(Boolean(beh.enabled)));
+  $('memoryEnabled').setAttribute('aria-checked', String(Boolean(beh.enabled)));
   setRuntimeInput('contextWindow', runtime.contextWindow, force);
   setRuntimeInput('maxOutputTokens', runtime.maxOutputTokens, force);
   setRuntimeInput('compactionThreshold', comp.thresholdTokens, force);
@@ -2317,7 +2317,7 @@ function stepHtml(line, step) {
   var usage = step.usage ? ' · ' + ((step.usage.inputTokens || 0) + (step.usage.cacheReadTokens || 0) + (step.usage.cacheWriteTokens || 0)) + '→' + step.usage.outputTokens : '';
   var label = 'S · ' + stepAction(step);
   var status = step.status === 'completed' ? '' : ' · ' + step.status;
-  var title = laneName(line) + ' · step ' + step.turn + '.' + step.step + ' · ' + (step.model || 'model') + ' · '
+  var title = laneName(line) + ' · step ' + step.step + (step.visibleStep ? ' (模型可见 ' + step.visibleStep + ')' : '') + ' · ' + (step.model || 'model') + ' · '
     + clock(step.start) + ' → ' + (step.status === 'running' ? '进行中' : clock(end)) + ' · ' + duration(end - step.start)
     + status + usage + (tools === '' ? '' : ' · ' + tools);
   return '<button class="slice step' + statusClass(step.status) + (selected ? ' selected' : '') + '" data-block="step" data-id="' + esc(step.id) + '" data-line="' + esc(line.lineId) + '" style="left:' + left + '%;width:' + width + '%" title="' + esc(title) + '" aria-label="' + esc(title) + '" aria-pressed="' + String(selected) + '"><span>' + esc(label) + '</span></button>';
@@ -4150,10 +4150,10 @@ $('statusLineEnabled').addEventListener('click', function () {
   this.setAttribute('aria-checked', String(enabled));
   saveRuntimeSettings({ statusLine: enabled }, 'compactionStatus', '上下文设置已保存');
 });
-$('behaviorEnabled').addEventListener('click', function () {
+$('memoryEnabled').addEventListener('click', function () {
   var enabled = this.getAttribute('aria-checked') !== 'true';
   this.setAttribute('aria-checked', String(enabled));
-  saveRuntimeSettings({ behaviorFeatures: { enabled: enabled } }, 'behaviorStatus', '行为指导设置已保存');
+  saveRuntimeSettings({ memory: { enabled: enabled } }, 'memoryStatus', '轨迹记忆设置已保存');
 });
 bindRuntimeNumber('wakeCap', 'wake', 'capYuan', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeRefill', 'wake', 'refillYuanPerMinute', 'wakeStatus', '唤醒设置已保存');

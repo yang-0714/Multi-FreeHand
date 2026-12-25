@@ -371,12 +371,40 @@ class Responses:
                 return {**item, "content": [*content[:i], marked, *content[i + 1:]]}
         return None
 
-    def prefix_breakpoint_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Mark the last user prompt before the last assistant reply with an explicit cache breakpoint.
+    def prefix_breakpoint_items(
+        self,
+        items: list[dict[str, Any]],
+        agent: Any = None,
+        source_items: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Mark shared user prompts with explicit cache breakpoints.
 
-        The gateway's implicit cache only reuses a request that extends the previous one; an explicit breakpoint
-        lets a forked Task read the shared prefix before its own turn context starts. Only user input_text parts
-        are honored (assistant output_text breakpoints are ignored), and the transcript itself is not modified."""
+        The gateway's implicit cache only reuses a request that extends the previous one; explicit breakpoints
+        let a forked Task read the shared prefix before its own turn context starts, and let a new turn reuse
+        the previous turn's prompt. Mark the latest user input of this turn and the latest user input from
+        earlier transcript history (which a fork snapshot or the next turn can share). Only user input_text
+        parts are honored (assistant output_text breakpoints are ignored), and the transcript itself is not
+        modified."""
+        turn_items = getattr(agent, "_turn_input_items", None) if agent is not None else None
+        if source_items is not None and isinstance(turn_items, list):
+            turn_ids = {id(item) for item in turn_items}
+            current_index: int | None = None
+            history_index: int | None = None
+            for i, item in enumerate(items):
+                if self._mark_user_breakpoint(item) is None:
+                    continue
+                if id(source_items[i]) in turn_ids:
+                    current_index = i
+                else:
+                    history_index = i
+            chosen = sorted({i for i in (history_index, current_index) if i is not None})
+            if chosen:
+                out = list(items)
+                for i in chosen:
+                    marked = self._mark_user_breakpoint(out[i])
+                    if marked is not None:
+                        out[i] = marked
+                return out
         last_assistant = -1
         for i in range(len(items) - 1, -1, -1):
             item = items[i]
@@ -394,13 +422,14 @@ class Responses:
 
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
+        source_items = self.sendable(agent.items)
         items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(agent.items)]
+                 for it in source_items]
         effort = cfg.get("reasoning_effort") or "medium"
         model = deployment(cfg["model"], cfg.get("accounts"))
         breakpoint = bool(CACHE_BREAKPOINT_MODEL.search(model))
         if breakpoint:
-            items = self.prefix_breakpoint_items(items)
+            items = self.prefix_breakpoint_items(items, agent, source_items)
         body: dict[str, Any] = {
             "model": model, "input": [self.prompt_item(agent.prompt, breakpoint), *items], "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),

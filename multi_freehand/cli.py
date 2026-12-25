@@ -192,15 +192,6 @@ def cmd_channel_receive(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_behavior_reload(_args: argparse.Namespace) -> int:
-    result = _post({"action": "behavior_reload"})
-    _json_print(result)
-    if not result.get("ok"):
-        print(f"error: {result.get('error') or 'behavior reload failed'}", file=sys.stderr)
-        return 1
-    return 0
-
-
 def cmd_plugins(_args: argparse.Namespace) -> int:
     home = _home()
     try:
@@ -384,14 +375,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("status", help="show agents and inbox status")
     p.set_defaults(func=cmd_status)
-
-    beh = sub.add_parser("behavior", help="manage the single bound behavior function")
-    beh_sub = beh.add_subparsers(dest="behavior_command", required=True)
-    p = beh_sub.add_parser(
-        "reload",
-        help="reload agents/shared/behavior/*.py and bind its single behavior function",
-    )
-    p.set_defaults(func=cmd_behavior_reload)
 
     agent = sub.add_parser("agent", help="inspect or create agents")
     agent_sub = agent.add_subparsers(dest="agent_command", required=True)

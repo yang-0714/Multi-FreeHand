@@ -27,7 +27,7 @@ test('拖动完整窗口，暂停更新时也加载新范围，并忽略上一�
     ingest: snapshot => renders.push(snapshot), renderTrace: noop, renderAll: noop, saveHash: noop, repairSelection: noop,
     instanceFetch: url => new Promise(resolve => requests.push({ url, resolve })),
   });
-  vm.runInContext(section('var gestureFrame', "$('newConversation').addEventListener") +
+  vm.runInContext(section('var gestureFrame', "$('latest').addEventListener") +
     section('(function setupDrag()', '(function setupGestures()'), ctx);
   function drag() {
     events.pointerdown({ clientX: 300, preventDefault: noop });
@@ -59,7 +59,7 @@ test('拖动完整窗口，暂停更新时也加载新范围，并忽略上一�
 
 test('缩放、连续平移及回看复用完整窗口，实时跟随仍更新', async () => {
   const html = fs.readFileSync(path.join(__dirname, '../multi_freehand/web/viewer.html'), 'utf8');
-  const source = html.slice(html.indexOf('var gestureFrame'), html.indexOf("$('newConversation').addEventListener"));
+  const source = html.slice(html.indexOf('var gestureFrame'), html.indexOf("$('latest').addEventListener"));
   const state = {updating:true, follow:true, minutes:5, range:{}, domain:{start:700000,end:1000000}};
   let calls = 0, now = 1000000;
   const noop = () => {};
@@ -98,7 +98,7 @@ test('缩放、连续平移及回看复用完整窗口，实时跟随仍更新',
 
 test('实时轮询带上各自的版本，合并迟到的更新、删除和新步骤，不改旧缓存', async () => {
   const html=fs.readFileSync(path.join(__dirname,'../multi_freehand/web/viewer.html'),'utf8');
-  const source=html.slice(html.indexOf('var gestureFrame'),html.indexOf("$('newConversation').addEventListener"));
+  const source=html.slice(html.indexOf('var gestureFrame'),html.indexOf("$('latest').addEventListener"));
   const state={updating:true,follow:true,minutes:5}, urls=[];
   const step=(id,n,status)=>({id,lineId:'a',start:n,step:n,status});
   const rows=[step('expired',1,'done'),step('active',2,'running')];
@@ -126,7 +126,7 @@ test('实时轮询带上各自的版本，合并迟到的更新、删除和新�
 
 test('右侧只返回六分钟时，第七分钟重新增量请求；缓存取两个响应的交集', async () => {
   const html=fs.readFileSync(path.join(__dirname,'../multi_freehand/web/viewer.html'),'utf8');
-  const source=html.slice(html.indexOf('var gestureFrame'),html.indexOf("$('newConversation').addEventListener"));
+  const source=html.slice(html.indexOf('var gestureFrame'),html.indexOf("$('latest').addEventListener"));
   const minute=60000, urls=[], noop=()=>{};
   const state={updating:true, follow:false, range:{}, domain:{start:20*minute,end:25*minute}};
   const ctx=vm.createContext({state, AbortController,$:()=>({}),renderAll:noop,repairSelection:noop,ingest:noop,
@@ -149,7 +149,7 @@ test('右侧只返回六分钟时，第七分钟重新增量请求；缓存取�
 
 test('Trace uses request identity, accepts steps first, and settles errors without waiting for an old request', async () => {
   const html = fs.readFileSync(path.join(__dirname, '../multi_freehand/web/viewer.html'), 'utf8');
-  const source = html.slice(html.indexOf('var gestureFrame'), html.indexOf("$('newConversation').addEventListener"));
+  const source = html.slice(html.indexOf('var gestureFrame'), html.indexOf("$('latest').addEventListener"));
   const state = {updating:true,follow:false,range:{},domain:{start:1,end:2},steps:{}};
   const requests=[], renders=[], status={};
   const noop=()=>{};

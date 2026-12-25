@@ -70,6 +70,10 @@ def push_script(agent_id: str, *steps) -> None:
         SCRIPTS[agent_id].extend(steps)
 
 
+def finish_step(text: str) -> dict:
+    return tool_step("finish", {"steps": [], "description": text})
+
+
 def text_step(text: str) -> dict:
     return {
         "output": [
@@ -87,7 +91,7 @@ def text_step(text: str) -> dict:
 def capture_step(seen: list[str], text: str):
     def step(agent) -> dict:
         seen.append(json.dumps(agent.items, ensure_ascii=False))
-        return text_step(text)
+        return finish_step(text)
 
     return step
 
@@ -683,7 +687,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def capture(agent):
             seen.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("done")
+            return finish_step("done")
 
         push_script(
             alice["id"],
@@ -823,14 +827,14 @@ class MultiFreehandTests(unittest.TestCase):
 
         def snapshot(agent):
             captured.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("done")
+            return finish_step("done")
 
         push_script(
             alice["id"],
             tool_step("bash", {"command": "printf ok"}),
             enqueue_then_bash,
             snapshot,
-            text_step("acknowledged"),
+            finish_step("acknowledged"),
         )
         self.router.receive_external("local", "alice", message={"text": "first"})
         self.wait(alice["id"])
@@ -851,14 +855,14 @@ class MultiFreehandTests(unittest.TestCase):
 
         def snapshot(agent):
             captured.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("done")
+            return finish_step("done")
 
         push_script(
             alice["id"],
             tool_step("bash", {"command": "printf ok"}),
             receive_then_bash,
             snapshot,
-            text_step("acknowledged"),
+            finish_step("acknowledged"),
         )
         self.router.receive_external("local", "alice", message={"text": "first"})
         self.wait(alice["id"])
@@ -879,7 +883,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "source": "agent:" + chat_id, "target": "channel:local:default:viewer",
                 "message": {"text": text + " reply"}, "delay_s": 0.5,
                 "description": "reply after the turn",
-            }), text_step("done"))
+            }), finish_step("done"))
         conversations = {}
         for text in ["first", "second"]:
             conversations[text] = viewer.submit_chat(self.home, self.router, "default", text,
@@ -893,7 +897,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(channel_worker_specs(self.home), {})
         self.assertFalse((self.home / "plugins").exists())
         plugin_ids = [plugin["id"] for plugin in plugin_registry.list_plugins(self.home)]
-        self.assertEqual(plugin_ids, ["abox", "bili", "boss", "fanqie", "github", "lark", "qq", "tieba"])
+        self.assertEqual(plugin_ids, ["abox", "bekko", "bili", "boss", "fanqie", "github", "lark", "qq", "tieba"])
 
     def test_chat_binding_and_explicit_channel_reply(self) -> None:
         with self.assertRaisesRegex(ValueError, "no Chat is bound"):
@@ -912,7 +916,7 @@ class MultiFreehandTests(unittest.TestCase):
                     "description": "test message",
                 },
             ),
-            text_step("reply sent"),
+            finish_step("reply sent"),
         )
         result = self.router.receive_external("local", "alice", peer="bob", text="hello there")
         self.assertEqual(result["chat"], alice["id"])
@@ -925,8 +929,8 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(outbox[0]["message"], {"text": "hello back"})
         self.assertFalse(outbox[0].get("auto"))
 
-        # A plain final assistant reply ends the turn without auto-delivering to the channel.
-        push_script(alice["id"], text_step("plain final reply"))
+        # A finish summary ends the turn without auto-delivering to the channel.
+        push_script(alice["id"], finish_step("plain final reply"))
         self.router.receive_external("local", "alice", peer="bob", text="second")
         self.wait(alice["id"])
         self.assertEqual(len(local_channel.replies(self.home)), 1)
@@ -935,7 +939,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("hello back", transcript)
         self.assertIn("plain final reply", transcript)
 
-    def test_explicit_reply_can_end_with_empty_final_response(self) -> None:
+    def test_explicit_reply_needs_finish_after_empty_response(self) -> None:
         chat = self.create_chat("local", "alice", title="Explicit chat")
         push_script(
             chat["id"],
@@ -948,7 +952,7 @@ class MultiFreehandTests(unittest.TestCase):
                     "description": "test message",
                 },
             ),
-            text_step(""),
+            text_step(""), finish_step("reply delivered"),
         )
         self.router.receive_external("local", "alice", peer="bob", text="hello")
         self.wait(chat["id"])
@@ -957,7 +961,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(outbox[0]["message"]["text"], "explicit reply")
         events = [event for event in events_of(self.home, chat["id"]) if event.get("kind") == "turn_end"]
         self.assertEqual(events[-1]["status"], "replied")
-        self.assertEqual(events[-1]["summary"], "")
+        self.assertEqual(events[-1]["summary"], "reply delivered")
 
     # ---- channel plugins -------------------------------------------------------------------------------------------- #
     def test_plugin_registration_listing_and_channel_cli(self) -> None:
@@ -1036,7 +1040,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(job["message"], {"text": "hello channel"})
         self.assertEqual(self.router.channel_send_result(job["id"], "ok"), {"updated": True, "id": job["id"], "stage": "removed"})
         self.assertEqual(self.router.channel_take_ready("echo", "acct"), None)
-        push_script(chat["id"], text_step("reply through plugin"))
+        push_script(chat["id"], finish_step("reply through plugin"))
         self.router.receive_external("echo", "acct", peer="peer-1", text="incoming")
         self.wait(chat["id"])
         plugins.run_cli(self.home, "echo", ["ping"])
@@ -1329,7 +1333,7 @@ class MultiFreehandTests(unittest.TestCase):
             self.home / "plugins" / "internal" / "persona" / "state" / "config.json",
             {"budget": {"enabled": False, "target": f"agent:{chat['id']}", "limitUsd": 1}},
         )
-        push_script(chat["id"], text_step("noted default budget"))
+        push_script(chat["id"], finish_step("noted default budget"))
         delivered = self.router.poll_once(now_ms=1_000_000)
         self.wait(chat["id"])
         self.assertEqual(len(delivered), 1)
@@ -1396,7 +1400,7 @@ class MultiFreehandTests(unittest.TestCase):
             },
         )
         session = cfg.session_dir(self.home, chat["id"])
-        push_script(chat["id"], text_step("noted budget"))
+        push_script(chat["id"], finish_step("noted budget"))
         t0 = int(time.time() * 1000)
         delivered = self.router.poll_once(now_ms=t0)
         self.wait(chat["id"])
@@ -1467,7 +1471,7 @@ class MultiFreehandTests(unittest.TestCase):
             encoding="utf-8",
         )
         t4 = t3 + 1000
-        push_script(chat["id"], text_step("noted edited"))
+        push_script(chat["id"], finish_step("noted edited"))
         edited = self.router.poll_once(now_ms=t4)
         self.wait(chat["id"])
         self.assertEqual(len(edited), 1)
@@ -1484,7 +1488,7 @@ class MultiFreehandTests(unittest.TestCase):
         config = cfg.read_config(self.home)
         config["budget"]["target"] = "channel:local:test-sender"
         cfg.write_config(self.home, config)
-        push_script(chat["id"], text_step("noted chat only"))
+        push_script(chat["id"], finish_step("noted chat only"))
         chat_only = self.router.poll_once(now_ms=t4 + 301_000)
         self.wait(chat["id"])
         self.assertEqual(len(chat_only), 1)
@@ -1567,7 +1571,7 @@ class MultiFreehandTests(unittest.TestCase):
         session = cfg.session_dir(self.home, chat["id"])
         state_path = self.home / "runtime" / "budget.json"
 
-        push_script(chat["id"], text_step("wallet start"))
+        push_script(chat["id"], finish_step("wallet start"))
         t0 = 1_000_000
         self.assertEqual(len(self.router.poll_once(now_ms=t0)), 1)
         self.wait(chat["id"])
@@ -1632,7 +1636,7 @@ class MultiFreehandTests(unittest.TestCase):
             ]
             return turn_starts[-1]["inputs"][0]["attachment"]["budget"]
 
-        push_script(chat["id"], text_step("noted cap"))
+        push_script(chat["id"], finish_step("noted cap"))
         tomorrow = datetime.now() + timedelta(days=1)
         t0 = int(tomorrow.replace(hour=12, minute=0, second=0, microsecond=0).timestamp() * 1000)
         self.assertEqual(len(self.router.poll_once(now_ms=t0)), 1)
@@ -1653,7 +1657,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(state["spentTodayYuan"], 25.0)
 
         t3 = t2 + 3_600_000
-        push_script(chat["id"], text_step("noted capped wallet"))
+        push_script(chat["id"], finish_step("noted capped wallet"))
         self.assertEqual(len(self.router.poll_once(now_ms=t3)), 1)
         self.wait(chat["id"])
         state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -1691,7 +1695,7 @@ class MultiFreehandTests(unittest.TestCase):
         task_dir = cfg.session_dir(self.home, task["id"])
         self.assertFalse((task_dir / "log" / "journal.jsonl").exists())
         self.record_model_cost(task_dir, 1.0, t0 / 1000.0)
-        push_script(chat["id"], text_step("accounted"))
+        push_script(chat["id"], finish_step("accounted"))
         delivered = self.router.poll_once(now_ms=t0)
         self.wait(chat["id"])
         self.assertEqual(len(delivered), 1)
@@ -1806,7 +1810,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
         first = tool_step("bash", {"command": "printf ok"})
         first["usage"] = {"input_tokens": 99950, "output_tokens": 5}
-        push_script(chat["id"], first, text_step("summary"), text_step("final reply"))
+        push_script(chat["id"], first, text_step("summary"), finish_step("final reply"))
         self.router.receive_external("local", "viewer", peer="viewer", text="x" * 4000)
         self.wait(chat["id"])
         journal = cfg.session_dir(self.home, chat["id"]) / "log" / "journal.jsonl"
@@ -1842,8 +1846,12 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             },
         )
-        reply = text_step("done")
-        reply["usage"] = {"input_tokens": 50000, "output_tokens": 5}
+        sent = []
+        def reply(agent):
+            sent.append(len(agent.items))
+            response = finish_step("done")
+            response["usage"] = {"input_tokens": 50000, "output_tokens": 5}
+            return response
         push_script(chat["id"], reply)
         self.router.receive_external("local", "viewer", peer="viewer", text="hi")
         self.wait(chat["id"])
@@ -1852,8 +1860,8 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.assertEqual(meta["last_context_tokens"], 50000)
         self.assertEqual(meta["compaction_usage"]["tokens"], 50000)
-        # The request contained the turn prefix item plus the delivered user message.
-        self.assertEqual(meta["compaction_usage"]["count"], 2)
+        # The stable prefix excludes the final step-scoped note, which is removed after the call.
+        self.assertEqual(meta["compaction_usage"]["count"], sent[0] - 1)
 
     def test_configured_context_window_overflow_forces_compaction_and_retries(self) -> None:
         chat = self.create_chat("local", "viewer")
@@ -1875,12 +1883,12 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             },
         )
-        push_script(chat["id"], text_step("first reply"))
+        push_script(chat["id"], finish_step("first reply"))
         self.router.receive_external("local", "viewer", peer="viewer", text="x" * 4000)
         self.wait(chat["id"])
         first = tool_step("bash", {"command": "printf ok"})
         first["usage"] = {"input_tokens": 100050, "output_tokens": 100}
-        push_script(chat["id"], first, text_step("summary"), text_step("final reply"))
+        push_script(chat["id"], first, text_step("summary"), finish_step("final reply"))
         self.router.receive_external("local", "viewer", peer="viewer", text="second message")
         self.wait(chat["id"])
         journal = cfg.session_dir(self.home, chat["id"]) / "log" / "journal.jsonl"
@@ -1917,7 +1925,7 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             },
         )
-        push_script(chat["id"], text_step("should not be sent"))
+        push_script(chat["id"], finish_step("should not be sent"))
         self.router.receive_external("local", "viewer", peer="viewer", text="x" * 4000)
         self.wait(chat["id"])
         ends = [event for event in events_of(self.home, chat["id"]) if event.get("kind") == "turn_end"]
@@ -1945,7 +1953,7 @@ class MultiFreehandTests(unittest.TestCase):
             },
         )
         for chat in (alpha, beta, gamma):
-            push_script(chat["id"], text_step("noted wake"))
+            push_script(chat["id"], finish_step("noted wake"))
         state_path = self.home / "runtime" / "budget.json"
         base_ms = int(time.time() * 1000)
         now_ms = base_ms
@@ -1969,7 +1977,7 @@ class MultiFreehandTests(unittest.TestCase):
                 "message": {"text": "hold"},
             },
         )
-        push_script(beta["id"], text_step("noted wake again"))
+        push_script(beta["id"], finish_step("noted wake again"))
         delivered = self.router.poll_once(now_ms=now_ms)
         self.wait(beta["id"])
         self.assertEqual(len(delivered), 1)
@@ -2003,7 +2011,7 @@ class MultiFreehandTests(unittest.TestCase):
             json.dumps({"ts": (now_ms - 10_000) / 1000.0, "kind": "turn_end"}) + "\n",
             encoding="utf-8",
         )
-        push_script(beta["id"], text_step("noted wake"))
+        push_script(beta["id"], finish_step("noted wake"))
         delivered = self.router.poll_once(now_ms=now_ms)
         self.wait(beta["id"])
         self.assertEqual(len(delivered), 1)
@@ -2025,7 +2033,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         # Once alpha has been idle for the full interval it is eligible again.
         later_ms = next_ms + 301_000
-        push_script(alpha["id"], text_step("noted wake"))
+        push_script(alpha["id"], finish_step("noted wake"))
         delivered = self.router.poll_once(now_ms=later_ms)
         self.wait(alpha["id"])
         self.assertEqual(len(delivered), 1)
@@ -2046,7 +2054,7 @@ class MultiFreehandTests(unittest.TestCase):
         def request_merge(agent):
             self.assertIn("merge", {tool["name"] for tool in agent.tools})
             return tool_step("merge", {"task_id": task["id"], "description": "Archive the completed task."})
-        push_script(chat["id"], request_merge, text_step("archived"))
+        push_script(chat["id"], request_merge, finish_step("archived"))
         self.router.enqueue_agent(chat["id"], {"source": "user", "message": {"text": "archive"}})
         self.assertTrue(self.router.worker_for(chat["id"]).wait_idle(10))
         result = next(json.loads(e["result"]) for e in events_of(self.home, chat["id"])
@@ -2066,7 +2074,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def capture_chat_tools(agent):
             schemas["chat"] = agent.tools
-            return text_step("done")
+            return finish_step("done")
 
         push_script(alice["id"], capture_chat_tools)
         self.router.enqueue_agent(alice["id"], {"source": "user", "message": {"text": "hello"}})
@@ -2221,7 +2229,7 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             ),
             fork_step,
-            text_step("delegated"),
+            finish_step("delegated"),
         )
         self.router.receive_external(
             "local",
@@ -2281,7 +2289,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def task_step(agent):
             task_seen.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("task finished")
+            return finish_step("task finished")
 
         push_script(task["id"], task_step)
         self.router.send(
@@ -2313,7 +2321,7 @@ class MultiFreehandTests(unittest.TestCase):
         push_script(
             alice["id"],
             tool_step("fork", {"steps_back": 1, "title": "Same model", "description": "Use shared cache."}),
-            text_step("first delegated"),
+            finish_step("first delegated"),
         )
         self.router.receive_external("local", "alice", message={"text": "first fork"})
         self.wait(alice["id"])
@@ -2335,7 +2343,7 @@ class MultiFreehandTests(unittest.TestCase):
         push_script(
             alice["id"],
             tool_step("fork", {"steps_back": 1, "title": "Other model", "description": "Use another model."}),
-            text_step("second delegated"),
+            finish_step("second delegated"),
         )
         self.router.receive_external("local", "alice", message={"text": "second fork"})
         self.wait(alice["id"])
@@ -2412,6 +2420,102 @@ class MultiFreehandTests(unittest.TestCase):
         other_model = provider.body(StubAgent([shared_user, shared_assistant], {"session_id": "x"}, "gpt-5.5"), False)
         self.assertEqual(breakpoints(other_model), [])
 
+    def test_fork_marks_shared_prompt_cache_anchor(self) -> None:
+        cfg.write_config(self.home, {
+            "model_routing": {"version": 1, "roles": {"chat": "gpt-5.6-luna", "task": "gpt-5.6-luna"}},
+        })
+        alice = self.create_chat("local", "alice")
+        source = f"agent:{alice['id']}"
+        captured: dict[str, dict] = {}
+
+        def fork_step(agent):
+            captured["chat"] = providers.Responses().body(agent, False)
+            return tool_step("fork", {"steps_back": 1, "title": "cache", "description": "share cache"})
+
+        def message_step(agent):
+            return tool_step("message", {
+                "source": source, "target": "agent:task-1",
+                "message": {"text": "go"}, "description": "start task",
+            })
+
+        def task_step(agent):
+            captured["task"] = providers.Responses().body(agent, False)
+            return finish_step("task done")
+
+        push_script("task-1", task_step)
+        push_script(alice["id"], fork_step, message_step, finish_step("done"))
+        self.router.receive_external("local", "alice", message={"text": "delegate this"})
+        self.wait(alice["id"])
+        self.wait("task-1")
+        chat_body, task_body = captured["chat"], captured["task"]
+        self.assertEqual(chat_body["prompt_cache_key"], task_body["prompt_cache_key"])
+
+        def text_of(item: dict) -> str:
+            return "".join(
+                str(part.get("text") or "")
+                for part in item.get("content") or []
+                if isinstance(part, dict)
+            )
+
+        def user_breakpoints(body: dict) -> list[tuple[int, str]]:
+            found = []
+            for i, item in enumerate(body["input"]):
+                if item.get("role") != "user":
+                    continue
+                if any(isinstance(part, dict) and "prompt_cache_breakpoint" in part
+                       for part in item.get("content") or []):
+                    found.append((i, text_of(item)))
+            return found
+
+        chat_breaks = user_breakpoints(chat_body)
+        task_breaks = user_breakpoints(task_body)
+        task_anchor = next(i for i, text in task_breaks if "delegate this" in text)
+        chat_anchor = next(i for i, text in chat_breaks if "delegate this" in text)
+        self.assertEqual(chat_body["input"][: chat_anchor + 1], task_body["input"][: task_anchor + 1])
+        # The current delivery precedes the turn prefix, so a new Task snapshot keeps the shared user prompt
+        # and an explicit cache breakpoint can point at it.
+        chat_texts = [text_of(item) for item in chat_body["input"]]
+        prefix_index = next(i for i, text in enumerate(chat_texts) if text.startswith("[harness] turn prefix"))
+        self.assertLess(chat_anchor, prefix_index)
+
+    def test_next_turn_marks_previous_turn_user_breakpoint(self) -> None:
+        cfg.write_config(self.home, {
+            "model_routing": {"version": 1, "roles": {"chat": "gpt-5.6-luna", "task": "gpt-5.6-luna"}},
+        })
+        alice = self.create_chat("local", "alice")
+        captured: dict[str, dict] = {}
+
+        def capture_body(key: str):
+            def step(agent):
+                captured[key] = providers.Responses().body(agent, False)
+                return finish_step(key + " reply")
+
+            return step
+
+        push_script(alice["id"], capture_body("turn1"), capture_body("turn2"))
+        self.router.receive_external("local", "alice", message={"text": "first question"})
+        self.wait(alice["id"])
+        self.router.receive_external("local", "alice", message={"text": "second question"})
+        self.wait(alice["id"])
+
+        def text_of(item: dict) -> str:
+            return "".join(str(part.get("text") or "") for part in item.get("content") or [] if isinstance(part, dict))
+
+        def marked_users(body: dict) -> list[tuple[int, str]]:
+            return [
+                (i, text_of(item)) for i, item in enumerate(body["input"])
+                if item.get("role") == "user"
+                and any(isinstance(part, dict) and "prompt_cache_breakpoint" in part
+                        for part in item.get("content") or [])
+            ]
+
+        turn1, turn2 = captured["turn1"], captured["turn2"]
+        self.assertEqual(turn1["prompt_cache_key"], turn2["prompt_cache_key"])
+        first_anchor = next(i for i, text in marked_users(turn1) if "first question" in text)
+        second_marks = [i for i, text in marked_users(turn2) if "first question" in text]
+        self.assertEqual(second_marks, [first_anchor])
+        self.assertEqual(turn1["input"][: first_anchor + 1], turn2["input"][: first_anchor + 1])
+
     def test_fork_multiple_tasks_in_one_step_share_branch_point(self) -> None:
         alice = self.create_chat("local", "alice")
         push_script(
@@ -2434,7 +2538,7 @@ class MultiFreehandTests(unittest.TestCase):
                     },
                 ),
             ),
-            text_step("forked both"),
+            finish_step("forked both"),
         )
         self.router.receive_external("local", "alice", message={"text": "Please plan A and B"})
         self.wait(alice["id"])
@@ -2470,7 +2574,7 @@ class MultiFreehandTests(unittest.TestCase):
     def test_fork_steps_back_crosses_turns_and_exceeding_history_errors(self) -> None:
         alice = self.create_chat("local", "alice")
         # Turn 1: one model step, starting with the first question and ending with the first answer.
-        push_script(alice["id"], text_step("first answer"))
+        push_script(alice["id"], finish_step("first answer"))
         self.router.receive_external("local", "alice", message={"text": "first question"})
         self.wait(alice["id"])
         session = cfg.session_dir(self.home, alice["id"])
@@ -2512,7 +2616,7 @@ class MultiFreehandTests(unittest.TestCase):
             alice["id"],
             tool_step("bash", {"command": "printf cross-turn-tool-output"}),
             fork_step,
-            text_step("second answer"),
+            finish_step("second answer"),
         )
         self.router.receive_external("local", "alice", message={"text": "second question"})
         self.wait(alice["id"])
@@ -2635,7 +2739,7 @@ class MultiFreehandTests(unittest.TestCase):
         source = f"agent:{carol['id']}"
         task = self.create_task(title="Done task", description="Finish.", actor=source)
         self.assertTrue(self.router.worker_for(carol["id"]).wait_idle(1.0))
-        push_script(task["id"], text_step("finished"))
+        push_script(task["id"], finish_step("finished"))
         self.router.send(
             {
                 "source": source,
@@ -2660,7 +2764,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def inspect(agent):
             seen.append([runtime_agent.item_text(item) for item in agent.items])
-            return text_step("thinking without replying")
+            return finish_step("thinking without replying")
 
         push_script(
             bob["id"],
@@ -2674,7 +2778,7 @@ class MultiFreehandTests(unittest.TestCase):
                     "description": "test message",
                 },
             ),
-            text_step("done"),
+            finish_step("done"),
         )
         self.router.receive_external(
             "local",
@@ -2707,7 +2811,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def inspect_and_reply(agent: ScriptedAgent) -> dict:
             seen.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("final answer")
+            return finish_step("final answer")
 
         push_script(
             alice["id"],
@@ -2725,12 +2829,12 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.wait(alice["id"])
         self.assertEqual(len(seen), 1)
-        self.assertIn("[harness] turn", seen[0])
+        self.assertIn("[harness] step", seen[0])
         self.assertIn("min elapsed", seen[0])
         self.assertIn("[attachment from channel:local:test-sender", seen[0])
         self.assertIn("attachment-only-brief", seen[0])
         transcript = transcript_text(self.home, cfg.session_dir(self.home, alice["id"]))
-        self.assertNotIn("[harness] turn", transcript)
+        self.assertNotIn("[harness] step", transcript)
         self.assertNotIn("min elapsed", transcript)
         self.assertNotIn("attachment-only-brief", transcript)
         self.assertIn("tool-output", transcript)
@@ -2765,7 +2869,7 @@ class MultiFreehandTests(unittest.TestCase):
             chat["id"],
             tool_step("bash", {"command": command}),
             tool_step("bash", {"command": command, "max_chars": 200}),
-            text_step("final answer"),
+            finish_step("final answer"),
         )
         self.router.send(
             {
@@ -2777,7 +2881,9 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.wait(chat["id"])
         items = json.loads(transcript_text(self.home, cfg.session_dir(self.home, chat["id"])))["items"]
-        outputs = [item["output"] for item in items if item.get("type") == "function_call_output"]
+        bash_calls = {item["call_id"] for item in items if item.get("name") == "bash"}
+        outputs = [item["output"] for item in items if item.get("type") == "function_call_output"
+                   and item["call_id"] in bash_calls]
         self.assertEqual(len(outputs), 2)
         self.assertIn("x" * 2048 + "\n…[905 chars truncated", outputs[0])
         self.assertIn("full output:", outputs[0])
@@ -2790,7 +2896,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def inspect_and_reply(agent: ScriptedAgent) -> dict:
             seen.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("final answer")
+            return finish_step("final answer")
 
         cfg.write_config(
             self.home,
@@ -2902,7 +3008,7 @@ class MultiFreehandTests(unittest.TestCase):
             alice["id"],
             tool_step("bash", {"command": reformat}),
             tool_step("bash", {"command": reformat}),
-            text_step("final answer"),
+            finish_step("final answer"),
         )
         self.router.send(
             {
@@ -2915,7 +3021,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.wait(alice["id"])
         transcript = transcript_text(self.home, cfg.session_dir(self.home, alice["id"]))
-        self.assertNotIn("[harness] turn", transcript)
+        self.assertNotIn("[harness] step", transcript)
         self.assertNotIn("loaded your edited transcript.json", transcript)
         self.assertNotIn("attachment-only-brief", transcript)
         self.assertNotIn("visible only during this turn", transcript)
@@ -2939,7 +3045,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def inspect_and_reply(agent):
             seen.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("final answer")
+            return finish_step("final answer")
 
         push_script(
             alice["id"],
@@ -2968,7 +3074,7 @@ class MultiFreehandTests(unittest.TestCase):
         def boom(_agent):
             raise RuntimeError("scripted failure")
 
-        push_script(bob["id"], tool_step("bash", {"command": "printf ok"}), boom, text_step("recovered"))
+        push_script(bob["id"], tool_step("bash", {"command": "printf ok"}), boom, finish_step("recovered"))
         self.router.send(
             {
                 "source": "channel:local:test-sender",
@@ -2982,7 +3088,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait(bob["id"])
         transcript = transcript_text(self.home, cfg.session_dir(self.home, bob["id"]))
         self.assertIn("initial question", transcript)
-        self.assertNotIn("[harness] turn", transcript)
+        self.assertNotIn("[harness] step", transcript)
         self.assertNotIn("ephemeral-brief", transcript)
         self.assertNotIn("visible only during this turn", transcript)
         self.assertNotIn("expect from", transcript)
@@ -3000,7 +3106,7 @@ class MultiFreehandTests(unittest.TestCase):
         transcript = transcript_text(self.home, cfg.session_dir(self.home, bob["id"]))
         self.assertIn("second question", transcript)
         self.assertIn("recovered", transcript)
-        self.assertNotIn("[harness] turn", transcript)
+        self.assertNotIn("[harness] step", transcript)
         self.assertNotIn("ephemeral-brief", transcript)
 
     def test_resume_drops_stale_turn_ephemeral_items(self) -> None:
@@ -3061,7 +3167,7 @@ class MultiFreehandTests(unittest.TestCase):
                 ]
             },
         )
-        push_script(alice["id"], text_step("fresh answer"))
+        push_script(alice["id"], finish_step("fresh answer"))
         self.router.send(
             {
                 "source": "channel:local:test-sender",
@@ -3223,7 +3329,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(
             [e for e in events_of(self.home, sender["id"]) if e.get("kind") == "turn_start"], []
         )
-        push_script(target["id"], text_step("inbound"))
+        push_script(target["id"], finish_step("inbound"))
         inbound = self.router.receive_external(
             "local", "notimeouttarget", peer="bob", message={"text": "pong"}
         )
@@ -3247,7 +3353,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait_outbox("local", 1)
         self.assertEqual(self.pending_requests(), [])
         raw = {"text": "pong", "raw_extra": {"n": 1}, "spaced": "  keep  "}
-        push_script(target["id"], text_step("inbound handled"))
+        push_script(target["id"], finish_step("inbound handled"))
         result = self.router.receive_external("local", "target", peer="bob", message=raw)
         self.assertEqual(result["chat"], target["id"])
         self.assertNotIn("matched_expects", result)
@@ -3291,7 +3397,7 @@ class MultiFreehandTests(unittest.TestCase):
         sender = self.create_chat("local", "recoversender")
         source = f"agent:{sender['id']}"
         seen: list[str] = []
-        push_script(sender["id"], capture_step(seen, "recovered send ack"), text_step("restored expect ack"))
+        push_script(sender["id"], capture_step(seen, "recovered send ack"), finish_step("restored expect ack"))
         sent = self.router.send(
             {
                 "source": source,
@@ -3352,7 +3458,7 @@ class MultiFreehandTests(unittest.TestCase):
     # ---- delayed messages ----------------------------------------------------------------------------------------- #
     def test_message_delay_s_agent_delivery_and_wake(self) -> None:
         chat = self.create_chat("local", "delayedtarget")
-        push_script(chat["id"], text_step("handled delayed message"))
+        push_script(chat["id"], finish_step("handled delayed message"))
         result = self.router.send(
             {
                 "source": "channel:local:test-sender",
@@ -3413,7 +3519,7 @@ class MultiFreehandTests(unittest.TestCase):
     def test_message_delay_s_persists_across_restart(self) -> None:
         cfg.write_config(self.home, {**cfg.read_config(self.home), "budget": {"enabled": False}})
         chat = self.create_chat("local", "delayedrestart")
-        push_script(chat["id"], text_step("delayed after restart ok"))
+        push_script(chat["id"], finish_step("delayed after restart ok"))
         result = self.router.send(
             {
                 "source": "channel:local:test-sender",
@@ -3449,8 +3555,8 @@ class MultiFreehandTests(unittest.TestCase):
         sender = self.create_chat("local", "clocksender")
         push_script(
             sender["id"],
-            text_step("clock timeout ack"),
-            text_step("clock self ack"),
+            finish_step("clock timeout ack"),
+            finish_step("clock self ack"),
         )
         self.router.send(
             {
@@ -3522,8 +3628,8 @@ class MultiFreehandTests(unittest.TestCase):
         ready = self.home / "timeout-ready"
         release = self.home / "timeout-release"
         command = f"touch {ready}; while [ ! -f {release} ]; do sleep 0.02; done"
-        push_script(target["id"], tool_step("bash", {"command": command}), text_step("target done"))
-        push_script(sender["id"], text_step("agent timeout noticed"))
+        push_script(target["id"], tool_step("bash", {"command": command}), finish_step("target done"))
+        push_script(sender["id"], finish_step("agent timeout noticed"))
         self.router.send(
             {
                 "source": source,
@@ -3597,7 +3703,7 @@ class MultiFreehandTests(unittest.TestCase):
             raise RuntimeError("target stopped")
 
         push_script(target["id"], boom)
-        push_script(sender["id"], text_step("agent expect timeout ack"))
+        push_script(sender["id"], finish_step("agent expect timeout ack"))
         self.router.send(
             {
                 "source": source,
@@ -3659,9 +3765,9 @@ class MultiFreehandTests(unittest.TestCase):
                     "description": "answer ping",
                 },
             ),
-            text_step("target done"),
+            finish_step("target done"),
         )
-        push_script(sender["id"], text_step("sender got pong"))
+        push_script(sender["id"], finish_step("sender got pong"))
         self.router.send(
             {
                 "source": source,
@@ -3715,7 +3821,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         def pending_requests_at_gate(_agent) -> dict:
             observed.append(self.pending_requests())
-            return text_step("premature end without required fields")
+            return finish_step("premature end without required fields")
 
         def capture_gate_then_reply(agent) -> dict:
             gate_texts.extend(runtime_agent.item_text(item) for item in agent.items)
@@ -3742,10 +3848,10 @@ class MultiFreehandTests(unittest.TestCase):
             ),
             pending_requests_at_gate,
             capture_gate_then_reply,
-            text_step("done after required fields"),
+            finish_step("done after required fields"),
         )
         for index in range(3):
-            push_script(sender["id"], text_step(f"sender reply {index}"))
+            push_script(sender["id"], finish_step(f"sender reply {index}"))
         self.router.send(
             {
                 "source": source,
@@ -3834,8 +3940,8 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             )
 
-        push_script(target["id"], check_consumed, text_step("target done"))
-        push_script(sender["id"], text_step("sender ack"))
+        push_script(target["id"], check_consumed, finish_step("target done"))
+        push_script(sender["id"], finish_step("sender ack"))
         self.router.send(
             {
                 "source": source,
@@ -3891,16 +3997,16 @@ class MultiFreehandTests(unittest.TestCase):
         sender = self.create_chat("local", "agentpersistsender")
         target = self.create_chat("local", "agentpersisttarget")
         source = f"agent:{sender['id']}"
-        push_script(sender["id"], text_step("persisted agent timeout ack"))
+        push_script(sender["id"], finish_step("persisted agent timeout ack"))
         ready = threading.Event()
         release = threading.Event()
 
         def hold_target(_agent) -> dict:
             ready.set()
             release.wait(2)
-            return text_step("target done")
+            return finish_step("target done")
 
-        push_script(target["id"], hold_target, text_step("target idle"))
+        push_script(target["id"], hold_target, finish_step("target idle"))
         self.router.send(
             {
                 "source": source,
@@ -3962,9 +4068,9 @@ class MultiFreehandTests(unittest.TestCase):
         ready = self.home / "alltimeout-ready"
         release = self.home / "alltimeout-release"
         command = f"touch {ready}; while [ ! -f {release} ]; do sleep 0.02; done"
-        push_script(target["id"], tool_step("bash", {"command": command}), text_step("target done"))
+        push_script(target["id"], tool_step("bash", {"command": command}), finish_step("target done"))
         for _ in range(3):
-            push_script(sender["id"], text_step("noticed timeout"))
+            push_script(sender["id"], finish_step("noticed timeout"))
         self.router.send(
             {
                 "source": source,
@@ -4048,7 +4154,7 @@ class MultiFreehandTests(unittest.TestCase):
     def test_raw_inbound_and_local_viewer_preserve_payload(self) -> None:
         chat = self.create_chat("local", "rawacct")
         raw = {"text": "  keep  ", "nested": {"a": 1}, "list": [1, 2]}
-        push_script(chat["id"], text_step("ok"))
+        push_script(chat["id"], finish_step("ok"))
         self.router.receive_external("local", "rawacct", peer="bob", message=raw)
         self.wait(chat["id"])
         inputs = [
@@ -4059,7 +4165,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(inputs[-1], raw)
 
         other = self.create_chat("local", "rawmod")
-        push_script(other["id"], text_step("ok"))
+        push_script(other["id"], finish_step("ok"))
         self.router.receive_external("local", "rawmod", peer="bob", message="  string raw  ")
         self.wait(other["id"])
         other_inputs = [
@@ -4069,7 +4175,7 @@ class MultiFreehandTests(unittest.TestCase):
         ]
         self.assertEqual(other_inputs[-1], {"raw": "  string raw  "})
 
-        push_script("chat-local-viewerraw", text_step("ok"))
+        push_script("chat-local-viewerraw", finish_step("ok"))
         submitted = viewer.submit_chat(self.home, self.router, "viewerraw", "  spaced  ")
         self.wait("chat-local-viewerraw")
         viewer_inputs = [
@@ -4084,7 +4190,7 @@ class MultiFreehandTests(unittest.TestCase):
 
     def test_channel_receive_description_overrides_inbound_default(self) -> None:
         chat = self.create_chat("local", "descacct")
-        push_script(chat["id"], text_step("ok"))
+        push_script(chat["id"], finish_step("ok"))
         self.router.receive_external(
             "local",
             "descacct",
@@ -4101,7 +4207,7 @@ class MultiFreehandTests(unittest.TestCase):
 
     def test_channel_receive_delivery_modes(self) -> None:
         queued = self.create_chat("local", "queuemode")
-        push_script(queued["id"], text_step("handled"))
+        push_script(queued["id"], finish_step("handled"))
         self.router.receive_external(
             "local", "queuemode", peer="bob", message={"text": "queue direct"}, delivery="queue"
         )
@@ -4116,7 +4222,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
 
         steered = self.create_chat("local", "steermode")
-        push_script(steered["id"], text_step("steered"))
+        push_script(steered["id"], finish_step("steered"))
         self.router.receive_external(
             "local", "steermode", peer="bob", message={"text": "steer direct"}, delivery="steer"
         )
@@ -4145,13 +4251,13 @@ class MultiFreehandTests(unittest.TestCase):
 
         def finish(agent: ScriptedAgent) -> dict:
             observed.append(json.dumps(agent.items, ensure_ascii=False))
-            return text_step("finished")
+            return finish_step("finished")
 
         push_script(
             alice["id"],
             tool_step("bash", {"command": command}),
             finish,
-            text_step("queued finished"),
+            finish_step("queued finished"),
         )
         self.router.send(
             {
@@ -4454,7 +4560,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("function markdown", md_js)
         self.assertEqual(request_json("/healthz"), {"ok": True, "home": str(self.home), "pid": os.getpid()})
 
-        push_script(chat["id"], text_step("hello reply"))
+        push_script(chat["id"], finish_step("hello reply"))
         sent = request_json("/api/chat", "POST", {"text": "hello user"})
         self.assertEqual(sent["chat"], chat["id"])
         self.wait(chat["id"])
@@ -4486,7 +4592,7 @@ class MultiFreehandTests(unittest.TestCase):
 
         # Auto-create a local Chat when the workbench posts to a fresh account.
         fresh = "chat-local-fresh"
-        push_script(fresh, text_step("fresh reply"))
+        push_script(fresh, finish_step("fresh reply"))
         request_json("/api/chat", "POST", {"account": "fresh", "text": "fresh input"})
         self.wait(fresh)
         fresh_workbench = request_json("/api/workbench?account=fresh")
@@ -5182,7 +5288,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotEqual(first["id"], second["id"])
         self.assertEqual(second["title"], "New conversation")
 
-        push_script(chat["id"], text_step("reply a"))
+        push_script(chat["id"], finish_step("reply a"))
         sent_a = request_json(
             "/api/chat",
             "POST",
@@ -5192,7 +5298,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(sent_a["conversationId"], first["id"])
         self.wait(chat["id"])
 
-        push_script(chat["id"], text_step("reply b"))
+        push_script(chat["id"], finish_step("reply b"))
         sent_b = request_json(
             "/api/chat",
             "POST",
@@ -5220,7 +5326,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual([m["text"] for m in pet["messages"]], ["question a"])
 
         before_new = len(request_json("/api/workbench")["conversations"])
-        push_script(chat["id"], text_step("reply c"))
+        push_script(chat["id"], finish_step("reply c"))
         sent_c = request_json("/api/chat", "POST", {"text": "question c", "newConversation": True})
         self.wait(chat["id"])
         self.assertEqual(sent_c["chat"], chat["id"])
@@ -5243,10 +5349,10 @@ class MultiFreehandTests(unittest.TestCase):
 
         first = request_json("/api/conversations", "POST", {"title": "Topic A"})["conversation"]
         second = request_json("/api/conversations", "POST", {})["conversation"]
-        push_script(chat["id"], text_step("reply a"))
+        push_script(chat["id"], finish_step("reply a"))
         request_json("/api/chat", "POST", {"text": "question a", "conversationId": first["id"]})
         self.wait(chat["id"])
-        push_script(chat["id"], text_step("reply b"))
+        push_script(chat["id"], finish_step("reply b"))
         request_json("/api/chat", "POST", {"text": "question b", "conversationId": second["id"]})
         self.wait(chat["id"])
 
@@ -6084,7 +6190,7 @@ class MultiFreehandTests(unittest.TestCase):
                     agent.cfg.get("compaction"),
                 )
             )
-            return text_step("done")
+            return finish_step("done")
 
         push_script(chat["id"], first_step, second_step, third_step)
         self.router.receive_external("local", "viewer", peer="viewer", text="hi")
@@ -6203,7 +6309,7 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             },
         )
-        push_script(beta["id"], text_step("noted wake"))
+        push_script(beta["id"], finish_step("noted wake"))
         delivered = self.router.poll_once(now_ms=1_000_000)
         self.wait(beta["id"])
         self.assertEqual(len(delivered), 1)
@@ -6216,7 +6322,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(self.router.poll_once(now_ms=1_400_000), [])
         self.assertEqual(self.router.pending_agent_count(alpha["id"]), 0)
 
-    def test_router_text_can_end_without_a_second_model_call(self) -> None:
+    def test_idle_wake_can_finish_without_a_second_model_call(self) -> None:
         chat = self.create_chat("local", "idle")
         agent_id = chat["id"]
         record = cfg.read_agent_record(self.home, agent_id)
@@ -6240,7 +6346,8 @@ class MultiFreehandTests(unittest.TestCase):
                 SCRIPTS[agent_id].clear()
         events = events_of(self.home, agent_id)
         self.assertEqual([event["status"] for event in events if event["kind"] == "turn_end"], ["replied"] * 3)
-        self.assertFalse(any(event["kind"] in {"tool_end", "work_action_nudge"} for event in events))
+        self.assertEqual([event["tool"] for event in events if event["kind"] == "tool_end"], ["finish"] * 3)
+        self.assertFalse(any(event["kind"] == "work_action_nudge" for event in events))
 
     def test_router_budget_wake_uses_agent_custom_prompt(self) -> None:
         custom = self.create_chat("local", "custom", title="Custom prompt chat")
@@ -6260,8 +6367,8 @@ class MultiFreehandTests(unittest.TestCase):
                 },
             },
         )
-        push_script(custom["id"], text_step("noted wake"))
-        push_script(plain["id"], text_step("noted wake"))
+        push_script(custom["id"], finish_step("noted wake"))
+        push_script(plain["id"], finish_step("noted wake"))
 
         config = cfg.read_config(self.home)
         config["budget"]["target"] = f"agent:{custom['id']}"

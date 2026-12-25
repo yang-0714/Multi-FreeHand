@@ -271,7 +271,6 @@ class Worker:
                     cfg.ensure_session_config(self.home, session_root, self.id)
                     agent_ref.load_config()
                 agent.refresh_config = _refresh_config
-                agent.empty_reply_after_tool_ends = True
                 agent.log_to_stderr = False
                 agent.observer = self._observe
                 adapter_name = self._model_adapter_name()
@@ -282,6 +281,12 @@ class Worker:
                 agent.start()
                 self._agent = agent
                 self._drop_stale_ephemeral_items(agent)
+                # Deliveries come before the turn-scoped prefix/notes so the persistent conversation prefix is
+                # identical to previous turns and to a forked Task's snapshot, keeping prompt caches reusable.
+                agent.turn_blocks = []
+                for delivery in batch:
+                    if isinstance(delivery, dict):
+                        self._append_delivery(agent, delivery)
                 prefix = prompts.turn_prefix(
                     self.home, self.record, loaded_files=self._prefix_file_lengths,
                 )
@@ -292,9 +297,6 @@ class Worker:
                 agent.append_note(
                     "[harness] Turn start: a quick search of your home directory for anything relevant is recommended."
                 )
-                for delivery in batch:
-                    if isinstance(delivery, dict):
-                        self._append_delivery(agent, delivery)
                 agent.save_transcript()
                 status, summary = agent.run_turn(interactive=True)
             except BaseException:
@@ -337,11 +339,6 @@ class Worker:
             agent.save_transcript()
         agent.remove_items(self._is_stale_ephemeral_item)
 
-    @staticmethod
-    def _behavior_description(delivery: dict[str, Any]) -> str:
-        description = delivery.get("description")
-        return description.strip() if isinstance(description, str) else ""
-
     def _append_delivery(self, agent: Any, delivery: dict[str, Any]) -> None:
         source = delivery.get("source")
         body = delivery.get("message")
@@ -354,7 +351,6 @@ class Worker:
             self._turn_delivery_ids.append(delivery_id)
         plain_text = messages.render_message_text(delivery)
         extra = messages.render_turn_sections(delivery)
-        behavior_text = self._behavior_description(delivery) or None
         if extra:
             combined = agent.provider.user([{"type": "input_text", "text": f"{plain_text}\n\n{extra}"}])
             persistent = agent.provider.user([{"type": "input_text", "text": plain_text}])
@@ -362,12 +358,10 @@ class Worker:
                 combined,
                 persistent,
                 delivery_id if isinstance(delivery_id, str) else "",
-                behavior_text=behavior_text,
             )
         else:
             agent.append_step_input(
                 agent.provider.user([{"type": "input_text", "text": plain_text}]),
-                behavior_text=behavior_text,
             )
 
     def _prefix_files_note(self) -> str:

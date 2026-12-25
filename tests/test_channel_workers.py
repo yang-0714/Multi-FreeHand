@@ -1151,7 +1151,7 @@ class CliServeSupervisionTests(unittest.TestCase):
                                     <= {p["id"] for p in workbench["plugins"]})
                     self.assertEqual(
                         {channel["id"] for channel in workbench["channels"]},
-                        {"bili", "boss", "github", "lark", "qq", "tieba"},
+                        {"bili", "boss", "fanqie", "github", "lark", "qq", "tieba"},
                     )
                     self.assertTrue(all(channel["accounts"] == [] for channel in workbench["channels"]))
                     self.assertFalse((home / "plugins").exists())

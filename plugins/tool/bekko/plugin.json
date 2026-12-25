@@ -1,0 +1,30 @@
+{
+  "kind": "tool",
+  "description": "Encode a JSON array of texts as unit vectors with Bekko a8m.",
+  "cli": [
+    "python3",
+    "embedding.py"
+  ],
+  "dependencies": [
+    {
+      "type": "python",
+      "package": "numpy",
+      "module": "numpy"
+    },
+    {
+      "type": "python",
+      "package": "onnxruntime",
+      "module": "onnxruntime"
+    },
+    {
+      "type": "python",
+      "package": "tokenizers==0.22.2",
+      "module": "tokenizers"
+    },
+    {
+      "type": "python",
+      "package": "huggingface_hub",
+      "module": "huggingface_hub"
+    }
+  ]
+}

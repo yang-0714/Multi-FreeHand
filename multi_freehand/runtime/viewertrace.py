@@ -438,8 +438,8 @@ def _turn_segments(
     return _segments_from_items(raw_items, max(base, stripped), "turn", anthropic)
 
 
-def _step_groups(reader: calltrace.Reader) -> dict[int, list[int]]:
-    groups: dict[int, list[int]] = {}
+def _step_groups(reader: calltrace.Reader) -> dict[str | int, list[int]]:
+    groups: dict[str | int, list[int]] = {}
     for n in sorted(reader.requests):
         key = reader.requests[n]["step"]
         groups.setdefault(key, []).append(n)
@@ -1054,7 +1054,8 @@ def build_view(home: Path, *, line_cache: dict | None = None) -> dict[str, Any]:
                     "id": f"{turn_id}:call-{first_n}",
                     "lineId": line_id,
                     "turn": turn_number,
-                    "step": first_n,
+                    "step": step_key,
+                    "visibleStep": first_rec.get("visible_step"),
                     "start": start_ms,
                     "end": end_ms,
                     "status": status,

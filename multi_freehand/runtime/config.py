@@ -107,14 +107,6 @@ def shared_current_path(home: Path) -> Path:
     return shared_dir(home) / "current.md"
 
 
-def shared_memory_dir(home: Path) -> Path:
-    return shared_dir(home) / "memory"
-
-
-def shared_behavior_dir(home: Path) -> Path:
-    return shared_dir(home) / "behavior"
-
-
 def shared_skill_dir(home: Path) -> Path:
     return shared_dir(home) / "skills"
 
@@ -269,18 +261,12 @@ def ensure_layout(home: Path) -> None:
     home.mkdir(parents=True, exist_ok=True)
     for name in ("agents", "states", "runtime", "bin"):
         (home / name).mkdir(parents=True, exist_ok=True)
-    shared_memory_dir(home).mkdir(parents=True, exist_ok=True)
-    shared_behavior_dir(home).mkdir(parents=True, exist_ok=True)
     shared_skill_dir(home).mkdir(parents=True, exist_ok=True)
     shared_script_dir(home).mkdir(parents=True, exist_ok=True)
     current = shared_current_path(home)
     if not current.exists():
         template = Path(__file__).with_name("current_template.md")
         write_text(current, template.read_text(encoding="utf-8"))
-    behavior_script = shared_behavior_dir(home) / "behavior_features.py"
-    if not behavior_script.exists():
-        template = Path(__file__).with_name("behavior_template.py")
-        write_text(behavior_script, template.read_text(encoding="utf-8"))
     write_bin_shim(home)
 
 

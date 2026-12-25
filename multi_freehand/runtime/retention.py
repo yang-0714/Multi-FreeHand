@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable
 
-from . import config as cfg
+from . import config as cfg, memory
 
 DEFAULTS = {
     "trace_days": 14,
@@ -188,7 +188,7 @@ def _compact_trace(trace_dir: Path, cutoff: float) -> bool:
             if isinstance(item.get("result"), str):
                 referenced.add(item["result"])
             rewritten.append(item)
-        elif kind in ("summary", "refusal", "behavior"):
+        elif kind in ("summary", "refusal"):
             n = record.get("n")
             if (type(n) is int and n >= keep_from) or (
                 n is None and _timestamp(record.get("ts")) >= cutoff
@@ -437,6 +437,8 @@ def cleanup(
     states = home / "states"
     if not states.is_dir():
         return dict(report)
+    if (states / "memory" / "graph.sqlite3").is_file():
+        memory.service(home).graph.expire(current)
     for state in sorted(states.iterdir()):
         if not state.is_dir():
             continue

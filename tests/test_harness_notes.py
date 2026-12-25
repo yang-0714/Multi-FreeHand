@@ -8,6 +8,9 @@ from multi_freehand.runtime.agent import Agent, Cancelled, ModelError, item_text
 
 
 def reply(text="done", *, incomplete=False):
+    if text == "done" and not incomplete:
+        return {"status": "completed", "output": [{"type": "function_call", "name": "finish", "call_id": "end",
+                "arguments": json.dumps({"description": text, "steps": []})}]}
     return {
         "output": [{"type": "message", "role": "assistant",
                     "content": [{"type": "output_text", "text": text}]}],
@@ -68,7 +71,6 @@ class HarnessNoteTests(unittest.TestCase):
             with self.subTest(empty=empty):
                 agent = self.agent
                 starts, requests = [], []
-                agent.empty_reply_after_tool_ends = True
 
                 def before_step(current):
                     starts.append([item_text(item) for item in current.items])
@@ -113,7 +115,7 @@ class HarnessNoteTests(unittest.TestCase):
             requests.append([item_text(item) for item in agent.items])
             if len(requests) == 1:
                 raise ModelError(400, "invalid input")
-            self.assertEqual(len(agent._step_hints), 1)
+            self.assertEqual(len(agent._step_hints), 2)
             return reply()
 
         agent.before_step = before_step

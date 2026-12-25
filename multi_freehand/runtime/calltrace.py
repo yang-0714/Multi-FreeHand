@@ -5,18 +5,14 @@ agent edits its context. Two files:
 
     blobs.jsonl      every distinct JSON value once, keyed by the sha256 of its JSON: {"h": ..., "v": ...}
     requests.jsonl   per attempt to call the model, a request line and then its outcome:
-        {"n": 7, "kind": "request", "ts": ..., "turn": 5, "step": 3, "frame": h, "key": "input", "keep": 41,
+        {"n": 7, "kind": "request", "ts": ..., "turn": 5, "step": "1.1.3", "frame": h, "key": "input", "keep": 41,
          "add": [h, ...], "items": 43, "hints": [h, ...], "inputs": [h, ...], "bytes": ...}
         {"n": 7, "kind": "response", "ts": ..., "ok": true, "latency_s": ..., "output": [h, ...], "usage": {...}}
         {"n": 8, "kind": "response", "ts": ..., "ok": false, "status": 429, "error": "<the whole error body>"}
                      per context edit, the hashes it removed, added (what the model wrote) and the list after it:
         {"kind": "edit", "ts": ..., "turn": 9, "when": "mid-turn", "removed": [h, ...], "added": [h, ...], "after": [...]}
                      per tool call result, bound to the logical step that requested the call:
-        {"kind": "tool_result", "ts": ..., "step": 3, "call_id": "c1", "result": h}
-                     the behavior-feature state for a request (its input and output are already in the linked
-                     request/response records; status is disabled, no_input, expect_error, no_output or
-                     injected):
-        {"n": 7, "kind": "behavior", "ts": ..., "status": "injected"}
+        {"kind": "tool_result", "ts": ..., "step": "1.1.3", "call_id": "c1", "result": h}
                      and notes about a request, such as a streamed reasoning summary:
         {"n": 7, "kind": "summary", "ts": ..., "text": "**Checking the tests** ..."}
     A Claude request line may also carry "cache_points": [i, ...]: the items that were sent with a
@@ -106,7 +102,8 @@ class Trace:
         turn: int,
         cache_points: list[int] | None = None,
         *,
-        step: int | None = None,
+        step: str | int | None = None,
+        visible_step: str | None = None,
         hints: list[Any] | None = None,
         inputs: list[Any] | None = None,
     ) -> int:
@@ -121,7 +118,7 @@ class Trace:
         self.n += 1
         record: dict[str, Any] = {
             "n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
-            "step": step if type(step) is int else self.n,
+            "step": step if step is not None else self.n, "visible_step": visible_step,
             "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
             "keep": keep, "add": hs[keep:], "items": len(hs), "bytes": len(raw),
             **({"cache_points": list(cache_points)} if cache_points else {}),
@@ -140,16 +137,12 @@ class Trace:
             fields["output"] = [self.put(it) for it in fields["output"]]
         self._write({"n": n, "kind": "response", "ts": round(time.time(), 3), "ok": ok, **fields})
 
-    def tool_result(self, step: int, call_id: str, result: str) -> None:
+    def tool_result(self, step: str | int, call_id: str, result: str) -> None:
         """Record a tool result bound to the logical step whose response requested it."""
         self._write({
             "kind": "tool_result", "ts": round(time.time(), 3), "step": step,
             "call_id": call_id, "result": self.put(result),
         })
-
-    def behavior(self, n: int, status: str) -> None:
-        """Record the behavior-feature state of request n."""
-        self._write({"n": n, "kind": "behavior", "ts": round(time.time(), 3), "status": status})
 
     def note(self, n: int | None, kind: str, **fields: Any) -> None:
         """Something else about request n, e.g. a streamed reasoning summary ("summary", text=...)."""
