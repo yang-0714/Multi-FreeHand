@@ -289,7 +289,7 @@ class PluginBinShimTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
 
     def _fake_cli(self, name: str) -> Path:
         directory = self.root / "fakebin"
@@ -797,7 +797,7 @@ class ServiceLifecycleTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         for plugin in plugin_registry.list_plugins(self.home):
             if plugin["dependencies"]:
                 plugin_registry.set_plugin_enabled(self.home, plugin["id"], False)
@@ -1176,7 +1176,7 @@ class CliServeSupervisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             cfg.ensure_layout(home)
-            plugins.install_bundled(home)
+            plugins.install_bin_shims(home)
             for plugin in plugin_registry.list_plugins(home):
                 if plugin["dependencies"]:
                     plugin_registry.set_plugin_enabled(home, plugin["id"], False)

@@ -102,6 +102,22 @@ class HarnessNoteTests(unittest.TestCase):
         self.assertEqual(agent.notes, [])
         self.assertNotIn("[harness]", agent.transcript_path.read_text())
 
+    def test_overflow_across_exception_and_response_compacts_only_once(self):
+        agent = self.agent
+        agent.cfg["context_window"] = 100000
+        oversized = reply()
+        oversized["usage"] = {"input_tokens": 100001}
+        with patch.object(agent, "call_model", side_effect=[ModelError(413, "too large"), oversized]) as model, \
+             patch.object(agent, "compact_context", side_effect=lambda *, force=False: force) as compact:
+            self.assertEqual(agent.run_turn()[0], "context_full")
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual(sum(c.kwargs.get("force", False) for c in compact.call_args_list), 1)
+
+    def test_image_rejection_without_images_does_not_retry(self):
+        with patch.object(self.agent, "call_model", side_effect=ModelError(400, "image rejected")) as model:
+            self.assertEqual(self.agent.run_turn()[0], "error")
+        model.assert_called_once()
+
     def test_rejected_transcript_note_waits_for_retry_step(self):
         agent = self.agent
         starts, requests = [], []

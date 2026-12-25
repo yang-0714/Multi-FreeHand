@@ -213,7 +213,7 @@ class BridgeTests(unittest.TestCase):
             from multi_freehand.runtime import config, plugins, plugin_registry
             home = Path(root) / "home"
             config.ensure_layout(home)
-            plugins.install_bundled(home)
+            plugins.install_bin_shims(home)
             for plugin in plugin_registry.list_plugins(home):
                 if plugin["dependencies"]:
                     plugin_registry.set_plugin_enabled(home, plugin["id"], False)

@@ -22,7 +22,7 @@ class PlatformCompatTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mfh lifecycle 中文 ") as tmp:
             home = Path(tmp)
             config.ensure_layout(home)
-            plugins.install_bundled(home)
+            plugins.install_bin_shims(home)
             for plugin in plugin_registry.list_plugins(home):
                 if plugin["dependencies"]:
                     plugin_registry.set_plugin_enabled(home, plugin["id"], False)
@@ -77,7 +77,7 @@ class PlatformCompatTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             config.ensure_layout(home)
-            plugins.install_bundled(home)
+            plugins.install_bin_shims(home)
             env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
             for path in sorted(list((ROOT / "plugins").glob("*/*/cli.py")) + list((ROOT / "plugins").glob("*/*/runtime.py"))):
                 with self.subTest(plugin=path.parent.name):

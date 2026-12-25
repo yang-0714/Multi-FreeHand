@@ -68,7 +68,7 @@ def _json_print(value: Any) -> None:
 def cmd_init(_args: argparse.Namespace) -> int:
     home = _home()
     cfg.ensure_layout(home)
-    plugins.install_bundled(home)
+    plugins.install_bin_shims(home)
     prompts.write_system_prompt(home)
     print(
         json.dumps(
@@ -82,12 +82,6 @@ def cmd_init(_args: argparse.Namespace) -> int:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     services.run_runtime(_home(), args.host, args.port, watch_web=args.watch_web)
-    return 0
-
-
-def cmd_migrate(_args: argparse.Namespace) -> int:
-    from .runtime.migration import migrate_layout
-    migrate_layout(_home())
     return 0
 
 
@@ -357,9 +351,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("init", help="initialize the home directory")
     p.set_defaults(func=cmd_init)
-
-    p = sub.add_parser("migrate", help="move an offline instance into the current directory layout")
-    p.set_defaults(func=cmd_migrate)
 
     p = sub.add_parser("serve", help="run the local control server and Router")
     p.add_argument("--host", default="127.0.0.1")

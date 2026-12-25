@@ -155,13 +155,6 @@ def agent_file(home: Path, agent_id: str) -> Path:
     return agent_dir(home, agent_id) / "current.md"
 
 
-def migrate_agent_file(home: Path, agent_id: str) -> None:
-    legacy = agent_dir(home, agent_id) / "AGENT.md"
-    path = agent_file(home, agent_id)
-    if legacy.is_file() and not path.exists():
-        legacy.rename(path)
-
-
 def chat_delivery_path(home: Path, agent_id: str) -> Path:
     return agent_dir(home, agent_id) / "delivery.md"
 
@@ -190,7 +183,6 @@ def ensure_chat_files(home: Path, agent_id: str) -> None:
 
 
 def ensure_agent_file(home: Path, agent_id: str) -> Path:
-    migrate_agent_file(home, agent_id)
     path = agent_file(home, agent_id)
     if not path.exists():
         write_text(path, "")
@@ -212,29 +204,6 @@ def read_config(home: Path) -> dict[str, Any]:
 
 def write_config(home: Path, data: dict[str, Any]) -> None:
     write_json(config_path(home), data)
-
-
-def migrate_model_routing(home: Path) -> None:
-    """Move the removed top-level `model` fallback into missing role defaults."""
-    data = read_config(home)
-    if "model" not in data:
-        return
-    updated = dict(data)
-    legacy = _model_name(data.get("model"))
-    if legacy:
-        routing = updated.get("model_routing")
-        routing = dict(routing) if isinstance(routing, dict) else {"version": 1}
-        if type(routing.get("version")) is not int:
-            routing["version"] = 1
-        roles = routing.get("roles")
-        roles = dict(roles) if isinstance(roles, dict) else {}
-        for key in ("chat", "task"):
-            if not _model_name(roles.get(key)):
-                roles[key] = legacy
-        routing["roles"] = roles
-        updated["model_routing"] = routing
-    updated.pop("model", None)
-    write_config(home, updated)
 
 
 def validate_agent_id(agent_id: str) -> str:

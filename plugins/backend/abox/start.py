@@ -36,7 +36,7 @@ def prepare(root: Path) -> None:
     home = root / "home"
     load_secrets(root / "secrets.env")
     cfg.ensure_layout(home)
-    plugins.install_bundled(home)
+    plugins.install_bin_shims(home)
     if not cfg.config_path(home).exists():
         cfg.write_json(cfg.config_path(home), {"model_adapter": "abox"})
     plugin = plugin_registry.get_plugin(home, "abox")

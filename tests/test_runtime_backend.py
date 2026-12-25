@@ -20,7 +20,7 @@ class BackendRoutingTests(unittest.TestCase):
         local.mkdir()
         remote.mkdir()
         self.local = local
-        plugins.install_bundled(local)
+        plugins.install_bin_shims(local)
         self.server = self.serve(local)
         with socket.socket() as port:
             port.bind(('127.0.0.1', 0))

@@ -296,7 +296,7 @@ class TiebaHomeCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name) / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         env = patch.dict(os.environ, {"MULTI_FREEHAND_HOME": str(self.home)})
         env.start()
         self.addCleanup(env.stop)

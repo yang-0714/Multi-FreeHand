@@ -944,7 +944,7 @@ class BiliChatFilesTests(unittest.TestCase):
         env = patch.dict(os.environ, {'MULTI_FREEHAND_HOME': str(home)})
         env.start()
         self.addCleanup(env.stop)
-        runtime_plugins.install_bundled(home)
+        runtime_plugins.install_bin_shims(home)
         router = Router(home)
         self.addCleanup(router.close)
         with patch.object(runtime_plugins, 'account_info', return_value=None):

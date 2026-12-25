@@ -209,7 +209,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 
 - 模型按 `model_routing.agents.<id>`、`model_routing.roles.<chat|task>` 的顺序选择；未配置角色默认和 Agent 覆盖的 Agent 无法调用模型；`agent_settings.<id>.reasoning_effort` 设置推理强度。
 - `compaction` 默认关闭；支持 `enabled`、`threshold_tokens`、`reserve_tokens`、`keep_recent_tokens` 和 `model_overrides`。
-- `memory.enabled` 可在 Web 设置中切换；检索参数由实例配置控制。
+- `memory.enabled` 和检索参数均可在 Web 设置的「轨迹记忆」中修改。
 - `context_warning_percent` 默认 `50`，设为 `0` 关闭上下文占用提醒。
 - `task_archive_grace_hours` 默认 `24`（1 天），同时控制 Task 清理提醒的结束时间阈值和 `merge` 延迟归档的宽限时间；设为 `0` 时结束即可归档。
 - `budget` 控制高余额定期唤醒：只有目标 Chat 空闲且余额高于 `thresholdYuan` 时才发送唤醒消息；`enabled` 为布尔值，其余金额和秒数为数字。
@@ -266,7 +266,7 @@ Agent 的 `bash` 工作目录固定为 `<home>` 本身，不通过配置修改�
 
 渠道插件收到的每条原始入站消息（包括投递结果为 `none` 的消息）都会归档到绑定 Chat 的 `states/<id>/messages.jsonl`，每行一条 JSON，字段为 `at`、`account`、`id`、`peer`、`sender`、`scope`、`delivery`、`raw`，便于 Agent 快速查看历史消息；记录最多保留 24 小时，超过 1 天的消息会在下次写入归档时丢弃。
 
-升级已有实例时，先停止 Web 和 runtime 并备份 home（含 `agents/shared/`）。更新运行时代码后执行 `multi-freehand --home <home> init`，缺失的 `agents/shared/current.md` 会从内置默认模板补齐；如需保留旧版 `shared/plugins/persona/CHAT_PREFIX.md` 中的人设，先手工复制到 `agents/shared/current.md`。旧版 behavior 脚本需改为通过 `@behavior.bind` 绑定一个函数，并在 runtime 启动后执行 `multi-freehand behavior reload`。执行 `multi-freehand --home <home> migrate` 搬迁旧 Agent 布局数据和旧插件状态（`<home>/plugins/.../state`、旧 `state/<plugin>` 等会迁入 `states/plugins/<plugin-id>/`），再启动服务。迁移不覆盖冲突文件；旧实例遗留的 `<home>/plugins/` 目录不会被自动删除，但内置插件优先从仓库加载。正常启动不读取旧 Agent 布局。
+实例使用上图的目录布局。运行 `multi-freehand --home <home> init` 会补齐缺失的共享笔记和目录。
 
 ## 安全
 
@@ -288,7 +288,8 @@ python3 -m unittest discover -s tests
 
 - `multi_freehand/cli.py`：CLI 与本地控制服务；
 - `multi_freehand/runtime/{router,worker,mailbox}.py`：路由、工作队列和 turn 执行；
-- `multi_freehand/runtime/{agent,providers,compaction,memory}.py`：ReAct 循环、工具、provider、上下文压缩与 轨迹记忆；
+- `multi_freehand/runtime/{agent,providers,compaction}.py`：ReAct 循环、工具、provider、上下文压缩；
+- `multi_freehand/runtime/trajectory.py`：工具步骤、可见编号及真实后继；`memory.py` 管理异步写入，`memory_graph.py` 负责轨迹存储和检索；
 - `multi_freehand/runtime/{viewer,viewertrace}.py` 与 `web/`：Web 工作台和 Trace；
 - `multi_freehand/runtime/{plugin_registry,plugin_settings,plugins}.py`：插件发现、配置、安装与钩子；
 - `multi_freehand/runtime/{mcp,prompts}.py`：MCP 与提示词；

@@ -147,7 +147,7 @@ class BossJobRouterImportTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name) / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         self.router = Router(self.home, url="http://127.0.0.1:0", agent_factory=self.factory)
         self.chat = self.router.create_chat("boss", "default", title="Imported snapshots")
         from multi_freehand.runtime.control import control_server
@@ -379,7 +379,7 @@ print(Path(%r).read_text())
         from multi_freehand.runtime import channels, config as cfg, plugin_settings, plugins
         from multi_freehand.runtime.channel_workers import channel_worker_specs
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         plugin_settings.write(self.home, "boss", {"accounts": {"demo": {"providerCommand": [str(self.provider)]}}})
         self.assertNotIn("boss-demo", channel_worker_specs(self.home))
         channels.write_channel_credential(self.home, "boss", "demo", {"provider": "local-json-v1"})

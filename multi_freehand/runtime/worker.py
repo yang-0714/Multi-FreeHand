@@ -417,12 +417,12 @@ class Worker:
                 persistent_by_text[text] = persistent
             else:
                 ephemeral_texts.add(text)
-        ephemeral_fps = {agent._item_fingerprint(item) for item in agent._ephemeral_note_items}
+        ephemeral_ids = {id(item) for item in agent._ephemeral_note_items}
         kept: list[dict[str, Any]] = []
         for item in agent.items[:boundary]:
             if not isinstance(item, dict):
                 continue
-            if agent._item_fingerprint(item) in ephemeral_fps:
+            if id(item) in ephemeral_ids:
                 continue
             text = item_text(item)
             if text in persistent_by_text:

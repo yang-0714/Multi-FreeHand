@@ -44,6 +44,7 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
+from enum import Enum, auto
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -58,6 +59,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import compaction as _compaction
     from . import shellenv as _shellenv
     from . import calltrace as _trace
+    from . import trajectory
     from . import memory as _memory
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +68,7 @@ except ImportError:                    # run as a script (container mode): its o
     import compaction as _compaction  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
+    import trajectory
     import memory as _memory  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
@@ -909,6 +912,15 @@ def item_text(item: Any) -> str:
     return ""
 
 
+class RequestRetry(Enum):
+    REPAIRED = auto()
+    COMPACTED = auto()
+
+
+class InvalidFinish(ValueError):
+    """The model can correct the finish request on its next step."""
+
+
 class Agent:
     # Session metadata can retain an older version after an upgrade.
     user_agent = f"freehand/{VERSION}"
@@ -1241,59 +1253,19 @@ class Agent:
             }
         )
 
-    def _visible_records(self):
-        """Resolve the retained native transcript by call ID, including after editing/compaction."""
-        native = _providers.convert(self.items, self.provider.name, _providers.RESPONSES) or []
-        actions, results = {}, {}
-        for item in native:
-            key = item.get("call_id")
-            if item.get("type") == "function_call":
-                try:
-                    args = json.loads(item.get("arguments") or "{}")
-                except (ValueError, TypeError):
-                    continue
-                if isinstance(args, dict) and isinstance(args.get("description"), str):
-                    actions[key] = args["description"]
-            elif item.get("type") == "function_call_output":
-                results[key] = item.get("output")
-        return {row["visible"]: (row, [(x, r) for _, x, r in row["calls"]])
-                for row in self.meta.get("trajectory", [])
-                if all(actions.get(k) == x and results.get(k) == r for k, x, r in row["calls"])}
-
-    def _finish_triples(self, refs, view, last_record):
-        if not isinstance(refs, list) or any(not isinstance(k, str) or k not in view for k in refs):
-            raise ValueError("finish.steps must list retained tool step IDs, or []")
-        triples = []
-        for ref in dict.fromkeys(refs):
-            row, pairs = view[ref]
-            outputs = ["finish"] if row is last_record else row.get("next", [])
-            if not outputs:
-                raise ValueError(f"step {ref} has no unambiguous successor")
-            triples.extend((x, r, y) for x, r in pairs for y in outputs)
-        return triples
-
-    def _rebase_trajectory(self):
-        rows = self.meta["trajectory"] = [r for r, _ in self._visible_records().values()]
-        turns = {}
-        for row in rows:
-            t = row["turn"]
-            count = turns.get(t, 0) + 1
-            turns[t] = count
-            row["visible"] = f"{len(turns)}.{count}"
-        current = self.meta.get("trajectory_turn")
-        self.meta["visible_turn"] = len(turns) + int(current not in turns)
-        self.meta["visible_count"] = turns.get(current, 0)
-        self.meta["compression_epoch"] = self.meta.get("compression_epoch", 1) + 1
+    def _visible_steps(self):
+        native = _providers.convert(self.items, self.provider.name, _providers.RESPONSES)
+        return trajectory.visible_steps(self.meta, native)
 
     def _step_context(self, view, previous, cfg):
         lines = [self.status_line() if self.cfg.get("status_line", True) else f"[harness] step {self._visible_step}"]
         if view:
             lines.append("Retained tool steps: " + "; ".join(
-                ref + ": " + ", ".join(x for x, _ in pairs) for ref, (_, pairs) in view.items()))
+                ref + ": " + ", ".join(x for _, x, _ in row["calls"]) for ref, row in view.items()))
         if previous and cfg["enabled"]:
             try:
                 graph = _memory.service(self.instance_home or self.state_dir.parent).graph
-                paths = [p for x, r in previous for p in graph.query(x, r, cfg)]
+                paths = [p for _, x, r in previous for p in graph.query(x, r, cfg)]
                 if paths:
                     lines.append("Possible paths inferred from past experience:\n" + "\n".join(dict.fromkeys(paths)))
             except Exception as exc:
@@ -1477,9 +1449,6 @@ class Agent:
         kept.reverse()
         kept_indices.reverse()
         return kept, kept_indices
-
-    def _without_ephemeral_notes(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return self._without_ephemeral_notes_with_indices(items)[0]
 
     def discard_ephemeral_notes(self) -> bool:
         """Fold this turn's harness notes and turn prefix out of the persistent transcript."""
@@ -2120,7 +2089,7 @@ class Agent:
         write_json(archive, {"items": original})
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
-        self._rebase_trajectory()
+        trajectory.rebase(self.meta, self._visible_steps())
         self._ephemeral_note_items = []
         if self._turn_prefix_item is not None and any(item is self._turn_prefix_item for item in turn_frame):
             self._ephemeral_note_items = [self._turn_prefix_item]
@@ -2385,14 +2354,125 @@ class Agent:
             self._turn_input_items = []
             self.discard_ephemeral_notes()
 
+    def _execute_tools(self, calls) -> list[trajectory.ToolResult]:
+        results = []
+        for k, call in enumerate(calls, 1):
+            self._check_cancel()
+            name = call.get("name")
+            try:
+                args = json.loads(call.get("arguments") or "{}")
+            except json.JSONDecodeError as exc:
+                args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
+            else:
+                result = call.get("invalid") or invalid_arguments(name, args)
+            description = args.get("description") if isinstance(args, dict) else None
+            self.meta["tool_calls"] += 1
+            self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
+            # output: where a bash command's output is being written, for a display to show it as it comes
+            self.observe("tool_start", name=name, args=args,
+                         output=str(self.out_path(k)) if name == "bash" and result is None else None)
+            if result is None:
+                try:
+                    if name == "bash":
+                        result = self.tool_bash(args, k)
+                    elif name in self.tool_handlers:
+                        result = self.tool_handlers[name](args, k)
+                    else:
+                        result = f"unknown tool {name}"
+                except Cancelled:
+                    raise
+                except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
+                    result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
+                    self.journal("tool_error", tool=name, error=result[:3000])
+            self.append_tool_result(call.get("call_id"), result)
+            if isinstance(description, str) and description.strip() and call.get("call_id"):
+                results.append((call["call_id"], description, result))
+            self.observe("tool_end", name=name, args=args, result=result)
+        return results
+
+    def _accept_finish(self, calls, resp, new_items, history, view, cfg):
+        try:
+            if len(calls) != 1 or resp.get("status") == "incomplete" or calls[0].get("invalid"):
+                raise ValueError("call finish alone, with complete arguments")
+            args = json.loads(calls[0]["arguments"])
+            if not isinstance(args, dict) or not isinstance(args.get("description"), str) or not args["description"].strip():
+                raise ValueError("finish requires a nonempty description")
+            triples = history.finish(args.get("steps"), view)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise InvalidFinish(str(exc)) from exc
+        if triples and cfg["enabled"]:
+            _memory.service(self.instance_home or self.state_dir.parent).enqueue(triples)
+        self.items.extend(new_items)
+        self.journal("tool_call", tool="finish", args=json.dumps(args, ensure_ascii=False))
+        self.observe("tool_start", name="finish", args=args)
+        self.append_tool_result(calls[0].get("call_id"), "Turn finished.")
+        self.observe("tool_end", name="finish", args=args, result="Turn finished.")
+        self.meta["tool_calls"] += 1
+        self.save_transcript()
+        self.save_meta()
+        return args["description"]
+
+    def _handle_request_error(
+        self, exc: ModelError, *, overflow_compacted: bool
+    ) -> RequestRetry | tuple[str, str]:
+        """Retry only after changing the request; otherwise return the turn's stop result."""
+        # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
+        if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
+            return "error", self.failure_text(exc)
+        if _compaction.overflow(exc):
+            if not overflow_compacted and self.compact_context(force=True):
+                return RequestRetry.COMPACTED
+            window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
+            return "context_full", (f"the context no longer fits the model's window{window} tokens "
+                                    f"(last request: {self.meta['last_context_tokens']:,} tokens before this turn)")
+        last_good = self.state_dir / "transcript.last_good.json"
+        if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
+            self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
+            reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
+            self.notes.append(f"[harness] the API rejected your edited transcript ({reason}); "
+                             f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
+            self.journal("transcript_revert", error=exc.body[:1500])
+            self.edited_pending = False
+            self.save_transcript()
+            self.save_meta()
+            return RequestRetry.REPAIRED
+        if exc.status == 400 and UNPAIRED.search(exc.body) and self.repair_tool_pairs():
+            return RequestRetry.REPAIRED
+        image_rejected = ((exc.status in (400, 422)
+                           and (re.search(r"\b(?:image|vision|multimodal)\b", exc.body, re.I)
+                                or image_input_error(exc.body)))
+                          or (exc.status == 200 and image_input_error(exc.body)))
+        if image_rejected and self.provider.strip_images(self.items):
+            # A rejected image part poisons every later request, including crash resumes: drop the attachments
+            # and keep going rather than losing the run.
+            # strip_images already leaves the existing rejection marker in place of each image.
+            if exc.status in (400, 422):
+                self.notes.append(f"[harness] the API rejected an attached image (HTTP {exc.status}), "
+                                 "so every image attached so far was removed from your transcript. "
+                                 "Inspect such files with bash before viewing them. Error: " + exc.body[:1000])
+            self.journal("image_strip", error=exc.body[:1000])
+            self.save_transcript()
+            self.save_meta()
+            return RequestRetry.REPAIRED
+        if (exc.status == 400 and re.search(r"reasoning|encrypted|thinking|signature|thought", exc.body, re.I)
+                and self.provider.strip_reasoning(self.items)):
+            # Encrypted reasoning only verifies for the model that produced it, e.g. after /model.
+            self.notes.append("[harness] the API rejected earlier reasoning items (HTTP 400), so "
+                             "they were removed from your transcript. Error: " + exc.body[:1000])
+            self.journal("reasoning_strip", error=exc.body[:1000])
+            self.save_transcript()
+            self.save_meta()
+            return RequestRetry.REPAIRED
+        if exc.code == USAGE_LIMIT_CODE:
+            return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
+                                           f"of it). Manage usage: {_auth.USAGE_URL}")
+        return "error", self.failure_text(exc)
+
     def _run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Run tools until an accepted finish or an abnormal stop."""
         m = self.meta
-        turn = m["trajectory_turn"] = m.get("trajectory_turn", 0) + 1
-        m["visible_turn"] = m.get("visible_turn", 0) + 1
-        m["visible_count"] = 0
+        history = trajectory.TurnTrajectory(m)
         start_turn = m["turn"]
-        last_record = None
         previous = []
         empty_replies = 0
         overflow_compacted = False
@@ -2428,82 +2508,26 @@ class Agent:
             self.record_step_boundary(m["turn"])
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self)
-            m["visible_count"] += 1
-            self._visible_step = f"{m['visible_turn']}.{m['visible_count']}"
-            self._trace_step = f"{m.get('compression_epoch', 1)}.{turn}.{m['turn'] - start_turn}"
-            view = self._visible_records()
+            self._visible_step, self._trace_step = history.number_step(m["turn"] - start_turn)
+            view = self._visible_steps()
             cfg = {**_memory.DEFAULTS, **self.cfg.get("memory", {})}
             self._step_context(view, previous, cfg)
             previous = []
             try:
                 resp = self._model_call_for_step()
             except ModelError as exc:
-                # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
-                if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
-                    return "error", self.failure_text(exc)
-                if _compaction.overflow(exc):
-                    if not overflow_compacted and self.compact_context(force=True):
-                        overflow_compacted = True
-                        continue
-                    window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-                    return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                            f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
-                last_good = self.state_dir / "transcript.last_good.json"
-                if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
-                    self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
-                    reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
-                    self.notes.append(f"[harness] the API rejected your edited transcript ({reason}); "
-                                     f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
-                    self.journal("transcript_revert", error=exc.body[:1500])
-                    self.edited_pending = False
-                    self.save_transcript()
-                    self.save_meta()
-                    continue
-                if exc.status == 400 and UNPAIRED.search(exc.body) and self.repair_tool_pairs():
-                    continue
-                image_rejected = ((exc.status in (400, 422)
-                                   and (re.search(r"\b(?:image|vision|multimodal)\b", exc.body, re.I)
-                                        or image_input_error(exc.body)))
-                                  or (exc.status == 200 and image_input_error(exc.body)))
-                if image_rejected and self.provider.strip_images(self.items):
-                    # A rejected image part poisons every later request, including crash resumes: drop the attachments
-                    # and keep going rather than losing the run.
-                    # strip_images already leaves the existing rejection marker in place of each image.
-                    if exc.status in (400, 422):
-                        self.notes.append(f"[harness] the API rejected an attached image (HTTP {exc.status}), "
-                                         "so every image attached so far was removed from your transcript. "
-                                         "Inspect such files with bash before viewing them. Error: " + exc.body[:1000])
-                    self.journal("image_strip", error=exc.body[:1000])
-                    self.save_transcript()
-                    self.save_meta()
-                    continue
-                if (exc.status == 400 and re.search(r"reasoning|encrypted|thinking|signature|thought", exc.body, re.I)
-                        and self.provider.strip_reasoning(self.items)):
-                    # Encrypted reasoning only verifies for the model that produced it, e.g. after /model.
-                    self.notes.append("[harness] the API rejected earlier reasoning items (HTTP 400), so "
-                                     "they were removed from your transcript. Error: " + exc.body[:1000])
-                    self.journal("reasoning_strip", error=exc.body[:1000])
-                    self.save_transcript()
-                    self.save_meta()
-                    continue
-                if exc.code == USAGE_LIMIT_CODE:
-                    return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
-                                                   f"of it). Manage usage: {_auth.USAGE_URL}")
-                if exc.code == "context_length_exceeded" or re.search(
-                        r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds|"
-                        r"exceeded the model's context size",
-                        exc.body, re.I):
-                    window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-                    return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                            f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
-                return "error", self.failure_text(exc)
+                decision = self._handle_request_error(exc, overflow_compacted=overflow_compacted)
+                if not isinstance(decision, RequestRetry):
+                    return decision
+                if decision is RequestRetry.COMPACTED:
+                    overflow_compacted = True
+                continue
             except _auth.NeedLogin as exc:
-                return "error", f"{exc}"
+                return "error", str(exc)
             self.edited_pending = False      # the API accepted what we sent
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
             self.account(resp)
-            overflow_compacted = False
             self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             self.save_meta()
             overflow_detail = self.context_window_exceeded(resp)
@@ -2515,6 +2539,7 @@ class Agent:
                 window = self.configured_context_window()
                 return "context_full", (f"the context no longer fits the model's window of {window:,} tokens: "
                                         f"{overflow_detail}")
+            overflow_compacted = False
             refused = self.handle_refusal(resp)
             if refused:
                 self.save_transcript()
@@ -2540,33 +2565,16 @@ class Agent:
                 self._sleep(RETRY_DELAY_S)
                 continue
             empty_replies = 0
-            finish_calls = [c for c in calls if c.get("name") == "finish"]
-            if finish_calls or not calls:
+            wants_finish = any(call.get("name") == "finish" for call in calls)
+            if wants_finish or not calls:
                 note = self.before_turn_end(self, reply) if self.before_turn_end else None
-                if not note and finish_calls:
+                if not note and wants_finish:
                     try:
-                        if len(calls) != 1 or resp.get("status") == "incomplete" or calls[0].get("invalid"):
-                            raise ValueError("call finish alone, with complete arguments")
-                        args = json.loads(calls[0]["arguments"])
-                        if not isinstance(args, dict) or not isinstance(args.get("description"), str) or not args["description"].strip():
-                            raise ValueError("finish requires a nonempty description")
-                        triples = self._finish_triples(args.get("steps"), view, last_record)
-                    except (ValueError, KeyError, TypeError) as exc:
+                        summary = self._accept_finish(calls, resp, new_items, history, view, cfg)
+                    except InvalidFinish as exc:
                         note = f"[harness] {exc}"
                     else:
-                        if last_record is not None:
-                            last_record["next"] = ["finish"]
-                        if triples and cfg["enabled"]:
-                            _memory.service(self.instance_home or self.state_dir.parent).enqueue(triples)
-                        self.items.extend(new_items)
-                        self.journal("tool_call", tool="finish", args=json.dumps(args, ensure_ascii=False))
-                        self.observe("tool_start", name="finish", args=args)
-                        self.append_tool_result(calls[0].get("call_id"), "Turn finished.")
-                        self.observe("tool_end", name="finish", args=args, result="Turn finished.")
-                        m["tool_calls"] += 1
-                        self.save_transcript()
-                        self.save_meta()
-                        return ("replied" if interactive else "done"), args["description"]
+                        return ("replied" if interactive else "done"), summary
                 self.items.extend(item for item in new_items if item.get("role") == "user")
                 if resp.get("status") == "incomplete":
                     self.notes.append("[harness] the model response was cut off.")
@@ -2581,48 +2589,8 @@ class Agent:
                 self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
-            ids, descriptions = [], []
-            for k, call in enumerate(calls, 1):
-                self._check_cancel()
-                name = call.get("name")
-                try:
-                    args = json.loads(call.get("arguments") or "{}")
-                except json.JSONDecodeError as exc:
-                    args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
-                else:
-                    result = call.get("invalid") or invalid_arguments(name, args)
-                description = args.get("description") if isinstance(args, dict) else None
-                m["tool_calls"] += 1
-                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
-                # output: where a bash command's output is being written, for a display to show it as it comes
-                self.observe("tool_start", name=name, args=args,
-                             output=str(self.out_path(k)) if name == "bash" and result is None else None)
-                if result is None:
-                    try:
-                        if name == "bash":
-                            result = self.tool_bash(args, k)
-                        elif name in self.tool_handlers:
-                            result = self.tool_handlers[name](args, k)
-                        else:
-                            result = f"unknown tool {name}"
-                    except Cancelled:
-                        raise
-                    except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
-                        result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
-                        self.journal("tool_error", tool=name, error=result[:3000])
-                self.append_tool_result(call.get("call_id"), result)
-                if isinstance(description, str) and description.strip() and call.get("call_id"):
-                    ids.append(call["call_id"])
-                    descriptions.append(description)
-                    previous.append((description, result))
-                self.observe("tool_end", name=name, args=args, result=result)
-            if last_record is not None and (len(last_record["calls"]) == 1 or len(calls) == 1):
-                last_record["next"] = descriptions
-            last_record = None
-            if ids and len(ids) == len(calls):
-                last_record = {"turn": turn, "visible": self._visible_step,
-                               "calls": [(k, x, r) for k, (x, r) in zip(ids, previous)]}
-                m.setdefault("trajectory", []).append(last_record)
+            previous = self._execute_tools(calls)
+            history.record(self._visible_step, previous, len(calls))
             self.load_transcript_if_edited(when="mid-turn")
             warning = self._context_warning()
             if warning:

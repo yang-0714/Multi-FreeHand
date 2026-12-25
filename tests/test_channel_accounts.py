@@ -80,7 +80,7 @@ class ChannelStoreTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name) / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
 
     def test_saved_empty_config_does_not_restore_default_worker(self):
         channels.add_channel_account(self.home, "qq", "default")
@@ -235,7 +235,7 @@ class ChannelVerifyTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name) / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
 
     def test_lark_verify_uses_credentials_and_base_url(self) -> None:
         seen = {}
@@ -429,7 +429,7 @@ class ChannelViewerApiTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name) / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         self.server = viewer.start_viewer(self.home, 0, host="127.0.0.1", router=Router(self.home))
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -639,7 +639,7 @@ class RuntimeCredentialReconcileTests(unittest.TestCase):
         self.root = Path(self.tmp.name) / "instance"
         self.home = self.root / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         self.plugin_dir = self.home / "plugins" / "channel" / "demo"
         self.plugin_dir.mkdir(parents=True)
         (self.plugin_dir / "plugin.json").write_text(json.dumps({

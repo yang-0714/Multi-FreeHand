@@ -194,11 +194,6 @@ def model_catalog(home: Path, name: str, request: dict[str, Any] | None = None) 
     return models
 
 
-def install_bundled(home: Path) -> None:
-    """Refresh executable shims for plugins loaded from the repository and instance roots."""
-    install_bin_shims(home)
-
-
 def _resolve_argv(command: list[str]) -> list[str]:
     argv = list(command)
     if argv[0] in ("python", "python3"):
@@ -364,13 +359,13 @@ def _channel_binding_text(channel: str, account: str) -> str:
     )
 
 
-def _plugin_entry(plugin: dict[str, Any], body: str, *, body_gap: str = "\n\n") -> str:
+def _plugin_entry(plugin: dict[str, Any], body: str) -> str:
     description = str(plugin.get("description") or "").strip()
     lines = [f"### {plugin['id']}"]
     if description:
         lines.append(description)
     text = "\n".join(lines)
-    return f"{text}{body_gap}{body}" if body else text
+    return f"{text}\n{body}" if body else text
 
 
 def install_chat_assets(home: Path, record: dict[str, Any]) -> None:
@@ -415,16 +410,16 @@ def install_chat_assets(home: Path, record: dict[str, Any]) -> None:
                 continue
 
 
-def _plugin_system_body(home: Path, plugin: dict[str, Any], record: dict[str, Any] | None = None) -> str:
+def _plugin_system_body(home: Path, plugin: dict[str, Any], record: dict[str, Any]) -> str:
     system = plugin.get("system")
     if not system:
         return ""
-    agent = {**record, "address": f"agent:{record.get('id')}"} if record is not None else None
+    agent = {**record, "address": f"agent:{record.get('id')}"}
     return _plugin_output(
         home,
         plugin,
         system,
-        agent=agent["address"] if agent else "",
+        agent=agent["address"],
         input_text=json.dumps({"agent": agent}, ensure_ascii=False),
     ).strip()
 
@@ -447,7 +442,7 @@ def channel_binding_prompt(home: Path, record: dict[str, Any]) -> str:
         parts.append("Local is built into the runtime. Send replies with the `message` tool "
                      "using a message map with `text` and the inbound `conversation_id` when present.")
     if plugin is not None:
-        parts.append(_plugin_entry(plugin, _plugin_system_body(home, plugin, record), body_gap="\n"))
+        parts.append(_plugin_entry(plugin, _plugin_system_body(home, plugin, record)))
         plugin_path = Path(str(plugin.get("path") or ""))
         if any((plugin_path / name).is_dir() for name in ("scripts", "skills")):
             parts.append(

@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from multi_freehand.runtime import config as cfg, plugins, calltrace
+from multi_freehand.runtime import config as cfg, plugins
 from multi_freehand.runtime.router import ModelUsageTracker, Router
 
 
@@ -32,26 +32,6 @@ class LifecycleTests(unittest.TestCase):
         self.home = Path(tmp.name)
         self.router = Router(self.home)
         self.addCleanup(self.router.close)
-
-    def test_migrate_layout(self):
-        old = self.home / "skills" / "t"
-        cfg.write_json(self.home / "agents/t/record.json", {"id": "t", "kind": "task"})
-        cfg.write_text(old / "AGENT.md", "notes")
-        cfg.write_text(old / "SKILL.md", "skill")
-        cfg.write_text(old / "nested/SKILL.md", "nested skill")
-        cfg.write_text(self.home / "agents/t/.session.trace/blobs.jsonl", "blob")
-        cfg.write_text(self.home / "agents/t/session/transcript.json", "history")
-        cfg.write_text(old / "lark/recent-sends.json", "recent")
-        from multi_freehand.runtime.migration import migrate_layout
-        migrate_layout(self.home)
-        migrate_layout(self.home)
-        self.assertEqual((self.home / "agents/t/current.md").read_text(), "notes")
-        self.assertEqual((self.home / "agents/t/transcript.json").read_text(), "history")
-        self.assertEqual((self.home / "states/t/recent-sends.json").read_text(), "recent")
-        self.assertFalse((self.home / "agents/t/record.json").exists())
-        self.assertEqual((cfg.skill_dir(self.home, "t") / "initial/SKILL.md").read_text(), "skill")
-        self.assertEqual((cfg.skill_dir(self.home, "t") / "nested/SKILL.md").read_text(), "nested skill")
-        self.assertEqual((calltrace.trace_dir(cfg.session_dir(self.home, "t")) / "blobs.jsonl").read_text(), "blob")
 
     def test_completion_threshold_archive_and_ownership(self):
         chat = self.router.create_chat("local", "main")
@@ -195,23 +175,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(task["id"], "task-10")
 
     def test_plugin_owned_state(self):
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         from multi_freehand.runtime import plugin_settings
         plugin_settings.write(self.home, "qq", {"accounts": {}})
         self.assertTrue((self.home / "states/plugins/qq/config.json").exists())
-
-    def test_offline_credential_migration(self):
-        from multi_freehand.runtime import channels, migration
-        plugins.install_bundled(self.home)
-        old = self.home / "state/channels/qq/main.json"
-        cfg.write_json(old, {"appId": "sample"})
-        old.chmod(0o600)
-        self.assertEqual(channels.read_channel_credential(self.home, "qq", "main"), {})
-        migration.migrate_layout(self.home)
-        self.assertEqual(channels.read_channel_credential(self.home, "qq", "main"), {"appId": "sample"})
-        dest = self.home / "states/plugins/qq/accounts/main.json"
-        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
-        self.assertFalse(old.exists())
 
     def test_enable_custom_plugin_initializes_existing_chat_and_task(self):
         from multi_freehand.runtime import plugin_registry, plugin_settings

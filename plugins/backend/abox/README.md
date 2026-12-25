@@ -24,4 +24,4 @@ python3 plugins/backend/abox/start.py stop /root/multi-freehand-live
 
 升级旧管理服务：在无进行中任务时，先使用旧版 `start.py stop <实例根目录>` 停止旧 Web 及它拥有的 runtime，再更新本机与 ABox 远端仓库的源码，从本机 Start 或上述命令启动新版 runtime。原 `app` 配置不再使用，改用源码目录和 runtime 端口。`manager` 命令已移除。旧的 ABox Web 应用可停用，新的流程不访问它。
 
-内置插件直接从仓库 `plugins/` 加载，不再使用实例内的安装副本。如果本机还有 `<home>/plugins/workspace/abox`，可将其移到 plugins 目录外备份；旧实例的插件状态可用 `multi-freehand --home <home> migrate` 迁入 `states/plugins/<plugin-id>/`。ABox 后端默认禁用，不会因安装自动切换实例。
+内置插件直接从仓库 `plugins/` 加载，实例插件状态位于 `states/plugins/<plugin-id>/`。ABox 后端默认禁用。

@@ -163,7 +163,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name) / "home"
         cfg.ensure_layout(self.home)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         clear_scripts()
         self.router = Router(self.home, url="http://127.0.0.1:0", agent_factory=factory)
         self.addCleanup(self._cleanup)
@@ -6238,24 +6238,6 @@ class MultiFreehandTests(unittest.TestCase):
         cfg.ensure_session_config(self.home, session, chat["id"])
         saved = json.loads((session / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["model"], "valid-model")
-
-    def test_legacy_global_model_migrates_to_role_defaults(self) -> None:
-        cfg.write_config(self.home, {"model": "legacy-model"})
-        cfg.migrate_model_routing(self.home)
-        migrated = cfg.read_config(self.home)
-        self.assertNotIn("model", migrated)
-        self.assertEqual(
-            migrated["model_routing"]["roles"],
-            {"chat": "legacy-model", "task": "legacy-model"},
-        )
-        chat = self.create_chat("local", "legacy")
-        settings = cfg.agent_runtime_settings(self.home, chat["id"])
-        self.assertEqual(settings["model"], "legacy-model")
-        self.assertEqual(settings["modelSource"], "role")
-        session = cfg.session_dir(self.home, chat["id"])
-        cfg.ensure_session_config(self.home, session, chat["id"])
-        saved = json.loads((session / "config.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["model"], "legacy-model")
 
     def test_global_model_is_not_used_as_fallback(self) -> None:
         chat = self.create_chat("local", "no-model")

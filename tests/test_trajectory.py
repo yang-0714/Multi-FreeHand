@@ -81,7 +81,8 @@ class TrajectoryTests(unittest.TestCase):
             def compact():
                 if agent.meta["turn"] == 3:
                     agent.items[:] = [item for item in agent.items if item.get("call_id") != "one"]
-                    agent._rebase_trajectory()
+                    from multi_freehand.runtime import trajectory
+                    trajectory.rebase(agent.meta, agent._visible_steps())
             agent.compact_context = compact
             seen = []
             def model():
@@ -125,21 +126,54 @@ class TrajectoryTests(unittest.TestCase):
                 try:
                     mem.enqueue([("inspect", "ok", "finish")])
                     self.assertTrue(started.wait(2))
+                    with patch.object(mem.pool, "submit", wraps=mem.pool.submit) as submit:
+                        for i in range(5):
+                            mem.enqueue([(str(i), "ok", "finish")])
+                        submit.assert_not_called()
                     with mem.graph.lock:
                         self.assertEqual(mem.graph.db.execute("SELECT count(*) FROM edges").fetchone(), (0,))
                 finally:
                     release.set()
                     mem.pool.shutdown()
-                self.assertEqual(mem.graph.db.execute("SELECT output FROM edges").fetchall(), [("finish",)])
+                stored = mem.graph.db.execute("SELECT input FROM edges ORDER BY id").fetchall()
+                self.assertEqual(stored, [(x,) for x in ("inspect", "0", "1", "2", "3", "4")])
+                self.assertIsNone(mem.graph.next_job())
                 with patch("multi_freehand.runtime.memory.service", return_value=mem):
                     import time
                     retention.cleanup(home, now=time.time() + 31 * 86400)
                 self.assertEqual(mem.graph.db.execute("SELECT count(*) FROM edges").fetchone(), (0,))
                 mem.graph.db.close()
 
+    def test_failed_ack_rolls_back_edges_and_job_resumes_on_restart(self):
+        from multi_freehand.runtime.memory import Memory
+        from multi_freehand.runtime.memory_graph import Graph
+        import numpy as np
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            graph = Graph(home / "states/memory", None)
+            graph.enqueue([("inspect", "ok", "finish")])
+            graph.db.execute("""CREATE TRIGGER interrupt_ack BEFORE DELETE ON pending
+                                BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+            graph.db.close()
+            encode = lambda texts: np.ones((len(texts), 1), dtype="float32")
+            with patch("multi_freehand.runtime.memory.plugin_encoder", return_value=encode):
+                with self.assertLogs("multi_freehand.runtime.memory", level="ERROR"):
+                    first = Memory(home)
+                    first.pool.shutdown()
+                self.assertEqual(first.graph.db.execute("SELECT count(*) FROM edges").fetchone(), (0,))
+                self.assertIsNotNone(first.graph.next_job())
+                first.graph.db.execute("DROP TRIGGER interrupt_ack")
+                first.graph.db.close()
+                second = Memory(home)
+                second.pool.shutdown()
+                self.assertIsNone(second.graph.next_job())
+                self.assertEqual(second.graph.db.execute("SELECT output FROM edges").fetchall(), [("finish",)])
+                second.graph.db.close()
+
     def test_memory_branches_and_ttl(self):
         import numpy as np
-        from multi_freehand.runtime.memory import Graph, DEFAULTS
+        from multi_freehand.runtime.memory import DEFAULTS
+        from multi_freehand.runtime.memory_graph import Graph
         v = {word: np.eye(7, dtype="float32")[i] for i, word in
              enumerate(("debug", "html", "404", "find", "inspect", "url", "decode"))}
         with tempfile.TemporaryDirectory() as tmp:

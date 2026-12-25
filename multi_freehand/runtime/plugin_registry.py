@@ -37,8 +37,6 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         "modelCatalog",
         "system",
         "events",
-        "chatTurnPrefix",
-        "taskTurnPrefix",
         "account",
         "agentInit",
         "agentStateInit",
@@ -46,7 +44,7 @@ def _manifest(root: Path, directory: Path) -> dict[str, Any]:
         "dependencyEnvironments",
     ):
         command = data.get(key)
-        if kind.strip() == "internal" and key in ("runtime", "cli", "events", "chatTurnPrefix", "taskTurnPrefix"):
+        if kind.strip() == "internal" and key in ("runtime", "cli", "events"):
             # Internal plugins are file-based only; ignore legacy command registrations,
             # including already installed copies.
             command = None

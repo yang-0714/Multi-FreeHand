@@ -28,7 +28,7 @@ class DeliveryListTests(unittest.TestCase):
         env = patch.dict(os.environ, MULTI_FREEHAND_HOME=str(self.home))
         env.start()
         self.addCleanup(env.stop)
-        plugins.install_bundled(self.home)
+        plugins.install_bin_shims(self.home)
         self.router = Router(self.home)
         self.addCleanup(self.router.close)
 

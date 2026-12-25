@@ -274,7 +274,6 @@ class Router:
 
     def start(self) -> None:
         cfg.ensure_layout(self.home)
-        cfg.migrate_model_routing(self.home)
         for marker in (self.home / "states").glob("*/running"):
             try:
                 marker.unlink()
@@ -293,7 +292,6 @@ class Router:
                 plugins.init_plugin(self.home, plugin)
         records = cfg.list_agent_records(self.home)
         for record in records:
-            cfg.migrate_agent_file(self.home, str(record["id"]))
             if record.get("kind") == "chat":
                 cfg.ensure_chat_files(self.home, str(record["id"]))
         if records:
