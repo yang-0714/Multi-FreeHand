@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from channel.lark.store import ensure_lark_cli_store
 from _shared import common as c  # noqa: E402
 from _shared import platform_compat as fcntl
+from _shared import recent_sends
 from _shared import delivery
 
 PLUGIN = "lark"
@@ -34,65 +35,8 @@ MESSAGE_EVENT = "im.message.receive_v1"
 REACTION_EVENT = "im.message.reaction.created_v1"
 EVENT_KEYS = (MESSAGE_EVENT, REACTION_EVENT)
 SEED = c.channel_seed()
-RECENT_SEND_MS = 24 * 60 * 60 * 1000
+RECENT_SEND_MS = recent_sends.RECENT_SEND_MS
 REMIND_SEND_MS = 60 * 60 * 1000
-
-
-def _recent_sends_path(account: str) -> Path | None:
-    folder = delivery.chat_folder(PLUGIN, account, state=True)
-    return None if folder is None else folder / "recent-sends.json"
-
-
-def _recent_sends_read(path: Path) -> dict[str, int]:
-    value = c.read_json(path, {})
-    sent = value.get("sent") if isinstance(value, dict) else None
-    if not isinstance(sent, dict):
-        return {}
-    return {
-        key: at
-        for key, at in sent.items()
-        if isinstance(key, str) and isinstance(at, int) and not isinstance(at, bool)
-    }
-
-
-def _sent_within(account: str, sender: Any, window_ms: int) -> bool:
-    if not isinstance(sender, str) or not sender:
-        return False
-    path = _recent_sends_path(account)
-    if path is None:
-        return False
-    at = _recent_sends_read(path).get(sender)
-    if at is None:
-        return False
-    elapsed = c.now_ms() - at
-    return 0 <= elapsed <= window_ms
-
-
-def _record_outbound(account: str, chat_id: str) -> None:
-    path = _recent_sends_path(account)
-    if path is None:
-        return
-    state = c.load_state(PDIR, SEED)
-    conversations = state.get("conversations") if isinstance(state, dict) else None
-    conversation = conversations.get(f"{account}:{chat_id}") if isinstance(conversations, dict) else None
-    sender = conversation.get("sender") if isinstance(conversation, dict) else None
-    if not isinstance(sender, str) or not sender:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.with_name(".recent-sends.lock")
-    now = c.now_ms()
-    with lock_path.open("a+") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            sent = {
-                key: at
-                for key, at in _recent_sends_read(path).items()
-                if 0 <= now - at <= RECENT_SEND_MS
-            }
-            sent[sender] = now
-            c.write_json(path, {"sent": sent})
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def event_meta(row: Any) -> dict[str, Any] | None:
@@ -362,7 +306,9 @@ def send(
             break
     receipt = c.aggregate_receipts(parts, len(provided))
     if c.receipt_status(receipt)[0] == "ok":
-        _record_outbound(account, chat_id)
+        path = recent_sends.path_for(PLUGIN, account)
+        if path is not None:
+            recent_sends.record(path, account, chat_id, c.load_state(PDIR, SEED))
     return receipt
 
 
@@ -462,11 +408,11 @@ def _default_delivery(account: str, config: dict[str, Any], meta: dict[str, Any]
     if ids and bot_open_id(account, config) in ids:
         return "steer"
     sender = meta.get("sender")
-    if _sent_within(account, sender, REMIND_SEND_MS):
+    if recent_sends.sent_within(PLUGIN, account, sender, REMIND_SEND_MS):
         return "remind"
     if meta.get("scope") == "p2p":
         return "queue"
-    if _sent_within(account, sender, RECENT_SEND_MS):
+    if recent_sends.sent_within(PLUGIN, account, sender, RECENT_SEND_MS):
         return "queue"
     return "none"
 

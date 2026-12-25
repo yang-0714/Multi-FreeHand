@@ -10,17 +10,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .account_titles import channel_label, single_line
 from . import config as cfg, plugin_registry, plugin_settings, platform_compat
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_PLUGINS_ROOT = plugin_registry.BUNDLED_PLUGINS_ROOT
-
-
-def _single_line(value: Any) -> str:
-    text = value.strip() if isinstance(value, str) else ""
-    if not text or "\n" in text or "\r" in text:
-        return ""
-    return text
 
 
 def account_info(home: Path, channel: str, account: str) -> dict[str, Any] | None:
@@ -56,7 +50,7 @@ def account_info(home: Path, channel: str, account: str) -> dict[str, Any] | Non
 def _account_title(config: Any, account: str) -> str:
     accounts = config.get("accounts") if isinstance(config, dict) else None
     item = accounts.get(account) if isinstance(accounts, dict) else None
-    return _single_line(item.get("title")) if isinstance(item, dict) else ""
+    return single_line(item.get("title")) if isinstance(item, dict) else ""
 
 
 def _init_hook(home: Path, plugin: dict, field: str, payload: dict) -> None:
@@ -104,7 +98,7 @@ def chat_title(home: Path, channel: str, account: str, title: str | None = None)
         return configured
     info = account_info(home, channel, account)
     if isinstance(info, dict):
-        fetched = _single_line(info.get("title"))
+        fetched = single_line(info.get("title"))
         if fetched:
             return fetched
     if isinstance(title, str) and title.strip():
@@ -112,9 +106,7 @@ def chat_title(home: Path, channel: str, account: str, title: str | None = None)
     if configured:
         return configured
     if plugin is not None and isinstance(plugin.get("channel"), dict):
-        schema = plugin_settings.schema(plugin)
-        label = _single_line(schema.get("title")) if isinstance(schema, dict) else ""
-        label = label or _single_line(plugin["channel"].get("label"))
+        label = channel_label(plugin)
         if label:
             return f"{label}:{account}"
     return f"{channel}:{account}"

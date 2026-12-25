@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _shared import followings
+from _shared.followings import FOLLOWINGS_TTL_MS, FOLLOWINGS_RETRY_MS
 from _shared import common as c  # noqa: E402
 from _shared import platform_compat as fcntl
 from _shared import delivery  # noqa: E402
@@ -30,8 +32,6 @@ from channel.bili.auth import python_command  # noqa: E402
 
 PLUGIN = "bili"
 PDIR = Path(__file__).resolve().parent
-FOLLOWINGS_TTL_MS = 24 * 60 * 60 * 1000
-FOLLOWINGS_RETRY_MS = 60 * 60 * 1000
 FOLLOWINGS_PAGE_SIZE = 50
 FOLLOWINGS_MAX_PAGES = 200
 POLL_DEFAULT_TOTAL_TIMEOUT_S = 24.0
@@ -291,18 +291,6 @@ def _save_followings_cache(path: Path, value: dict[str, Any]) -> None:
         raise
 
 
-def _followings_fresh(cache: dict[str, Any], now: int) -> bool:
-    fetched = cache.get("fetchedAt")
-    return _is_int(fetched) and 0 < fetched <= now and now - fetched < FOLLOWINGS_TTL_MS
-
-
-def _followings_refresh_throttled(cache: dict[str, Any] | None, now: int) -> bool:
-    if cache is None:
-        return False
-    attempted = cache.get("attemptedAt")
-    return _is_int(attempted) and 0 < attempted <= now and now - attempted < FOLLOWINGS_RETRY_MS
-
-
 def _resume_refresh(cache: dict[str, Any], uid: str, now: int) -> dict[str, Any] | None:
     refresh = cache.get("refresh") if cache else None
     if not isinstance(refresh, dict) or str(refresh.get("uid") or "") != uid:
@@ -510,18 +498,18 @@ def _followings_ids(
         return set()
     cache = _load_followings_cache(path, account, uid)
     current = set(cache["ids"]) if cache else set()
-    if cache is not None and _followings_fresh(cache, now):
+    if followings.fresh(cache, now):
         return current
-    if _followings_refresh_throttled(cache, now):
+    if followings.refresh_throttled(cache, now):
         return current
     with _followings_lock(path) as acquired:
         if not acquired:
             return current
         cache = _load_followings_cache(path, account, uid)
         current = set(cache["ids"]) if cache else set()
-        if cache is not None and _followings_fresh(cache, now):
+        if followings.fresh(cache, now):
             return current
-        if _followings_refresh_throttled(cache, now):
+        if followings.refresh_throttled(cache, now):
             return current
         return _refresh_followings(
             path, account, config, credential, uid, cache, now, deadline=deadline,

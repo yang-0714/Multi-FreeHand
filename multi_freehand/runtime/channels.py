@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .account_titles import channel_label, single_line
 from . import config as cfg, plugin_settings, plugin_registry, plugins
 
 ACCOUNT_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
@@ -53,13 +54,6 @@ def _channel_plugin(home: Path, plugin_id: str) -> dict[str, Any]:
     return plugin
 
 
-def _single_line(value: Any) -> str:
-    text = value.strip() if isinstance(value, str) else ""
-    if not text or "\n" in text or "\r" in text:
-        return ""
-    return text
-
-
 def _next_account_id(accounts: dict[str, Any]) -> str:
     index = 1
     while f"account{index}" in accounts:
@@ -68,7 +62,7 @@ def _next_account_id(accounts: dict[str, Any]) -> str:
 
 
 def sync_chat_titles(home: Path, plugin_id: str, account: str, title: str) -> None:
-    title = _single_line(title)
+    title = single_line(title)
     if not title:
         return
     for record in cfg.list_agent_records(Path(home)):
@@ -81,18 +75,9 @@ def sync_chat_titles(home: Path, plugin_id: str, account: str, title: str) -> No
             cfg.write_agent_record(Path(home), {**record, "title": title})
 
 
-def _account_label(plugin: dict[str, Any]) -> str:
-    schema = plugin_settings.schema(plugin)
-    label = _single_line(schema.get("title")) if isinstance(schema, dict) else ""
-    if label:
-        return label
-    channel = _channel_manifest(plugin) or {}
-    return _single_line(channel.get("label"))
-
-
 def _title_from_verify(label: str, result: dict[str, Any]) -> str:
     for key in ("botName", "uname", "login", "username", "nickname", "name"):
-        name = _single_line(result.get(key))
+        name = single_line(result.get(key))
         if name:
             return f"{label}:{name}" if label else name
     return ""
@@ -105,7 +90,7 @@ def _set_account_title(
     account: str,
     title: str,
 ) -> None:
-    title = _single_line(title)
+    title = single_line(title)
     if not title:
         return
     config = plugin_settings.read(home, plugin)
@@ -366,7 +351,7 @@ def verify_channel_account(home: Path, plugin_id: str, account: str) -> dict[str
     if not isinstance(accounts, dict) or account not in accounts:
         raise ValueError(f"Unknown channel account: {plugin_id}:{account}")
     result = run_channel_cli(home, plugin_id, "verify", {"account": account})
-    title = _title_from_verify(_account_label(plugin), result)
+    title = _title_from_verify(channel_label(plugin), result)
     if title:
         _set_account_title(home, plugin, plugin_id, account, title)
     return result
@@ -402,10 +387,10 @@ def refresh_channel_account(home: Path, plugin_id: str, account: str) -> dict[st
     info = plugins.account_info(home, plugin_id, account)
     title = ""
     if isinstance(info, dict):
-        title = _single_line(info.get("title")) or _single_line(info.get("name"))
+        title = single_line(info.get("title")) or single_line(info.get("name"))
     if not title:
         result = run_channel_cli(home, plugin_id, "verify", {"account": account})
-        title = _title_from_verify(_account_label(plugin) or _single_line(channel.get("label")), result)
+        title = _title_from_verify(channel_label(plugin) or single_line(channel.get("label")), result)
     if not title:
         raise ValueError(f"Unable to read account profile: {plugin_id}:{account}")
     _set_account_title(home, plugin, plugin_id, account, title)

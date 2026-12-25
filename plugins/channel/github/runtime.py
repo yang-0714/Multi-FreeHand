@@ -17,8 +17,9 @@ REPO_PLUGINS = Path(__file__).resolve().parents[2]
 for _path in (str(REPO_PLUGINS), str(Path(__file__).resolve().parent)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
+from _shared import followings
+from _shared.followings import FOLLOWINGS_TTL_MS, FOLLOWINGS_RETRY_MS
 from _shared import common as c  # noqa: E402
-from _shared import platform_compat as fcntl
 from _shared import delivery  # noqa: E402
 import github_client as tc  # noqa: E402
 
@@ -213,8 +214,6 @@ def send_job(account: str, config: dict[str, Any], job: dict[str, Any]) -> dict[
 
 
 # ---- followings (bili-aligned delivery defaults) ----------------------------------------------------------------- #
-FOLLOWINGS_TTL_MS = 24 * 60 * 60 * 1000
-FOLLOWINGS_RETRY_MS = 60 * 60 * 1000
 FOLLOWINGS_MAX_PAGES = tc.FOLLOWING_MAX_PAGES
 
 
@@ -274,34 +273,6 @@ def _load_followings_cache(path: Path, account: str, login: str) -> dict[str, An
         "fetchedAt": fetched,
         "attemptedAt": attempted,
     }
-
-
-def _followings_fresh(cache: dict[str, Any], now: int) -> bool:
-    fetched = cache.get("fetchedAt")
-    return _is_int(fetched) and 0 < fetched <= now and now - fetched < FOLLOWINGS_TTL_MS
-
-
-def _followings_refresh_throttled(cache: dict[str, Any] | None, now: int) -> bool:
-    if cache is None:
-        return False
-    attempted = cache.get("attemptedAt")
-    return _is_int(attempted) and 0 < attempted <= now and now - attempted < FOLLOWINGS_RETRY_MS
-
-
-@contextmanager
-def _followings_lock(path: Path) -> Iterator[bool]:
-    lock_path = path.with_name(".followings.lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as handle:
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _fetch_followings_page(client: tc.GithubClient, page: int) -> tuple[list[str], bool]:
@@ -386,18 +357,18 @@ def _followed_logins(
     current_time = c.now_ms() if now is None else now
     cache = _load_followings_cache(path, account, login)
     current = _login_set(cache["logins"]) if cache else set()
-    if cache is not None and _followings_fresh(cache, current_time):
+    if followings.fresh(cache, current_time):
         return current
-    if _followings_refresh_throttled(cache, current_time):
+    if followings.refresh_throttled(cache, current_time):
         return current
-    with _followings_lock(path) as acquired:
+    with followings.refresh_lock(path) as acquired:
         if not acquired:
             return current
         cache = _load_followings_cache(path, account, login)
         current = _login_set(cache["logins"]) if cache else set()
-        if cache is not None and _followings_fresh(cache, current_time):
+        if followings.fresh(cache, current_time):
             return current
-        if _followings_refresh_throttled(cache, current_time):
+        if followings.refresh_throttled(cache, current_time):
             return current
         return _refresh_followings(path, account, client, login, cache, current_time)
 

@@ -13,7 +13,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _shared import common as c  # noqa: E402
-from _shared import platform_compat as fcntl
+from _shared import recent_sends
 from _shared import delivery
 from _shared.ws import WebSocket  # noqa: E402
 
@@ -37,75 +37,19 @@ OPS = {
 RUNTIME_OPS = {key: value for key, value in OPS.items() if key in {"receive", "listen", "verify"}}
 SEED = c.channel_seed()
 ALLOWED_EVENTS = ["C2C_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE"]
-RECENT_SEND_MS = 24 * 60 * 60 * 1000
+RECENT_SEND_MS = recent_sends.RECENT_SEND_MS
 REMIND_SEND_MS = 60 * 60 * 1000
-
-
-def _recent_sends_path(account: str) -> Path | None:
-    folder = delivery.chat_folder(PLUGIN, account, state=True)
-    return None if folder is None else folder / "recent-sends.json"
-
-
-def _recent_sends_read(path: Path) -> dict[str, int]:
-    value = c.read_json(path, {})
-    sent = value.get("sent") if isinstance(value, dict) else None
-    if not isinstance(sent, dict):
-        return {}
-    return {
-        key: at
-        for key, at in sent.items()
-        if isinstance(key, str) and isinstance(at, int) and not isinstance(at, bool)
-    }
-
-
-def _sent_within(account: str, sender: Any, window_ms: int) -> bool:
-    if not isinstance(sender, str) or not sender:
-        return False
-    path = _recent_sends_path(account)
-    if path is None:
-        return False
-    at = _recent_sends_read(path).get(sender)
-    if at is None:
-        return False
-    elapsed = c.now_ms() - at
-    return 0 <= elapsed <= window_ms
-
-
-def _record_outbound(account: str, peer: str, state: dict[str, Any]) -> None:
-    path = _recent_sends_path(account)
-    if path is None:
-        return
-    conversations = state.get("conversations") if isinstance(state, dict) else None
-    conversation = conversations.get(f"{account}:{peer}") if isinstance(conversations, dict) else None
-    sender = conversation.get("sender") if isinstance(conversation, dict) else None
-    if not isinstance(sender, str) or not sender:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.with_name(".recent-sends.lock")
-    now = c.now_ms()
-    with lock_path.open("a+") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            sent = {
-                key: at
-                for key, at in _recent_sends_read(path).items()
-                if 0 <= now - at <= RECENT_SEND_MS
-            }
-            sent[sender] = now
-            c.write_json(path, {"sent": sent})
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _default_delivery(account: str, meta: dict[str, Any]) -> str:
     if meta["delivery"] == "steer":
         return "steer"
     sender = meta.get("sender")
-    if _sent_within(account, sender, REMIND_SEND_MS):
+    if recent_sends.sent_within(PLUGIN, account, sender, REMIND_SEND_MS):
         return "remind"
     if meta["scope"] == "user":
         return "queue"
-    if _sent_within(account, sender, RECENT_SEND_MS):
+    if recent_sends.sent_within(PLUGIN, account, sender, RECENT_SEND_MS):
         return "queue"
     return "none"
 
@@ -279,7 +223,7 @@ def _send(
     # the part receipts already stored in the outbox.
     aggregate["scope"] = value.get("scope") or "user"
     if c.receipt_status(aggregate)[0] == "ok":
-        _record_outbound(account, str(value["target"]), state)
+        recent_sends.record(recent_sends.path_for(PLUGIN, account), account, str(value["target"]), state)
     return aggregate
 
 
@@ -444,7 +388,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
             turn=ctx.turn,
         )
         if c.receipt_status(receipt)[0] == "ok":
-            _record_outbound(account, c.channel_target(args), state)
+            recent_sends.record(recent_sends.path_for(PLUGIN, account), account, c.channel_target(args), state)
         return receipt
     raise ValueError(f"Unknown qq operation: {op}")
 

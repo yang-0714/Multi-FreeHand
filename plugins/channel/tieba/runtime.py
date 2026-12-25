@@ -17,8 +17,10 @@ REPO_PLUGINS = Path(__file__).resolve().parents[2]
 for _path in (str(REPO_PLUGINS), str(Path(__file__).resolve().parent)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
+from _shared import followings
+from _shared.followings import FOLLOWINGS_TTL_MS, FOLLOWINGS_RETRY_MS
 from _shared import common as c  # noqa: E402
-from _shared import platform_compat as fcntl
+from _shared import recent_sends
 from _shared import delivery  # noqa: E402
 import tieba_client as tc  # noqa: E402
 import tieba_im as tim  # noqa: E402
@@ -26,7 +28,6 @@ import tieba_im as tim  # noqa: E402
 PLUGIN = "tieba"
 PDIR = Path(__file__).resolve().parent
 SEED = c.channel_seed()
-RECENT_SEND_MS = 24 * 60 * 60 * 1000
 DIGITS_RE = re.compile(r"\d+")
 OPS = {
     "whoami": "Check Tieba login state and return the signed-in uid, nickname, and display name.",
@@ -59,50 +60,6 @@ def _state_transaction() -> Iterator[dict[str, Any]]:
             state = c.channel_seed()
         yield state
         c.write_json(c.state_path(PDIR), state)
-
-
-# ---- recent outbound recipients ---------------------------------------------------------------------------------- #
-def _recent_sends_path(account: str) -> Path | None:
-    folder = delivery.chat_folder(PLUGIN, account, state=True)
-    return None if folder is None else folder / "recent-sends.json"
-
-
-def _recent_sends_read(path: Path) -> dict[str, int]:
-    value = c.read_json(path, {})
-    sent = value.get("sent") if isinstance(value, dict) else None
-    if not isinstance(sent, dict):
-        return {}
-    return {
-        key: at
-        for key, at in sent.items()
-        if isinstance(key, str) and isinstance(at, int) and not isinstance(at, bool)
-    }
-
-
-def _record_outbound(account: str, peer: str, state: dict[str, Any]) -> None:
-    path = _recent_sends_path(account)
-    if path is None:
-        return
-    conversations = state.get("conversations") if isinstance(state, dict) else None
-    conversation = conversations.get(f"{account}:{peer}") if isinstance(conversations, dict) else None
-    sender = conversation.get("sender") if isinstance(conversation, dict) else None
-    if not isinstance(sender, str) or not sender:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.with_name(".recent-sends.lock")
-    now = c.now_ms()
-    with lock_path.open("a+") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            sent = {
-                key: at
-                for key, at in _recent_sends_read(path).items()
-                if 0 <= now - at <= RECENT_SEND_MS
-            }
-            sent[sender] = now
-            c.write_json(path, {"sent": sent})
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 # ---- send -------------------------------------------------------------------------------------------------------- #
@@ -309,7 +266,7 @@ def _send(
     receipt = c.send_receipt(PLUGIN, account, value, state, send_call, turn=turn)
     if c.receipt_status(receipt)[0] == "ok":
         peer = parts[0] if kind == "dm" else target
-        _record_outbound(account, peer, state)
+        recent_sends.record(recent_sends.path_for(PLUGIN, account), account, peer, state)
     return receipt
 
 
@@ -336,8 +293,6 @@ def send_job(account: str, config: dict[str, Any], job: dict[str, Any]) -> dict[
 
 
 # ---- inbound @ mention polling ----------------------------------------------------------------------------------- #
-FOLLOWINGS_TTL_MS = 24 * 60 * 60 * 1000
-FOLLOWINGS_RETRY_MS = 60 * 60 * 1000
 FOLLOWINGS_MAX_PAGES = 5
 
 
@@ -402,34 +357,6 @@ def _load_followings_cache(path: Path, account: str, uid: str) -> dict[str, Any]
         "fetchedAt": fetched,
         "attemptedAt": attempted,
     }
-
-
-def _followings_fresh(cache: dict[str, Any], now: int) -> bool:
-    fetched = cache.get("fetchedAt")
-    return _is_int(fetched) and 0 < fetched <= now and now - fetched < FOLLOWINGS_TTL_MS
-
-
-def _followings_refresh_throttled(cache: dict[str, Any] | None, now: int) -> bool:
-    if cache is None:
-        return False
-    attempted = cache.get("attemptedAt")
-    return _is_int(attempted) and 0 < attempted <= now and now - attempted < FOLLOWINGS_RETRY_MS
-
-
-@contextmanager
-def _followings_lock(path: Path) -> Iterator[bool]:
-    lock_path = path.with_name(".followings.lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as handle:
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _forum_sets(forums: list[dict[str, str]]) -> dict[str, set[str]]:
@@ -515,18 +442,18 @@ def _followed_forums(
     current_time = c.now_ms() if now is None else now
     cache = _load_followings_cache(path, account, uid)
     current = _forum_sets(cache["forums"]) if cache else empty
-    if cache is not None and _followings_fresh(cache, current_time):
+    if followings.fresh(cache, current_time):
         return current
-    if _followings_refresh_throttled(cache, current_time):
+    if followings.refresh_throttled(cache, current_time):
         return current
-    with _followings_lock(path) as acquired:
+    with followings.refresh_lock(path) as acquired:
         if not acquired:
             return current
         cache = _load_followings_cache(path, account, uid)
         current = _forum_sets(cache["forums"]) if cache else empty
-        if cache is not None and _followings_fresh(cache, current_time):
+        if followings.fresh(cache, current_time):
             return current
-        if _followings_refresh_throttled(cache, current_time):
+        if followings.refresh_throttled(cache, current_time):
             return current
         return _refresh_followings(path, account, client, uid, cache, current_time)
 
