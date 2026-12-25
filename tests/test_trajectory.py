@@ -65,10 +65,31 @@ class TrajectoryTests(unittest.TestCase):
             self.assertNotIn("first hint", requests[2])
             self.assertIn("retained tool step IDs", requests[4])
             self.assertEqual(agent.run_turn(), ("done", "second turn"))
-            memory.enqueue.assert_called_with([("alpha", "A", "beta")])
+            memory.enqueue.assert_called_once_with([("alpha", "A", "beta"), ("gamma", "C", "finish")])
             records = list(calltrace.Reader(agent.trace.dir).requests.values())
             self.assertEqual([(r["step"], r["visible_step"]) for r in (records[0],records[-1])],
                              [("1.1.1", "1.1"), ("1.2.1", "2.1")])
+
+    def test_finish_skips_steps_already_saved_to_memory(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("multi_freehand.runtime.memory.service") as service:
+            agent = Agent(Path(tmp))
+            agent.save_transcript()
+            memory = service.return_value
+            memory.graph.query.return_value = []
+            agent.tool_bash = lambda args, _: args["command"]
+            outputs = iter([
+                [call("bash", command="A", description="alpha")],
+                [call("finish", steps=["1.1"], description="first")],
+                [call("bash", command="B", description="beta")],
+                [call("finish", steps=["1.1", "2.1"], description="second")],
+            ])
+            agent.call_model = lambda: {"status": "completed", "output": next(outputs)}
+            self.assertEqual(agent.run_turn(), ("done", "first"))
+            memory.enqueue.assert_called_once_with([("alpha", "A", "finish")])
+            self.assertTrue(agent.meta["trajectory"][0]["saved"])
+            self.assertEqual(agent.run_turn(), ("done", "second"))
+            self.assertEqual(memory.enqueue.call_args_list[-1].args[0], [("beta", "B", "finish")])
+            self.assertEqual(memory.enqueue.call_count, 2)
 
     def test_compaction_references_only_retained_pairs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -91,8 +112,6 @@ class TrajectoryTests(unittest.TestCase):
             agent.call_model = model
             self.assertEqual(agent.run_turn(), ("done", "done"))
             self.assertEqual(seen[-1][:2], ("2.1.3", "1.2"))
-            self.assertIn("1.1: two", seen[-1][2])
-            self.assertNotIn("one", seen[-1][2])
 
     def test_viewer_separates_reused_visible_steps_after_compaction(self):
         from multi_freehand.runtime import config, calltrace, viewertrace

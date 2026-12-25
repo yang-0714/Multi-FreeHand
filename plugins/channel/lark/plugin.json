@@ -13,11 +13,6 @@
     "python3",
     "runtime.py"
   ],
-  "system": [
-    "python3",
-    "runtime.py",
-    "system"
-  ],
   "account": [
     "python3",
     "runtime.py",

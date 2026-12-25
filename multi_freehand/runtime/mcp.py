@@ -517,11 +517,3 @@ def result_text(result: dict[str, Any], save_dir: Path | None = None) -> str:
     if not out and result.get("structuredContent") is not None:
         out.append(json.dumps(result["structuredContent"], ensure_ascii=False, indent=1))
     return "\n".join(out)
-
-
-def note(names: list[str], command: str) -> str:
-    """What an agent's system prompt says about the servers: their names, and how bash reaches them."""
-    return ("<mcp_servers>\nMCP servers configured in this Multi-FreeHand instance, reached from bash: "
-            f"`{command} tools <server>` lists a server's tools, `{command} tools <server> <tool>` shows one with its "
-            f"input schema, and `{command} call <server> <tool> '<JSON arguments>'` calls it.\n"
-            + "\n".join(f"- {n}" for n in names) + "\n</mcp_servers>")

@@ -128,15 +128,21 @@ Router 维护 mailbox、延时投递、发送事务超时、`expect` 等待、�
 
 每个 turn 开始时，框架会重建动态的 turn prefix，并加入本次投递的消息、`attachment` 和 `expect`。这些临时块在 turn 结束时折叠；harness note（例如压缩提示、前缀文件过长提示、Task 过多整理提醒、`expect` 提醒和状态行）也按临时内容处理。
 
-前缀长度检查覆盖本轮实际载入的每个文件，包括自己的 `current.md` 和 Chat 载入的共享 Markdown。单文件去除首尾空白后超过 2,048 字符，每个模型 step 前通过 harness note 列出超长文件的路径与字符数，提醒精简；不截断正文。长度来自本轮加载快照，中途修改在下一轮重新检查；未载入的文件不检查，Task 只检查自己的 `current.md`。
+本轮载入的笔记去除首尾空白后超过 2,048 字符时，turn 前缀末尾列出路径和字符数，不截断正文。同一轮不重复追加，中途修改在下一轮重新检查。
 
-Chat 前缀顺序为：角色与当前渠道插件说明、Other Chats、共享 `agents/shared/current.md`、自己的 `current.md`。Task 前缀只保留 Task 角色和自己的 `current.md`。两者共用的系统提示词包含固定工作区说明和 MCP 服务说明（如有）。MCP 配置变更会更新系统提示词中的对应说明，不进入每轮前缀。共享文件为空或缺失时跳过；每轮读取不生成或重写文件。
+操作流程放在按需读取的 skill；工具的参数、适用条件和返回值放在工具定义。Chat 和 Task 共享系统提示词中的工作区约定和角色职责。配置了 MCP 时，系统提示词只列服务名和共享 skill 路径。
+
+Chat 的 turn 前缀标明自身身份、渠道地址、渠道 skill 路径和其他 Chat，并载入共享及个人笔记。Task 前缀标明身份并载入个人笔记。内置渠道不在前缀展开操作手册。运行时 note 用于当前状态、实际召回的路径或需纠正的请求；持续超过同一上下文阈值时，同一轮内不逐步追加相同告警。
 
 共享笔记放在 `agents/shared/current.md`，技能和脚本分别放在 `agents/shared/skills/` 与 `agents/shared/scripts/`。
 
 只有单独调用 `finish(steps, description)` 且满足所有 expect 才正常收尾。模型从当前上下文的两段步号中选择要记住的工具步骤；`[]` 表示不写入。runtime 异步保存各步的真实动作描述、工具结果与真实后继，数据库位于 `states/memory/graph.sqlite3`。压缩后可见步骤重新编号，trace 保留原始的「压缩轮次.turn.step」。
 
-每次模型调用前，记忆图按上一步的动作和工具结果检索：HNSW 召回输入邻域，按对应输出聚簇，首跳按工具结果与边向量的相似度打分，后续按转移频率展开。默认返回最多三条、每条最多三跳的候选路径，只在当次调用中显示。30 天没有参与查询的向量过期。`plugins/tool/bekko` 提供中英文 CPU 编码，可通过 `MFH_BEKKO_DIR` 指定含 tokenizer.json 和 onnx/model.onnx 的本地目录，否则从 Hugging Face 获取模型。
+行为记忆回答“遇到这个结果，下一步怎么做”。Agent 可从 bash 主动学习：`multi-freehand memory add '动作' '观察结果' '下一步'` 同步写入自构三元组，无需引用自己的步骤；`multi-freehand memory query '动作' '观察结果'` 查询同一实例的经验。实例初始化时会把用法复制到 `agents/shared/skills/memory/SKILL.md`，供 Chat 和 Task 共用。
+
+内容记忆由 Agent 显式写入：`multi-freehand memory store '用户希望周报按项目分组'` 保存原文及向量；`multi-freehand memory search '周报怎么组织？'` 按相似度返回已保存的原文。同一实例的 Chat 和 Task 共用 `states/memory/content.sqlite3`。笔记和技能文件不参与检索；内容不受行为记忆开关和 TTL 限制。
+
+每次模型调用前，行为记忆图按上一步的动作和工具结果检索：HNSW 召回输入邻域，按对应输出聚簇，首跳按工具结果与边向量的相似度打分，后续按转移频率展开。默认返回最多三条、每条最多三跳的候选路径，只在当次调用中显示。30 天没有参与查询的向量过期。`plugins/tool/bekko` 提供中英文 CPU 编码，可通过 `MFH_BEKKO_DIR` 指定含 tokenizer.json 和 onnx/model.onnx 的本地目录，否则从 Hugging Face 获取模型。
 
 上下文压缩默认关闭。开启后按 `threshold_tokens` 或 `context_window - reserve_tokens` 触发摘要，保留最近约 `keep_recent_tokens`；即使关闭主动压缩，临近窗口也会兜底压缩，真实溢出时会强制压缩并重试。压缩前会移除当前 turn 的临时块，压缩后按原顺序恢复 turn prefix、仍有效的 `attachment` 和尚未满足的 `expect`，放在当前 turn 保留内容之前。
 
@@ -157,7 +163,7 @@ runtime 启动时会对所有已启用插件执行与手动启用相同的依赖
 | --- | --- |
 | 内置渠道 | Local 随 runtime 启用，供工作台和桌宠共用 |
 | 外部渠道 | [飞书](plugins/channel/lark/README.md)、[QQ](plugins/channel/qq/README.md)、[B 站](plugins/channel/bili/README.md)、[百度贴吧](plugins/channel/tieba/README.md)、[GitHub](plugins/channel/github/README.md)、[番茄小说](plugins/channel/fanqie/README.md) |
-| 共享状态 | 共享笔记、技能和脚本位于 `agents/shared/`；轨迹记忆由 runtime 管理。 |
+| 共享状态 | 共享笔记、技能和脚本位于 `agents/shared/`；行为记忆由 runtime 管理。 |
 | 运行后端 | [ABox 连接与部署](plugins/backend/abox/README.md) |
 
 MCP Server 配置在 `<home>/config.json` 的 `mcp_servers` 中；它们不增加模型工具，而是通过 `multi-freehand mcp` 从 `bash` 调用：
@@ -209,11 +215,11 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 
 - 模型按 `model_routing.agents.<id>`、`model_routing.roles.<chat|task>` 的顺序选择；未配置角色默认和 Agent 覆盖的 Agent 无法调用模型；`agent_settings.<id>.reasoning_effort` 设置推理强度。
 - `compaction` 默认关闭；支持 `enabled`、`threshold_tokens`、`reserve_tokens`、`keep_recent_tokens` 和 `model_overrides`。
-- `memory.enabled` 和检索参数均可在 Web 设置的「轨迹记忆」中修改。
+- `memory.enabled` 和检索参数均可在 Web 设置的「行为记忆」中修改。
 - `context_warning_percent` 默认 `50`，设为 `0` 关闭上下文占用提醒。
 - `task_archive_grace_hours` 默认 `24`（1 天），同时控制 Task 清理提醒的结束时间阈值和 `merge` 延迟归档的宽限时间；设为 `0` 时结束即可归档。
 - `budget` 控制高余额定期唤醒：只有目标 Chat 空闲且余额高于 `thresholdYuan` 时才发送唤醒消息；`enabled` 为布尔值，其余金额和秒数为数字。
-- wake 附件仅含预算和该 Agent 的自定义提示词，不自动读取或附带插件 events；Chat 每轮读取 `agents/shared/current.md`，轨迹由 finish 选择写入。
+- wake 附件仅含预算和该 Agent 的自定义提示词，不自动读取或附带插件 events；Chat 每轮读取 `agents/shared/current.md`。
 - `retention` 控制自动清理：`trace_days` 保留模型调用 trace 和 `events.jsonl`（默认 14 天），`archive_days` 保留 `merged/` 归档（默认 14 天），`outputs_days` 保留工具完整输出（默认 7 天）；`max_home_gb` 是整个 home 目录的大小硬上限（默认 10GB），超过时依次清理最旧的合并归档、工具输出和调用轨迹。启动时和运行中每小时检查一次，Viewer 的 Runtime 设置可直接修改。
 - Viewer 的 Agent 设置可调整 `model`、`reasoningEffort`、`wakeEnabled` 和 `wakePrompt`。
 - 模型凭证可用 `api_key_env` 指向环境变量，或在 Web 工作台保存到 `<home>/runtime/credentials.json`（权限 `0600`）。

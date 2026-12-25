@@ -336,23 +336,22 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
     def test_help_is_self_contained(self) -> None:
         help_text = (REPO / "plugins/channel/tieba/skills/tieba/SKILL.md").read_text(encoding="utf-8")
         for needle in (
-            "Each script takes one JSON object argument",
+            "脚本接收一个 JSON 对象",
             "thread:<tid>",
             "floor:<tid>:<pid>",
             "floor:<tid>:<pid>:<subPid>",
             "mention:<tid>:<pid>",
-            '"sent": true|false|"unknown"',
+            'sent="unknown"',
             "requestGapMs",
             "breakerMinutes",
             "poll.replayUnread",
             "states/plugins/tieba/accounts/<account>.json",
             "states/plugins/tieba/cooldown.json",
             "states/<chat-id>/recent-sends.json",
-            "states/<chat-id>/messages.jsonl",
+            "agents/shared/skills/channel-delivery/SKILL.md",
             "states/<chat-id>/followings.json",
-            "followed by this account -> remind; everyone else -> queue",
-            "refreshed at most once per",
-            "24 hours",
+            "吧已关注 → `remind`，其他 @ → `queue`",
+            "最多每天刷新一次",
             "login-start",
             "login-poll",
             "verify",
@@ -363,8 +362,8 @@ class TiebaVerifyAndSendTests(TiebaHomeCase):
             "imURL",
             "openssl",
             "ws://im.tieba.baidu.com:8000",
-            "Private messages without a rule -> queue",
-            "normalized private-message map",
+            '私信（`scope="dm"`）默认 `queue`',
+            "私信的 raw 为规范化消息",
         ):
             self.assertIn(needle, help_text)
         self.assertEqual(plugins.run_cli(self.home, "tieba", ["system"]).strip(), "")

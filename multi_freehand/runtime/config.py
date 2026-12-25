@@ -231,6 +231,10 @@ def ensure_layout(home: Path) -> None:
     for name in ("agents", "states", "runtime", "bin"):
         (home / name).mkdir(parents=True, exist_ok=True)
     shared_skill_dir(home).mkdir(parents=True, exist_ok=True)
+    for template in Path(__file__).with_name("shared_skills").glob("*/SKILL.md"):
+        guide = shared_skill_dir(home) / template.parent.name / template.name
+        if not guide.exists():
+            write_text(guide, template.read_text(encoding="utf-8"))
     shared_script_dir(home).mkdir(parents=True, exist_ok=True)
     current = shared_current_path(home)
     if not current.exists():

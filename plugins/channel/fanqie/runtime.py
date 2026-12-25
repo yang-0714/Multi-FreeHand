@@ -66,19 +66,6 @@ CAPABILITIES = {
     ],
 }
 
-SYSTEM_PROMPT = (
-    "使用 `multi-freehand plugin fanqie <operation> '<JSON>'` 调用番茄小说插件，"
-    "例如 `multi-freehand plugin fanqie search '{\"key\":\"书名\"}'`；"
-    "运行 `multi-freehand plugin fanqie --help` 查看全部操作。"
-    "公开搜索/详情/目录/章节/书评无需登录；个人书架、阅读进度和收藏划线需要用户先扫码："
-    "可在 Web 的 Plugins → fanqie 账号弹窗扫码登录，或使用 `login-start` 返回二维码 "
-    "`qrcode_path`/`qrcode`，用户扫码后约每 3 秒调用一次 `login-poll`（传 `key` 或 `login_id`）"
-    "直到 `status` 为 `done`。"
-    "本地书架、笔记、阅读统计、备份和追更使用 `local-reading`（参数带 `action`）。"
-    "账号凭据保存在 `states/plugins/fanqie/accounts/`。"
-)
-
-
 def _website_client() -> WebsiteClient:
     return WebsiteClient()
 
@@ -273,7 +260,7 @@ def send_job(account: str, config: dict[str, Any], job: dict[str, Any]) -> dict[
 
 
 def system(state: dict[str, Any], data: dict[str, Any], _ctx: c.Ctx) -> str:
-    return SYSTEM_PROMPT
+    return ""
 
 
 def run_agent_operation(op: str) -> int:
@@ -297,7 +284,7 @@ def main() -> int:
     if argv[:1] == ["_account"]:
         return c.run_account_hook(PLUGIN, PDIR, account_profile)
     if argv and argv[0] in ("--help", "-h", "help"):
-        print(c.help_text(PLUGIN, OPS, extra=SYSTEM_PROMPT))
+        print(c.help_text(PLUGIN, OPS))
         return 0
     return c.run_domain(PLUGIN, PDIR, SEED, OPS, execute, system_fn=system)
 

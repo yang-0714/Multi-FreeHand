@@ -243,7 +243,7 @@ def _text(parts: Any) -> str:
     return "".join(p.get("text", "") for p in parts or [] if isinstance(p, dict) and p.get("type") in ("text", "output_text"))
 
 
-IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
+IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data."
 
 # GPT-5.6 / GPT-6 match the prompt cache only at explicit breakpoints; 5.4 / 5.5 reject these fields with 400.
 CACHE_BREAKPOINT_MODEL = re.compile(r"gpt-(?:5\.6|6)", re.I)
@@ -2071,4 +2071,3 @@ def api_key(env_name: str | None) -> str | None:
         return _auth.Store().api_keys().get(env_name)
     except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
         return None
-

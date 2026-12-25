@@ -1,4 +1,4 @@
-"""Local trajectory memory. Its write boundary is a batch of text triples."""
+"""Local behavior memory. Its write boundary is a batch of text triples."""
 from __future__ import annotations
 
 import logging
@@ -40,7 +40,7 @@ class Memory:
         from multi_freehand.runtime.memory_graph import Graph
 
         self.graph = Graph(home / "states" / "memory", lambda texts: plugin_encoder(home)(texts))
-        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trajectory-memory")
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="behavior-memory")
         self._schedule_lock = threading.Lock()
         self._draining = True
         self.pool.submit(self._drain)
@@ -67,7 +67,7 @@ class Memory:
         except Exception:
             with self._schedule_lock:
                 self._draining = False
-            logging.getLogger(__name__).exception("trajectory memory write failed; request remains queued")
+            logging.getLogger(__name__).exception("behavior memory write failed; request remains queued")
 
 
 @lru_cache(maxsize=8)

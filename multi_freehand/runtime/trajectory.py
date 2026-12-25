@@ -16,6 +16,7 @@ class Step(TypedDict):
 
 class RecordedStep(Step, total=False):
     next: list[str]
+    saved: bool
 
 
 def visible_steps(meta: dict, items: list[dict]) -> dict[str, RecordedStep]:
@@ -72,16 +73,20 @@ class TurnTrajectory:
             self.last = {"turn": self.turn, "visible": visible, "calls": results}
             self.meta.setdefault("trajectory", []).append(self.last)
 
-    def finish(self, refs: object, view: dict[str, RecordedStep]) -> list[Triple]:
+    def finish(self, refs: object, view: dict[str, RecordedStep]) -> tuple[list[Triple], list[RecordedStep]]:
         if not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in view for ref in refs):
             raise ValueError("finish.steps must list retained tool step IDs, or []")
         triples = []
+        rows = []
         for ref in dict.fromkeys(refs):
             row = view[ref]
+            if row.get("saved"):
+                continue
             outputs = ["finish"] if row is self.last else row.get("next", [])
             if not outputs:
                 raise ValueError(f"step {ref} has no unambiguous successor")
             triples.extend((action, result, output) for _, action, result in row["calls"] for output in outputs)
+            rows.append(row)
         if self.last is not None:
             self.last["next"] = ["finish"]
-        return triples
+        return triples, rows

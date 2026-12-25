@@ -905,13 +905,7 @@ def execute(op: str, args: dict[str, Any], state: dict[str, Any], ctx: c.Ctx) ->
 
 
 def system(_state: dict[str, Any], _data: dict[str, Any], _ctx: c.Ctx) -> str:
-    return (
-        "Use the Boss scripts in your scripts folder for inbox/thread/send/sync and verification; "
-        "inbox targets are dm:<bossId>:<jobId>, never names or indices; send supports text, idempotencyKey, "
-        "confirmSensitive; unknown receipts must be checked before resume. Sensitive topics require human handoff; "
-        "use verification-shot/verification-click for in-browser verification. preview/import remain "
-        "reference-only snapshots. Read your skills/boss-risk-control/SKILL.md before replying or handling verification."
-    )
+    return ""
 
 
 def run_agent_operation(op: str) -> int:

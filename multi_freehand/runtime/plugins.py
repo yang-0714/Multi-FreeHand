@@ -348,26 +348,6 @@ def _plugin_output(
     return proc.stdout.strip()
 
 
-def _channel_binding_text(channel: str, account: str) -> str:
-    address = f"channel:{channel}:{account}"
-    return (
-        f"You are Chat bound to channel `{channel}`, account `{account}` (channel address `{address}`). "
-        "For ordinary messages, prefer sending them to the channel through the `message` tool, "
-        "which uses `send` to deliver the contents of `message`. "
-        "To reply to an inbound channel message, set the `message` tool's `target` to that message's `source` "
-        "address (including its `:<peer>` suffix); the bare channel address has no peer and cannot route a reply."
-    )
-
-
-def _plugin_entry(plugin: dict[str, Any], body: str) -> str:
-    description = str(plugin.get("description") or "").strip()
-    lines = [f"### {plugin['id']}"]
-    if description:
-        lines.append(description)
-    text = "\n".join(lines)
-    return f"{text}\n{body}" if body else text
-
-
 def install_chat_assets(home: Path, record: dict[str, Any]) -> None:
     """Copy preset channel plugin scripts and skills into a new Chat without overwriting."""
     if record.get("kind") != "chat":
@@ -437,16 +417,16 @@ def channel_binding_prompt(home: Path, record: dict[str, Any]) -> str:
             f"No channel plugin is registered for `{channel}`. "
             "Run `multi-freehand plugins` to see registered plugins."
         )
-    parts.append(_channel_binding_text(channel, account))
+    parts.append(f"Channel address: `channel:{channel}:{account}`")
     if channel == "local":
-        parts.append("Local is built into the runtime. Send replies with the `message` tool "
-                     "using a message map with `text` and the inbound `conversation_id` when present.")
+        parts.append("Local messaging: agents/shared/skills/channel-delivery/SKILL.md")
     if plugin is not None:
-        parts.append(_plugin_entry(plugin, _plugin_system_body(home, plugin, record)))
-        plugin_path = Path(str(plugin.get("path") or ""))
-        if any((plugin_path / name).is_dir() for name in ("scripts", "skills")):
-            parts.append(
-                "Channel preset scripts and skills are copied into your `scripts/` and `skills/` directories; "
-                "you may edit your copies freely."
-            )
+        skills = sorted((Path(plugin["path"]) / "skills").glob("*/SKILL.md"))
+        if skills:
+            parts.append("Channel skills: " + ", ".join(f"skills/{p.parent.name}/SKILL.md" for p in skills))
+        elif plugin.get("description"):
+            parts.append(plugin["description"])
+        body = _plugin_system_body(home, plugin, record)
+        if body:
+            parts.append(body)
     return "## Your channel\n\n" + "\n\n".join(parts)

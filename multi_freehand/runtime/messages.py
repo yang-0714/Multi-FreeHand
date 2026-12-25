@@ -164,8 +164,6 @@ def message_matches_expect(expect: Any, message: Any) -> bool:
 def render_expect_text(source: str, expect: dict[str, Any]) -> str:
     return (
         f"[expect from {source} - reply to this source with the message tool before ending this turn]\n"
-        "The reply message map must contain every expect field with a non-empty value. "
-        "String expectation values describe the expected content; other values must match exactly.\n"
         + json.dumps(expect, ensure_ascii=False, indent=2)
     )
 
@@ -209,7 +207,7 @@ def expect_reminder(pending: list[dict[str, Any]]) -> str:
         if description:
             detail += f" ({description})"
         if fields:
-            detail += ": missing fields: " + ", ".join(fields)
+            detail += ": required reply fields: " + ", ".join(fields)
         else:
             detail += ": reply via message tool"
         lines.append(detail)

@@ -703,11 +703,11 @@ class MultiFreehandTests(unittest.TestCase):
         self.router.receive_external("local", "alice", message={"text": "second"})
         self.wait(alice["id"])
         self.assertEqual(len(seen), 2)
-        self.assertNotIn("Please tidy", seen[0])
-        self.assertIn("[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)", seen[1])
+        self.assertNotIn("exceed 2,048 characters", seen[0])
+        self.assertIn("[harness] turn prefix", seen[1])
         self.assertIn("exceed 2,048 characters", seen[1])
         self.assertIn(f"`{cfg.agent_file(self.home, alice['id'])}`: 2049 characters", seen[1])
-        self.assertIn("remove stale or duplicated content", seen[1])
+        self.assertEqual(seen[1].count("exceed 2,048 characters"), 1)
 
     def test_prefix_length_notes_use_loaded_snapshot_and_reset_next_turn(self) -> None:
         alice = self.create_chat("local", "alice")
@@ -731,6 +731,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait(alice["id"])
         self.assertEqual(len(seen), 2)
         for text in seen:
+            self.assertEqual(text.count("exceed 2,048 characters"), 1)
             for index, path in enumerate(paths):
                 self.assertIn(f"`{path}`: {2049 + index} characters", text)
         # The notes fold away along with the prefix instead of persisting.
@@ -840,9 +841,9 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait(alice["id"])
 
         self.assertEqual(len(captured), 2)
-        self.assertNotIn("New unread message", captured[0])
-        self.assertIn("[harness] New unread message(s) are waiting", captured[1])
-        self.assertIn("fork it to a Task agent", captured[1])
+        self.assertNotIn("Unread messages are queued", captured[0])
+        self.assertIn("[harness] Unread messages are queued", captured[1])
+        self.assertNotIn("you may delegate", captured[1])
         self.assertNotIn("min elapsed", captured[1])
 
     def test_channel_receive_marks_delivery_for_pending_hint(self) -> None:
@@ -868,8 +869,8 @@ class MultiFreehandTests(unittest.TestCase):
         self.wait(alice["id"])
 
         self.assertEqual(len(captured), 1)
-        self.assertIn("New unread message(s) are waiting", captured[0])
-        self.assertIn("fork it to a Task agent", captured[0])
+        self.assertIn("Unread messages are queued", captured[0])
+        self.assertNotIn("you may delegate", captured[0])
 
     # ---- Chat binding ---------------------------------------------------------------------------------------------- #
     def test_empty_home_workbench_and_pet_share_delayed_local_replies(self) -> None:
@@ -1131,22 +1132,21 @@ class MultiFreehandTests(unittest.TestCase):
         lark_help = (REPO_ROOT / "plugins/channel/lark/skills/lark/SKILL.md").read_text(encoding="utf-8")
         for removed in ("chats", "history", "members", "native", "status"):
             self.assertNotIn(f"  {removed}:", lark_help)
-        self.assertIn("  send", lark_help)
+        self.assertIn("lark_send.py", lark_help)
         self.assertIn("lark-cli", lark_help)
         bili_help = (REPO_ROOT / "plugins/channel/bili/skills/bili/SKILL.md").read_text(encoding="utf-8")
         for removed in ("native", "reply", "recommend", "login", "status", "chats", "messages", "comment"):
             self.assertNotIn(f"  {removed}:", bili_help)
-        self.assertIn("  send", bili_help)
-        self.assertIn("  poll", bili_help)
+        self.assertIn("`send`", bili_help)
+        self.assertIn("`poll`", bili_help)
         qq_help = (REPO_ROOT / "plugins/channel/qq/skills/qq/SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("  status:", qq_help)
-        self.assertIn("  send", qq_help)
+        self.assertIn("`send`", qq_help)
         message_tool = next(tool for tool in runtime_agent.tool_specs() if tool["name"] == "message")
         message_description = message_tool["description"]
-        self.assertEqual(
-            message_description,
-            "Send a message to an agent or an external channel. Returns an id once the message is accepted.",
-        )
+        self.assertIn("once the message is accepted", message_description)
+        self.assertIn("Skip courtesy replies", message_description)
+        self.assertIn("unless confirmation was requested", message_description)
         for param in (
             "source",
             "target",
@@ -1220,15 +1220,13 @@ class MultiFreehandTests(unittest.TestCase):
             self.assertNotIn("description", message_props[field].get("properties", {}))
         self.assertEqual(
             message_props["message"]["description"],
-            "Persistent pure key-value map entering the target's conversation context.",
+            "Key-value fields kept in the recipient's conversation history.",
         )
         self.assertEqual(
             message_props["expect"]["description"],
-            "Optional pure key-value map that an agent target's reply to source must satisfy before the "
-            "target ends its turn. It is a flat, single-level map: each key is a required field in "
-            "the target's reply `message` map with a non-empty value. String values describe the "
-            "expected content of that field; other values (such as true) must match exactly. Do not set "
-            "expect on notification or acknowledgement-only messages.",
+            "Fields an agent must include in its reply before ending the turn. Use a flat object: "
+            "a string describes the requested field and requires a non-empty reply value; "
+            "other values must match exactly.",
         )
         delivery_desc = message_props["delivery"]["description"]
         for mode in ("queue", "steer", "remind"):
@@ -1242,6 +1240,7 @@ class MultiFreehandTests(unittest.TestCase):
     def test_plugin_help_is_self_contained(self) -> None:
         lark_help = (REPO_ROOT / "plugins/channel/lark/skills/lark/SKILL.md").read_text(encoding="utf-8")
         for needle in (
+            "agents/shared/skills/channel-delivery/SKILL.md",
             "lark-cli im +messages-send",
             "markdown",
             "videoCover",
@@ -1251,38 +1250,29 @@ class MultiFreehandTests(unittest.TestCase):
             "verificationToken",
             "duplicate",
             "states/plugins/lark/accounts",
-            "states/<chat-id>/recent-sends.json",
-            "sender messaged by this bot within 1 hour -> remind",
-            "states/<chat-id>/messages.jsonl",
-            "delivery=none",
-            "24 hours",
             "verify",
         ):
             self.assertIn(needle, lark_help)
 
         bili_help = (REPO_ROOT / "plugins/channel/bili/skills/bili/SKILL.md").read_text(encoding="utf-8")
         for needle in (
+            "agents/shared/skills/channel-delivery/SKILL.md",
             "bili --help",
             "bili-python",
             "bilibili_api",
             "from bili_auth import credential",
             "bilibili-cli",
-            "target   string (required)",
+            "用户 UID",
             "comment:<video>",
             "msgfeed/reply",
             "msgfeed/at",
-            "image?",
+            "`image`",
             "sent=false",
             "poll.replayUnread",
             "apiURL",
             "states/plugins/bili/accounts",
             "sessdata",
-            "delivery.md",
             "states/<chat-id>/followings.json",
-            "Inbound message archive:",
-            "states/<chat-id>/messages.jsonl",
-            "delivery=none",
-            "24 hours",
             "login-start",
             "verify",
         ):
@@ -1290,18 +1280,14 @@ class MultiFreehandTests(unittest.TestCase):
 
         qq_help = (REPO_ROOT / "plugins/channel/qq/skills/qq/SKILL.md").read_text(encoding="utf-8")
         for needle in (
-            "target (required)",
-            "scope?",
+            "agents/shared/skills/channel-delivery/SKILL.md",
+            "`target`",
+            "scope=group",
             "fileType",
             "fileInfo",
-            "fileName?",
+            "fileName",
             "messageId",
             "replyTo",
-            "states/<chat-id>/recent-sends.json",
-            "sender messaged by this bot within 1 hour -> remind",
-            "states/<chat-id>/messages.jsonl",
-            "delivery=none",
-            "24 hours",
         ):
             self.assertIn(needle, qq_help)
 
@@ -2104,11 +2090,8 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertNotIn("skill", props)
         description = spec["description"]
         self.assertIn("Only Chat agents can call `fork`", description)
-        self.assertIn("Task and other non-Chat agents cannot use this tool", description)
-        self.assertIn("rejected with an error and creates nothing", description)
-        self.assertIn("Plan and decompose the work first", description)
-        self.assertIn("not started", description)
-        self.assertIn("finds and loads relevant shared skills itself", description)
+        self.assertIn("agent address", description)
+        self.assertIn("send it an assignment with `message`", description)
         for param in ("steps_back", "title", "description"):
             self.assertNotIn(param, description)
         steps_back_desc = props["steps_back"]["description"]
@@ -2890,7 +2873,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("x" * 100 + "\n…[4801 chars truncated", outputs[1])
         self.assertIn("full output:", outputs[1])
 
-    def test_status_line_suggests_compaction_over_half_of_window(self) -> None:
+    def test_context_warning_only_on_crossing_threshold(self) -> None:
         chat = self.create_chat("local", "alice")
         seen: list[str] = []
 
@@ -2904,7 +2887,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
         over = tool_step("bash", {"command": "printf tool-output"})
         over["usage"]["input_tokens"] = 50_001
-        push_script(chat["id"], over, inspect_and_reply)
+        push_script(chat["id"], over, over, inspect_and_reply)
         self.router.send(
             {
                 "source": "channel:local:test-sender",
@@ -2915,21 +2898,8 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.wait(chat["id"])
         self.assertEqual(len(seen), 1)
-        self.assertIn("more than 50% of the context window is used", seen[0])
-        self.assertIn("Turn start: a quick search of your home directory for anything relevant is recommended.", seen[0])
-        self.assertIn(
-            "based on your context, update and tidy files in your home directory, then compact your context "
-            "to avoid exhausting it",
-            seen[0],
-        )
-        texts = [runtime_agent.item_text(item) for item in json.loads(seen[0])]
-        prefix_index = next(i for i, text in enumerate(texts) if text.startswith("[harness] turn prefix"))
-        memory_note_index = next(
-            i for i, text in enumerate(texts)
-            if "Turn start: a quick search of your home directory for anything relevant is recommended." in text
-        )
-        self.assertNotIn("Turn start:", texts[prefix_index])
-        self.assertLess(prefix_index, memory_note_index)
+        self.assertIn("Context usage exceeds 50%", seen[0])
+        self.assertEqual(seen[0].count("Context usage exceeds"), 1)
 
         seen.clear()
         cfg.write_config(
@@ -2949,7 +2919,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.wait(chat["id"])
         self.assertEqual(len(seen), 1)
-        self.assertNotIn("more than 50% of the context window is used", seen[0])
+        self.assertNotIn("Context usage exceeds 50%", seen[0])
 
         seen.clear()
         cfg.write_config(
@@ -2969,7 +2939,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.wait(chat["id"])
         self.assertEqual(len(seen), 1)
-        self.assertNotIn("of the context window is used", seen[0])
+        self.assertNotIn("Context usage exceeds", seen[0])
 
         seen.clear()
         cfg.write_config(
@@ -2989,7 +2959,7 @@ class MultiFreehandTests(unittest.TestCase):
         )
         self.wait(chat["id"])
         self.assertEqual(len(seen), 1)
-        self.assertIn("more than 80% of the context window is used", seen[0])
+        self.assertIn("Context usage exceeds 80%", seen[0])
 
     def test_turn_end_folds_ephemeral_items_after_transcript_reload(self) -> None:
         alice = self.create_chat("local", "alice")
@@ -3878,7 +3848,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertTrue(
             any(
                 "You still have 1 message awaiting a reply." in text
-                and f"- {source} (need structured reply): missing fields: want, artifact" in text
+                and f"- {source} (need structured reply): required reply fields: want, artifact" in text
                 for text in gate_texts
             ),
             gate_texts,
@@ -4351,6 +4321,8 @@ class MultiFreehandTests(unittest.TestCase):
 
     # ---- MCP through the CLI --------------------------------------------------------------------------------------- #
     def test_mcp_cli_and_prompt_note(self) -> None:
+        from multi_freehand.runtime import prompts
+
         server = self.home / "fake_mcp.py"
         server.write_text(
             "import json, sys\n"
@@ -4412,6 +4384,11 @@ class MultiFreehandTests(unittest.TestCase):
             check=True,
         )
         self.assertEqual(called.stdout.strip(), "echo:hi")
+        prompt = prompts.system_prompt(self.home)
+        self.assertIn("MCP servers: fake", prompt)
+        self.assertNotIn("mcp call", prompt)
+        guide = cfg.shared_skill_dir(self.home) / "mcp" / "SKILL.md"
+        self.assertIn("multi-freehand mcp call", guide.read_text(encoding="utf-8"))
 
     # ---- ABox model adapter plugin -------------------------------------------------------------------------------- #
     def test_abox_adapter_and_provider_adaptation(self) -> None:

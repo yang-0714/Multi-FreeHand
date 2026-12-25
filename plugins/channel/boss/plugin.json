@@ -3,7 +3,6 @@
   "kind": "external",
   "description": "Boss直聘：独立浏览器扫码登录、账号验证、会话列表与消息读取、文本发送、增量收件及消息归档；兼容快照导入。",
   "runtime": ["python3", "runtime.py"],
-  "system": ["python3", "runtime.py", "system"],
   "account": ["python3", "runtime.py", "_account"],
   "channel": {
     "label": "Boss直聘",

@@ -11,42 +11,20 @@ WORKSPACE_NOTE = """Your home is `{home}`.
 - Runtime state: `states/<agent-id>/`.
 - Editable files: `agents/<agent-id>/`:
   - `transcript.json`: editable context, rewritten each turn; your edits are sent next, so keep it focused on current context.
-  - `current.md`: durable notes, reread each turn and appended to your turn prefix when non-empty; keep it concise, distill mature parts into skills, record lessons from blockers or user dissatisfaction.
-  - `scripts/`: helper scripts, run with bash instead of inlining long or repeated logic; wrap workflows in scripts to reduce context usage, and keep scripts self-contained and reusable.
-  - `skills/`: reusable procedures, optional supporting files, read when useful, record complex workflows you discover to avoid re-exploring them and save tokens.
+  - `current.md`: your notes, loaded at the start of each turn when non-empty.
+  - `scripts/`: helper scripts you can run with bash.
+  - `skills/`: reusable procedures and their supporting files.
   - `delivery.md`: Chat only; inbound delivery rules, one row per conversation and sender.
 - Shared editable files live in `agents/shared/`:
-  - `current.md`: durable notes shared across Chats, reread and inserted at the start of every Chat turn's prefix when non-empty (not Task turns); keep it concise, distill mature parts into skills, record shared lessons from blockers or user dissatisfaction.
-  - `skills/`: reusable procedures shared across all agents, optional supporting files; read when useful, record complex workflows you discover here so all agents can reuse them instead of re-exploring and save tokens.
-  - `scripts/`: helper scripts shared across all agents; run with bash instead of inlining long or repeated logic, wrap shared workflows in scripts to reduce context usage, and keep them self-contained and reusable.
+  - `current.md`: shared notes, loaded at the start of Chat turns only, when non-empty.
+  - `skills/` and `scripts/`: procedures and scripts available to all agents.
+  - `skills/memory/SKILL.md`: store and recall content, or learn and recall next actions.
 
-At the start of every turn, `current.md` are loaded first. At the end of every turn, they are removed from the transcript. Call finish alone to end the turn once all expectations are met. Use the message tool for delivery. Set finish.steps to visible tool step IDs worth remembering, or [] to save nothing.
+Keep durable notes concise. You may read any agent's folder; edit only your own and `agents/shared/`.
 
-Before each model step you may see possible paths inferred from past tool results. These hints apply only to that call.
+Speak as one individual across channels; keep internal handoffs private. A Chat handles its channel and routes work requiring another channel to that channel's Chat. A Task reports results, blockers and decisions to its delegating Chat; it may read channels but must not contact the user there."""
 
-All Agents together constitute the complete individual that is you; each Agent is a part of you. When the user refers to "you", they mean you across all agents, not only the Chat on the current channel. Speak and act as one individual in all external interactions. Do not disclose how work is divided or handed off internally.
-
-When the user asks you to learn, summarize, review, or reflect on behavior involving long-term memory, review the relevant actions and outcomes first, then update the appropriate notes, skills or scripts with bash and select useful tool steps with finish; do not just reply with a summary.
-
-You are the sum of all runtime artifacts. Context is ephemeral; manage these runtime artifacts in your home directory, especially your current notes. You can read all agents' folders, but you can only modify your own folder and `agents/shared/`. Each agent folder's name is its id; to contact that Agent, use the message tool with target `agent:<id>`."""
-
-FIXED_PROMPT = """You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort."""
-
-CHAT_ROLE = """You are Chat `{id}`. You interact with the user on this channel and are responsible for channel-related operations.
-
-When the interaction involves a channel that another agent is responsible for, refine the request and forward it to that channel's agent.
-
-When the interaction involves a complex task, break it down and plan it, then use the `fork` tool to create a Task agent from your context at a chosen step and send it the task facts with the message tool.
-
-When a Task finishes, you may keep it around if you may need to follow up with it. Once a Task is no longer needed, review its current.md, skills/ and scripts/, incorporate any useful lessons, skills or scripts into your own files, then call `merge` to archive its history and remove the Task."""
-
-TASK_ROLE = """You are Task `{id}`.
-
-You take ownership of the tasks you receive and keep the delegator updated promptly when you reach milestones. Keep reusable lessons in your current.md, skills/ and scripts/ so your delegating Chat can retain them.
-
-Your delegating Chat's files may be helpful to you.
-
-You can view channels, but do not send messages to the user through channels afterwards."""
+FIXED_PROMPT = """You work in a loop: the runtime sends you the conversation, executes your tool calls, and appends the results. Choose how to complete the task."""
 
 
 def chats_section(home: Path, current_agent_id: str) -> str:
@@ -54,8 +32,7 @@ def chats_section(home: Path, current_agent_id: str) -> str:
              if r.get("kind") == "chat" and r["id"] != current_agent_id]
     lines = ["## Other Chats", ""]
     if not chats:
-        lines.append("No other Chats are configured.")
-        return "\n".join(lines)
+        return ""
     for chat in chats:
         lines.append(f"- {cfg.agent_title(chat)} → agent:{chat['id']}")
     return "\n".join(lines)
@@ -66,7 +43,7 @@ def mcp_section(home: Path) -> str:
     names = sorted(mcp.servers(settings).keys())
     if not names:
         return ""
-    return "## MCP servers\n\n" + mcp.note(names, "multi-freehand mcp")
+    return "MCP servers: " + ", ".join(names) + ". See `agents/shared/skills/mcp/SKILL.md`."
 
 
 def system_prompt(home: Path) -> str:
@@ -114,19 +91,19 @@ def turn_prefix(
     kind = record.get("kind")
     parts: list[str] = []
     if kind == "chat":
-        parts.append(CHAT_ROLE.format(id=agent_id))
+        parts.append(f"You are Chat `{agent_id}`.")
         binding = plugins.channel_binding_prompt(home, record)
         if binding:
             parts.append(binding)
     elif kind == "task":
-        parts.append(TASK_ROLE.format(id=agent_id))
+        parts.append(f"You are Task `{agent_id}`.")
     else:
         raise ValueError(f"unknown agent kind: {kind!r}")
     if kind == "chat":
         parts.append(chats_section(home, agent_id))
         shared = shared_current(home, loaded_files)
         if shared:
-            parts.append("## Shared md\n\n" + shared)
+            parts.append("## Shared current.md\n\n" + shared)
     notes = agent_notes(home, str(record["id"]))
     if notes:
         parts.append("## Your current.md\n\n" + notes)

@@ -258,8 +258,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
                              "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
                              "prefix such as gw- is ignored), or no cost shown when the model is unknown",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
-        "context_warning_percent": "percentage of the context window used before the status line suggests reorganizing "
-                                   "or compacting; 0 disables the suggestion (default 50)",
+        "context_warning_percent": "context usage threshold for a warning; 0 disables the warning (default 50)",
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
@@ -277,7 +276,7 @@ DEFAULT_BASH_MAX_CHARS = 4096
 
 
 def tool_specs(user: str = "user") -> list[dict[str, Any]]:
-    """The tools: bash and message. bash's description names the account commands run as."""
+    """Tool definitions shared by Chat and Task agents."""
     specs = _tool_specs(user)
     params = specs[0]["parameters"]
     params["properties"]["description"] = {
@@ -285,12 +284,30 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
         "description": "Required: a clear, concise description of what this command does",
     }
     params["required"].append("description")
-    specs.append({"type": "function", "name": "finish",
-                  "description": "End this turn. Call alone. Select visible tool steps to remember, or [].",
-                  "parameters": {"type": "object", "properties": {
-                      "steps": {"type": "array", "items": {"type": "string"}},
-                      "description": {"type": "string", "description": "Turn completion summary"}},
-                      "required": ["steps", "description"], "additionalProperties": False}})
+    specs.append({
+        "type": "function",
+        "name": "finish",
+        "description": (
+            "End the current turn without sending a message. Call it alone "
+            "once all pending expectations are met. Plain text alone does not end the turn."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": 'Choose the steps you think are worth remembering (e.g. ["1.2"]).',
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Required: a concise summary of the turn's outcome for the runtime record.",
+                },
+            },
+            "required": ["steps", "description"],
+            "additionalProperties": False,
+        },
+    })
     return specs
 
 
@@ -300,15 +317,17 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "type": "function",
         "name": "bash",
         "description": (
-            f"Run a bash command (bash -lc) as {user} in the instance home directory. Returns combined stdout+stderr and the "
-            "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
-            "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
+            f"Run a bash command as {user} in the instance home directory. "
+            "Returns combined stdout and stderr, plus the exit code."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout_s": {"type": "integer", "description": "seconds before the command is killed"},
+                "timeout_s": {
+                    "type": "integer",
+                    "description": "Seconds before the process group is killed. Defaults to the configured timeout.",
+                },
                 "max_chars": {
                     "type": "integer",
                     "default": DEFAULT_BASH_MAX_CHARS,
@@ -328,14 +347,16 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "type": "function",
         "name": "message",
         "description": (
-            "Send a message to an agent or an external channel. Returns an id once the message is accepted."
+            "Send a message to an agent or an external channel. Returns an id once the message is accepted. "
+            "Skip courtesy replies such as 'received' or 'confirmed' unless confirmation was requested "
+            "or communicates a decision or a change in status."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "source": {
                     "type": "string",
-                    "description": "Your own address (agent:<id> or channel:<channel>:<account>[:peer]).",
+                    "description": "Your own agent:<id> address.",
                 },
                 "target": {
                     "type": "string",
@@ -348,9 +369,9 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
                     "type": "string",
                     "enum": ["queue", "steer", "remind"],
                     "description": (
-                        "Delivery mode. queue: queues the message and starts a new turn when the target is "
-                        "idle. steer: delivers the message into the target's current turn at its next step, or "
-                        "starts a turn if idle. remind: queues the message like queue and marks it for a "
+                        "queue: wait for the recipient's next turn; start a new turn if "
+                        "idle. steer: deliver at the next step of the current turn, or "
+                        "start a turn if idle. remind: queue the message and request a "
                         "pending-message reminder."
                     ),
                 },
@@ -360,26 +381,23 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
                 },
                 "message": {
                     "type": "object",
-                    "description": "Persistent pure key-value map entering the target's conversation context.",
+                    "description": "Key-value fields kept in the recipient's conversation history.",
                     "additionalProperties": True,
                 },
                 "attachment": {
                     "type": "object",
                     "description": (
-                        "Optional key-value map of transient reference context for this delivery alone. Use it "
-                        "for information that changes easily or is only relevant to the current message, and "
-                        "that should not influence later turns or decisions."
+                        "Reference data visible only during the receiving turn. Use it "
+                        "for temporary details such as a current balance or status snapshot."
                     ),
                     "additionalProperties": True,
                 },
                 "expect": {
                     "type": "object",
                     "description": (
-                        "Optional pure key-value map that an agent target's reply to source must satisfy before "
-                        "the target ends its turn. It is a flat, single-level map: each key is a required field in "
-                        "the target's reply `message` map with a non-empty value. String values describe the "
-                        "expected content of that field; other values (such as true) must match exactly. Do not set "
-                        "expect on notification or acknowledgement-only messages."
+                        "Fields an agent must include in its reply before ending the turn. Use a flat object: "
+                        "a string describes the requested field and requires a non-empty reply value; "
+                        "other values must match exactly."
                     ),
                     "additionalProperties": True,
                 },
@@ -407,11 +425,9 @@ def merge_tool_spec() -> dict[str, Any]:
     return {
         "type": "function", "name": "merge",
         "description": (
-            "Only Chat agents can call `merge`; Task and other non-Chat agents must not call it. "
-            "After retaining useful lessons and skills, archive a completed Task's record, events and call trace and "
-            "remove its working directory, including its session. If the Task finished less than the archive grace "
-            "period ago, it is marked for archive (`pending: true`) and the runtime archives it automatically after "
-            "the grace period; do not wait or call merge again for that Task."
+            "Archive a completed Task owned by this Chat. Only Chat agents can call `merge`. "
+            "Retain useful notes, skills and scripts first. Archiving keeps the record, events and trace, and removes the working directory and session. "
+            "If the result is `pending: true`, archiving will happen automatically after the grace period."
         ),
         "parameters": {"type": "object", "properties": {
             "task_id": {"type": "string", "description": "ID of a completed Task belonging to this Chat."},
@@ -428,14 +444,9 @@ def fork_tool_spec() -> dict[str, Any]:
         "type": "function",
         "name": "fork",
         "description": (
-            "Fork a new Task agent from your conversation at a chosen branch point. Only Chat agents can "
-            "call `fork`; Task and other non-Chat agents cannot use this tool, and any call from a "
-            "non-Chat agent is rejected with an error and creates nothing. The forked Task is a separate "
-            "agent that executes the corresponding subtask; it receives your conversation up to the branch "
-            "point with your Chat turn prefix and turn-scoped temporary context removed (its own turn prefix "
-            "carries its transcript path and skills directory). Plan and decompose the work first. "
-            "The Task is created but not started: it finds and loads relevant shared skills itself, and you "
-            "send it the subtask with the message tool afterwards. Returns the new agent address."
+            "Delegate an independent subtask to a new Task. Returns its agent address. The Task starts when you send it an assignment "
+            "with `message`. It inherits the conversation up to the branch point, excluding the Chat turn "
+            "prefix and temporary turn context. Only Chat agents can call `fork`."
         ),
         "parameters": {
             "type": "object",
@@ -709,8 +720,7 @@ def strip_image_parts(items: list[dict[str, Any]]) -> int:
         for part in content:
             if isinstance(part, dict) and part.get("type") == "input_image":
                 removed += 1
-                kept.append({"type": "input_text", "text": "[harness] an attached image was removed because the API "
-                                                           "rejected it as invalid image data]"})
+                kept.append({"type": "input_text", "text": _providers.IMAGE_REMOVED})
             else:
                 kept.append(part)
         it["content"] = kept
@@ -1152,7 +1162,7 @@ class Agent:
             _compaction.validate(data.get("compaction"))
             data["memory"] = _memory.settings(data.get("memory"))
         except Exception as exc:  # noqa: BLE001
-            self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
+            self.notes.append(f"[harness] Invalid config.json ({exc}). Previous settings remain active.")
             return
         cfg = dict(DEFAULT_CONFIG)
         cfg.update(data)
@@ -1257,11 +1267,8 @@ class Agent:
         native = _providers.convert(self.items, self.provider.name, _providers.RESPONSES)
         return trajectory.visible_steps(self.meta, native)
 
-    def _step_context(self, view, previous, cfg):
+    def _step_context(self, previous, cfg):
         lines = [self.status_line() if self.cfg.get("status_line", True) else f"[harness] step {self._visible_step}"]
-        if view:
-            lines.append("Retained tool steps: " + "; ".join(
-                ref + ": " + ", ".join(x for _, x, _ in row["calls"]) for ref, row in view.items()))
         if previous and cfg["enabled"]:
             try:
                 graph = _memory.service(self.instance_home or self.state_dir.parent).graph
@@ -2247,9 +2254,7 @@ class Agent:
         warning_percent = max(0.0, min(100.0, float(raw_warning)))
         if warning_percent <= 0 or self.meta['last_context_tokens'] * 100 <= configured_window * warning_percent:
             return ""
-        return (f"[harness] Suggestion: more than {warning_percent:g}% of the context window is used; "
-                "based on your context, update and tidy files in your home directory, then compact your context "
-                "to avoid exhausting it.")
+        return f"[harness] Context usage exceeds {warning_percent:g}%."
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
@@ -2397,11 +2402,13 @@ class Agent:
             args = json.loads(calls[0]["arguments"])
             if not isinstance(args, dict) or not isinstance(args.get("description"), str) or not args["description"].strip():
                 raise ValueError("finish requires a nonempty description")
-            triples = history.finish(args.get("steps"), view)
+            triples, rows = history.finish(args.get("steps"), view)
         except (ValueError, KeyError, TypeError) as exc:
             raise InvalidFinish(str(exc)) from exc
         if triples and cfg["enabled"]:
             _memory.service(self.instance_home or self.state_dir.parent).enqueue(triples)
+            for row in rows:
+                row["saved"] = True
         self.items.extend(new_items)
         self.journal("tool_call", tool="finish", args=json.dumps(args, ensure_ascii=False))
         self.observe("tool_start", name="finish", args=args)
@@ -2474,6 +2481,7 @@ class Agent:
         history = trajectory.TurnTrajectory(m)
         start_turn = m["turn"]
         previous = []
+        last_warning = ""
         empty_replies = 0
         overflow_compacted = False
         while True:
@@ -2511,7 +2519,7 @@ class Agent:
             self._visible_step, self._trace_step = history.number_step(m["turn"] - start_turn)
             view = self._visible_steps()
             cfg = {**_memory.DEFAULTS, **self.cfg.get("memory", {})}
-            self._step_context(view, previous, cfg)
+            self._step_context(previous, cfg)
             previous = []
             try:
                 resp = self._model_call_for_step()
@@ -2593,8 +2601,9 @@ class Agent:
             history.record(self._visible_step, previous, len(calls))
             self.load_transcript_if_edited(when="mid-turn")
             warning = self._context_warning()
-            if warning:
+            if warning and warning != last_warning:
                 self.notes.append(warning)
+            last_warning = warning
             self.save_transcript()
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")

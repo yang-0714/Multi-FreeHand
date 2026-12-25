@@ -755,8 +755,8 @@ class Router:
                     if (at := self._completed_at(r)) is not None and at < cutoff]
         if len(eligible) <= 32:
             return ""
-        return (f"You have {len(eligible)} completed Tasks finished more than 1 hour ago. Review the current.md and skills/ of "
-                f"{min(eligible)[1]}, the earliest completed Task, retain useful material, then call merge.")
+        return (f"{len(eligible)} completed Tasks are past the archive grace period. "
+                f"Oldest: {min(eligible)[1]}.")
 
     def archive_pending_tasks(self, now: float | None = None) -> list[str]:
         current = cfg.now() if now is None else float(now)

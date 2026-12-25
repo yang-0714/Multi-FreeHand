@@ -22,7 +22,6 @@
       "module": "qrcode"
     }
   ],
-  "system": ["python3", "runtime.py", "system"],
   "account": ["python3", "runtime.py", "_account"],
   "bin": {
     "bili": ["python3", "auth.py"],

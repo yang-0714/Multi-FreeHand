@@ -101,10 +101,9 @@ class FanqiePluginInstallTests(unittest.TestCase):
     def test_channel_prompt_only_for_bound_chat(self):
         record = {"kind": "chat", "channel": "fanqie", "account": "default"}
         prompt = plugins.channel_binding_prompt(self.home, record)
-        self.assertIn("### fanqie", prompt)
-        self.assertIn("番茄小说", prompt)
-        self.assertIn("multi-freehand plugin fanqie search", prompt)
-        self.assertNotIn("### fanqie", prompts.system_prompt(self.home))
+        self.assertIn("skills/fanqie/SKILL.md", prompt)
+        self.assertNotIn("multi-freehand plugin fanqie search", prompt)
+        self.assertNotIn("skills/fanqie/SKILL.md", prompts.system_prompt(self.home))
         cfg.write_json(self.home / "runtime/plugins.json", {"fanqie": {"enabled": False}})
         disabled = plugins.channel_binding_prompt(self.home, record)
         self.assertIn("No channel plugin is registered for `fanqie`", disabled)

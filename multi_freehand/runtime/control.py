@@ -9,13 +9,31 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
 from .router import Router
-from . import instance_api
+from . import config, content_search, instance_api, memory
 
 
 def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
     action = body.get("action")
     if action == "status":
         return {"home": str(router.home), "url": router.url, "agents": router.status()}
+    if action == "memory_store":
+        content_search.store(router.home, body.get("text"))
+        return {"inserted": 1}
+    if action == "memory_search":
+        return {"matches": content_search.search(router.home, body.get("query"))}
+    if action in ("memory_add", "memory_query"):
+        settings = memory.settings(config.read_config(router.home).get("memory"))
+        if not settings["enabled"]:
+            raise ValueError("behavior memory is disabled for this instance")
+        fields = ("input", "tool_result", "output") if action == "memory_add" else ("input", "tool_result")
+        for field in fields:
+            if not isinstance(body.get(field), str) or not body[field].strip():
+                raise ValueError(f"{field} must be nonempty text")
+        graph = memory.service(router.home).graph
+        if action == "memory_add":
+            graph.insert([(body["input"], body["tool_result"], body["output"])])
+            return {"inserted": 1}
+        return {"paths": graph.query(body["input"], body["tool_result"], settings)}
     if action == "agent_list":
         return {"agents": router.records()}
     if action == "pet_status":

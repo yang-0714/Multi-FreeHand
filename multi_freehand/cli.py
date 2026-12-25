@@ -100,6 +100,19 @@ def cmd_status(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory(args: argparse.Namespace) -> int:
+    if args.operation == "store":
+        payload = {"action": "memory_store", "text": args.text}
+    elif args.operation == "search":
+        payload = {"action": "memory_search", "query": args.query}
+    else:
+        payload = {"action": "memory_" + args.operation, "input": args.input, "tool_result": args.tool_result}
+        if args.operation == "add":
+            payload["output"] = args.output
+    _json_print(_post(payload))
+    return 0
+
+
 def cmd_agent_list(_args: argparse.Namespace) -> int:
     _json_print({"agents": cfg.list_agent_records(_home())})
     return 0
@@ -366,6 +379,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("status", help="show agents and inbox status")
     p.set_defaults(func=cmd_status)
+
+    mem = sub.add_parser("memory", help="store and recall content or learn next actions")
+    ops = mem.add_subparsers(dest="operation", required=True)
+    p = ops.add_parser("store", help="save a text entry to instance content memory")
+    p.add_argument("text", help="original text to remember")
+    p.set_defaults(func=cmd_memory)
+    p = ops.add_parser("search", help="retrieve explicitly stored text by semantic similarity")
+    p.add_argument("query", help="text or natural-language question")
+    p.set_defaults(func=cmd_memory)
+    for op, help_text in (("add", "store one transition"), ("query", "recall possible next actions")):
+        p = ops.add_parser(op, help=help_text)
+        p.add_argument("input", help="action description")
+        p.add_argument("tool_result", help="observation after the action")
+        if op == "add":
+            p.add_argument("output", help="next action description, or finish")
+        p.set_defaults(func=cmd_memory)
 
     agent = sub.add_parser("agent", help="inspect or create agents")
     agent_sub = agent.add_subparsers(dest="agent_command", required=True)

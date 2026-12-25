@@ -30,6 +30,19 @@ class SharedStateTests(unittest.TestCase):
         cfg.ensure_layout(self.home)
         self.assertEqual(current.read_text(), "")
 
+    def test_channel_procedures_are_installed_on_demand_not_in_model_prefix(self):
+        guide = cfg.shared_skill_dir(self.home) / "channel-delivery" / "SKILL.md"
+        text = guide.read_text(encoding="utf-8")
+        for term in ("conversation_id", "peer | sender | mode", "delivery=none",
+                     "states/<chat-id>/messages.jsonl", "1 小时", "24 小时"):
+            self.assertIn(term, text)
+        prefix = prompts.turn_prefix(self.home, {"id": "chat-local", "kind": "chat",
+                                                 "channel": "local", "account": "main"})
+        self.assertIn("channel:local:main", prefix)
+        self.assertIn("agents/shared/skills/channel-delivery/SKILL.md", prefix)
+        self.assertNotIn("conversation_id", prefix)
+        self.assertNotIn("## Other Chats", prefix)
+
 
 if __name__ == "__main__":
     unittest.main()

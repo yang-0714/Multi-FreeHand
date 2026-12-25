@@ -380,18 +380,17 @@ class GithubVerifyAndSendTests(GithubHomeCase):
     def test_help_is_self_contained(self) -> None:
         help_text = (REPO / "plugins/channel/github/skills/github/SKILL.md").read_text(encoding="utf-8")
         for needle in (
-            "Each script takes one JSON object argument",
+            "脚本接收一个 JSON 对象",
             "issue:<owner>/<repo>#<number>",
             "review:<owner>/<repo>#<number>:<comment_id>",
-            '"sent": true|false|"unknown"',
+            'sent="unknown"',
             "poll.replayUnread",
             "states/plugins/github/accounts/<account>.json",
             "states/plugins/github/cooldown.json",
-            "states/<chat-id>/messages.jsonl",
+            "agents/shared/skills/channel-delivery/SKILL.md",
             "states/<chat-id>/followings.json",
-            "followed by this account -> remind; everyone else -> queue",
-            "refreshed at most once per",
-            "24 hours",
+            "关注的人 → `remind`，其他人 → `queue`",
+            "最多每天刷新一次",
             "classic personal access token",
             "fine-grained",
             "X-Poll-Interval",

@@ -15,10 +15,8 @@ from .agent import Agent as FreeHandAgent, DEFAULT_CONFIG as AGENT_DEFAULT_CONFI
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Appended as a harness note before the next model step while a Chat turn is still running and new remind-delivery messages are queued.
-PENDING_MESSAGE_NOTE = (
-    "New unread message(s) are waiting: plan and break down the task in progress, fork it to a Task agent "
-    "for execution, then end this turn so the waiting messages can be picked up."
-)
+PENDING_MESSAGE_NOTE = "Unread messages are queued for the next turn."
+
 
 def default_agent_factory(root: Path, agent_id: str) -> Any:
     return FreeHandAgent(root)
@@ -291,11 +289,7 @@ class Worker:
                     self.home, self.record, loaded_files=self._prefix_file_lengths,
                 )
                 agent.append_turn_prefix(
-                    "[harness] turn prefix (rebuilt at the start of each turn and folded when the turn ends)\n\n"
-                    + prefix
-                )
-                agent.append_note(
-                    "[harness] Turn start: a quick search of your home directory for anything relevant is recommended."
+                    "[harness] turn prefix\n\n" + "\n\n".join(filter(None, (prefix, self._prefix_files_note())))
                 )
                 agent.save_transcript()
                 status, summary = agent.run_turn(interactive=True)
@@ -372,12 +366,7 @@ class Worker:
         ]
         if not oversized:
             return ""
-        return (
-            "Prefix files loaded this turn exceed 2,048 characters each:\n"
-            + "\n".join(oversized)
-            + "\nPlease tidy these files: distill stable, mature parts into skills, "
-            "remove stale or duplicated content. Changes apply to the next turn's prefix."
-        )
+        return "Prefix files loaded this turn exceed 2,048 characters each:\n" + "\n".join(oversized)
 
     def _pending_message_note(self) -> str:
         """One-shot note per newly queued remind delivery while a Chat turn is running; the Router owns ack state."""
@@ -535,9 +524,6 @@ class Worker:
             agent.save_transcript()
         for note in self._drain_pending_notes():
             agent.notes.append(note)
-        prefix_files_note = self._prefix_files_note()
-        if prefix_files_note:
-            agent.notes.append("[harness] " + prefix_files_note)
 
     def _expect_pending(self, delivery_id: str) -> bool:
         return self.router.turn_expect_count(self.id, [delivery_id]) > 0
