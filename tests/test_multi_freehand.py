@@ -6426,6 +6426,16 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(runtime["contextWarningPercent"], 50)
         self.assertTrue(runtime["statusLine"])
         self.assertEqual(runtime["taskArchiveGraceHours"], 24)
+        self.assertEqual(runtime["memory"], {
+            "enabled": True,
+            "input_radius": 0.18,
+            "output_radius": 0.16,
+            "min_result_similarity": 0.55,
+            "temperature": 0.1,
+            "neighbors": 64,
+            "width": 3,
+            "depth": 3,
+        })
         self.assertEqual({item["id"] for item in workbench["chatAgents"]}, {chat["id"], other["id"]})
 
         updated = request_json(
@@ -6451,6 +6461,16 @@ class MultiFreehandTests(unittest.TestCase):
                 "contextWarningPercent": 70,
                 "statusLine": False,
                 "taskArchiveGraceHours": 12,
+                "memory": {
+                    "enabled": False,
+                    "input_radius": 0.25,
+                    "output_radius": 0.2,
+                    "min_result_similarity": 0.6,
+                    "temperature": 0.2,
+                    "neighbors": 32,
+                    "width": 2,
+                    "depth": 4,
+                },
             },
         )["runtime"]
         self.assertTrue(updated["wake"]["enabled"])
@@ -6470,6 +6490,16 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(updated["contextWarningPercent"], 70)
         self.assertFalse(updated["statusLine"])
         self.assertEqual(updated["taskArchiveGraceHours"], 12)
+        self.assertEqual(updated["memory"], {
+            "enabled": False,
+            "input_radius": 0.25,
+            "output_radius": 0.2,
+            "min_result_similarity": 0.6,
+            "temperature": 0.2,
+            "neighbors": 32,
+            "width": 2,
+            "depth": 4,
+        })
 
         saved = cfg.read_config(self.home)
         self.assertEqual(saved["context_warning_percent"], 70)
@@ -6549,6 +6579,19 @@ class MultiFreehandTests(unittest.TestCase):
         for bad_status in ("false", 1):
             with self.assertRaises(ValueError):
                 viewer.update_runtime_settings(self.home, {"statusLine": bad_status})
+        for bad_memory in (
+            {"input_radius": 2.1},
+            {"output_radius": -0.1},
+            {"min_result_similarity": 1.1},
+            {"temperature": 0},
+            {"neighbors": 0},
+            {"width": 1.5},
+            {"depth": True},
+            {"unknown": 1},
+            {"enabled": "yes"},
+        ):
+            with self.assertRaises(ValueError):
+                viewer.update_runtime_settings(self.home, {"memory": bad_memory})
 
     # ---- SSE error framing ---------------------------------------------------------------------------------------- #
     @staticmethod

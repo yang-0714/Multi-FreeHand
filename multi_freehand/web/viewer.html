@@ -343,6 +343,55 @@
             </div>
             <button type="button" class="switch" id="memoryEnabled" role="switch" aria-checked="false" aria-label="启用轨迹记忆"></button>
           </div>
+          <div class="card">
+            <div class="what">
+              <b>输入半径</b>
+              <span>动作描述与历史输入的余弦距离阈值（1 - cos）；越大召回范围越宽</span>
+            </div>
+            <input id="memoryInputRadius" type="number" step="0.01" min="0" max="2" placeholder="0.18" aria-label="轨迹记忆输入半径">
+          </div>
+          <div class="card">
+            <div class="what">
+              <b>输出聚簇半径</b>
+              <span>历史输出合并为同一节点的余弦距离阈值；越大合并出的节点越粗</span>
+            </div>
+            <input id="memoryOutputRadius" type="number" step="0.01" min="0" max="2" placeholder="0.16" aria-label="轨迹记忆输出聚簇半径">
+          </div>
+          <div class="card">
+            <div class="what">
+              <b>最低结果相似度</b>
+              <span>第一跳当前工具结果与候选边的最低余弦相似度；低于该值的边会被排除</span>
+            </div>
+            <input id="memoryMinResultSimilarity" type="number" step="0.01" min="-1" max="1" placeholder="0.55" aria-label="轨迹记忆最低结果相似度">
+          </div>
+          <div class="card">
+            <div class="what">
+              <b>首跳温度</b>
+              <span>第一跳 softmax 的温度；越小越集中于最相似的结果，必须大于 0</span>
+            </div>
+            <input id="memoryTemperature" type="number" step="0.01" min="0.01" placeholder="0.1" aria-label="轨迹记忆首跳温度">
+          </div>
+          <div class="card">
+            <div class="what">
+              <b>近邻召回数</b>
+              <span>HNSW 每次查询最多召回的历史输入向量数量；越大越全但更慢</span>
+            </div>
+            <input id="memoryNeighbors" type="number" step="1" min="1" placeholder="64" aria-label="轨迹记忆近邻召回数">
+          </div>
+          <div class="card">
+            <div class="what">
+              <b>路径宽度</b>
+              <span>束搜索每层保留的候选路径数，也是最多返回的路径条数</span>
+            </div>
+            <input id="memoryWidth" type="number" step="1" min="1" placeholder="3" aria-label="轨迹记忆路径宽度">
+          </div>
+          <div class="card">
+            <div class="what">
+              <b>最大跳数</b>
+              <span>路径最多展开的跳数，包含第一跳</span>
+            </div>
+            <input id="memoryDepth" type="number" step="1" min="1" placeholder="3" aria-label="轨迹记忆最大跳数">
+          </div>
           <p class="lede" id="memoryStatus" role="status" hidden></p>
           <h3>存储与清理</h3>
           <div class="card">
@@ -1382,7 +1431,7 @@ function renderRuntimeSettings(force) {
   var wake = runtime.wake || {};
   var comp = runtime.compaction || {};
   var retention = runtime.retention || {};
-  var beh = runtime.memory || {};
+  var mem = runtime.memory || {};
   $('wakeEnabled').setAttribute('aria-checked', String(wake.enabled !== false));
   setRuntimeInput('wakeCap', wake.capYuan, force);
   setRuntimeInput('wakeRefill', wake.refillYuanPerMinute, force);
@@ -1390,7 +1439,14 @@ function renderRuntimeSettings(force) {
   setRuntimeInput('wakeInterval', wake.intervalSeconds, force);
   $('compactionEnabled').setAttribute('aria-checked', String(Boolean(comp.enabled)));
   $('statusLineEnabled').setAttribute('aria-checked', String(runtime.statusLine !== false));
-  $('memoryEnabled').setAttribute('aria-checked', String(Boolean(beh.enabled)));
+  $('memoryEnabled').setAttribute('aria-checked', String(Boolean(mem.enabled)));
+  setRuntimeInput('memoryInputRadius', mem.input_radius, force);
+  setRuntimeInput('memoryOutputRadius', mem.output_radius, force);
+  setRuntimeInput('memoryMinResultSimilarity', mem.min_result_similarity, force);
+  setRuntimeInput('memoryTemperature', mem.temperature, force);
+  setRuntimeInput('memoryNeighbors', mem.neighbors, force);
+  setRuntimeInput('memoryWidth', mem.width, force);
+  setRuntimeInput('memoryDepth', mem.depth, force);
   setRuntimeInput('contextWindow', runtime.contextWindow, force);
   setRuntimeInput('maxOutputTokens', runtime.maxOutputTokens, force);
   setRuntimeInput('compactionThreshold', comp.thresholdTokens, force);
@@ -4159,6 +4215,13 @@ bindRuntimeNumber('wakeCap', 'wake', 'capYuan', 'wakeStatus', '唤醒设置已�
 bindRuntimeNumber('wakeRefill', 'wake', 'refillYuanPerMinute', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeThreshold', 'wake', 'thresholdYuan', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeInterval', 'wake', 'intervalSeconds', 'wakeStatus', '唤醒设置已保存');
+bindRuntimeNumber('memoryInputRadius', 'memory', 'input_radius', 'memoryStatus', '轨迹记忆设置已保存');
+bindRuntimeNumber('memoryOutputRadius', 'memory', 'output_radius', 'memoryStatus', '轨迹记忆设置已保存');
+bindRuntimeNumber('memoryMinResultSimilarity', 'memory', 'min_result_similarity', 'memoryStatus', '轨迹记忆设置已保存');
+bindRuntimeNumber('memoryTemperature', 'memory', 'temperature', 'memoryStatus', '轨迹记忆设置已保存');
+bindRuntimeNumber('memoryNeighbors', 'memory', 'neighbors', 'memoryStatus', '轨迹记忆设置已保存');
+bindRuntimeNumber('memoryWidth', 'memory', 'width', 'memoryStatus', '轨迹记忆设置已保存');
+bindRuntimeNumber('memoryDepth', 'memory', 'depth', 'memoryStatus', '轨迹记忆设置已保存');
 bindRuntimeNumber('contextWindow', null, 'contextWindow', 'compactionStatus', '上下文设置已保存');
 bindRuntimeNumber('maxOutputTokens', null, 'maxOutputTokens', 'compactionStatus', '上下文设置已保存');
 bindRuntimeNumber('compactionThreshold', 'compaction', 'thresholdTokens', 'compactionStatus', '压缩设置已保存');

@@ -20,7 +20,7 @@ WORKSPACE_NOTE = """Your home is `{home}`.
   - `skills/`: reusable procedures shared across all agents, optional supporting files; read when useful, record complex workflows you discover here so all agents can reuse them instead of re-exploring and save tokens.
   - `scripts/`: helper scripts shared across all agents; run with bash instead of inlining long or repeated logic, wrap shared workflows in scripts to reduce context usage, and keep them self-contained and reusable.
 
-At the start of every turn, your `current.md` and, for Chats, the shared `current.md` are loaded first. At the end of every turn, they are removed from the transcript. Call finish alone to end the turn once all expectations are met. Use the message tool for delivery. Set finish.steps to visible tool step IDs worth remembering, or [] to save nothing.
+At the start of every turn, `current.md` are loaded first. At the end of every turn, they are removed from the transcript. Call finish alone to end the turn once all expectations are met. Use the message tool for delivery. Set finish.steps to visible tool step IDs worth remembering, or [] to save nothing.
 
 Before each model step you may see possible paths inferred from past tool results. These hints apply only to that call.
 
@@ -73,9 +73,6 @@ def system_prompt(home: Path) -> str:
     """The shared system prompt: identical for every agent so prompt caches can be reused."""
     home = Path(home)
     parts: list[str] = [FIXED_PROMPT, WORKSPACE_NOTE.format(home=home)]
-    tool_block = plugins.tool_plugins_section(home)
-    if tool_block:
-        parts.append(tool_block)
     mcp_block = mcp_section(home)
     if mcp_block:
         parts.append(mcp_block)

@@ -429,24 +429,6 @@ def _plugin_system_body(home: Path, plugin: dict[str, Any], record: dict[str, An
     ).strip()
 
 
-def tool_plugins_section(home: Path) -> str:
-    """System-prompt section for enabled tool plugins (shared by every agent)."""
-    entries: list[str] = []
-    for plugin in plugin_registry.list_plugins(home):
-        if plugin.get("kind") != "tool" or not plugin.get("enabled", True):
-            continue
-        description = str(plugin.get("description") or "").strip()
-        body = _plugin_system_body(home, plugin).strip()
-        lines = [f"### {plugin['id']}"]
-        if description:
-            lines.append(description)
-        text = "\n".join(lines)
-        entries.append(f"{text}\n{body}" if body else text)
-    if not entries:
-        return ""
-    return "## Tool plugins\n\n" + "\n\n".join(entries)
-
-
 def channel_binding_prompt(home: Path, record: dict[str, Any]) -> str:
     """Per-Chat channel binding and matching channel-plugin prompt for the dynamic turn prefix."""
     if record.get("kind") != "chat":

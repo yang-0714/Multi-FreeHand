@@ -59,7 +59,6 @@ class FanqiePluginInstallTests(unittest.TestCase):
         self.assertEqual(plugin["channel"]["label"], "番茄小说")
         self.assertEqual(plugin["channel"]["login"], "qr")
         self.assertEqual(plugin["account"], ["python3", "runtime.py", "_account"])
-        self.assertNotIn("fanqie", plugins.tool_plugins_section(self.home))
         item = next(p for p in plugin_registry.plugin_inventory(self.home) if p["id"] == "fanqie")
         self.assertIn("accounts", item["configSchema"]["properties"])
 
