@@ -352,8 +352,7 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "description": (
             "Send a message to an agent or an external channel. Returns an id once the message is accepted. "
             "Use message only to transfer useful information: a Chat sends its Task only requirements, and a Task sends its Chat only results. "
-            "Do not send acknowledgements, confirmations, or similar handshake messages; they waste tokens. "
-            "After sending a Task its assignment, let it report back; do not repeat a pending request just to prompt a reply."
+            "Do not send acknowledgements, confirmations, or similar handshake messages; they waste tokens."
         ),
         "parameters": {
             "type": "object",
