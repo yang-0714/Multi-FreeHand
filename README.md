@@ -138,11 +138,21 @@ Chat 的 turn 前缀标明自身身份、渠道地址、渠道 skill 路径和�
 
 只有单独调用 `finish(steps, description)` 且满足所有 expect 才正常收尾。模型从当前上下文的两段步号中选择要记住的工具步骤；`[]` 表示不写入。runtime 异步保存各步的真实动作描述、工具结果与真实后继，数据库位于 `states/memory/graph.sqlite3`。压缩后可见步骤重新编号，trace 保留原始的「压缩轮次.turn.step」。
 
-行为记忆回答“遇到这个结果，下一步怎么做”。Agent 可从 bash 主动学习：`multi-freehand memory add '动作' '观察结果' '下一步'` 同步写入自构三元组，无需引用自己的步骤；`multi-freehand memory query '动作' '观察结果'` 查询同一实例的经验。实例初始化时会把用法复制到 `agents/shared/skills/memory/SKILL.md`，供 Chat 和 Task 共用。
+行为记忆回答“遇到这个结果，下一步怎么做”。Agent 可从 bash 主动学习：`multi-freehand memory add '动作' '观察结果' '下一步'` 同步写入自构三元组，无需引用自己的步骤。给新情境找参照，用 `multi-freehand memory cases '要做的决定和眼下的条件'` 按相似度查看最多五条已存三元组；根据已知动作和结果推演路径，用 `multi-freehand memory query '动作' '观察结果'`。实例初始化时会把用法复制到 `agents/shared/skills/memory/SKILL.md`，供 Chat 和 Task 共用。
 
-内容记忆由 Agent 显式写入：`multi-freehand memory store '用户希望周报按项目分组'` 保存原文及向量；`multi-freehand memory search '周报怎么组织？'` 按相似度返回已保存的原文。同一实例的 Chat 和 Task 共用 `states/memory/content.sqlite3`。笔记和技能文件不参与检索；内容不受行为记忆开关和 TTL 限制。
+内容记忆由 Agent 显式写入：`multi-freehand memory store '用户希望周报按项目分组'` 保存原文及向量；`multi-freehand memory search '周报怎么组织？'` 按相似度返回已保存的原文。同一实例的 Chat 和 Task 共用 `states/memory/content.sqlite3`。笔记和技能文件不参与检索；内容检索不受行为记忆开关控制。
 
-每次模型调用前，行为记忆图按上一步的动作和工具结果检索：HNSW 召回输入邻域，按对应输出聚簇，首跳按工具结果与边向量的相似度打分，后续按转移频率展开。默认返回最多三条、每条最多三跳的候选路径，只在当次调用中显示。30 天没有参与查询的向量过期。`plugins/tool/bekko` 提供中英文 CPU 编码，可通过 `MFH_BEKKO_DIR` 指定含 tokenizer.json 和 onnx/model.onnx 的本地目录，否则从 Hugging Face 获取模型。
+内容原文失效时，先用 `memory search` 核对，再用 `memory replace '完整旧原文' '完整新原文'` 精确修订。同一规则若有两种写法，可用 `memory replace '旧原文一' '旧原文二' '唯一新原文'` 合并。只替换明确列出的旧原文；相似的其他条目保留，均未命中时不新增。行为分支的删除仍使用 `memory forget ID`。
+
+收到带文本的渠道消息时，runtime 将本步同一渠道会话的消息合并，用各会话自己的正文分别查找小鱼通过 `memory add` 主动保存的行为分支。每个会话有关联时最多带入两条“动作、条件、后继”，在当前回合保持可见，收尾时移除；无匹配或关闭行为记忆时不提示。这使新会话在还没有工具结果时也能用上过去学到的判断。`finish.steps` 产生的工具轨迹仍参与后续路径查询，不作为新消息的主动学习提示。升级前未记载来源的记录继续支持 `query` 和 `cases`，不推测其来源。
+
+若本次输入带入了已学分支，发回同一渠道会话的首条文本先留作草稿，不实际发送。模型用下一次调用对照用户的条件检查建议，再调用 `message` 交付；未交付的草稿不能用 `finish` 收尾。其他会话的发送、无命中的回复不增加这一步。 若带入经验的 local 会话尚无确认送达的文本便尝试收尾，会收到一次提醒，可补发到正确会话；无须答复时仍可静默结束。
+
+每次模型调用前，行为记忆图按上一步的动作和工具结果检索，只沿真实有向边展开。首跳用样本可信度加权求工具结果的边向量，按匹配度打分，再乘边内平均可信度；后续跳按各输出簇的样本权重总和估计转移概率。输出簇中心仍是未加权均值归一化；围绕中心补全输入、命名节点，再沿这些输入的真实出边展开。`finish` 是终点。
+
+默认返回最多三条、每条最多三跳，仅当步显示。模型选择工具后，memory 将实际 description 与每个展示路径的第一跳输出中心比较（并行工具取最接近者）。同一请求每条真实转移最多更新一次：`w += learning_rate × s × (y − w)`；`s` 是样本输出与中心的相似度，`y` 是实际选择与中心的相似度，两者截在 [0,1]。不完整响应、被拒绝的收尾及无有效动作不更新。`memory query`、案例提示、内容搜索本身不提供选择反馈。
+
+Web「记忆」可设初始可信度、学习率、删除线、保护线和 TTL 倍率。默认新样本权重 0.5，低于 0.1 删除，达到 0.9 免于 TTL 删除。从保护区跌回时重新计时。未保护样本的保留天数在基础天数的 0.25～1.75 倍间随权重线性增长；基础值默认为 30 天。内容记忆独立按基础天数计时。可信度衡量能否预测下一步，不衡量结果质量。`plugins/tool/bekko` 提供中英文 CPU 编码，模型目录可通过 `MFH_BEKKO_DIR` 指定。
 
 上下文压缩默认关闭。开启后按 `threshold_tokens` 或 `context_window - reserve_tokens` 触发摘要，保留最近约 `keep_recent_tokens`；即使关闭主动压缩，临近窗口也会兜底压缩，真实溢出时会强制压缩并重试。压缩前会移除当前 turn 的临时块，压缩后按原顺序恢复 turn prefix、仍有效的 `attachment` 和尚未满足的 `expect`，放在当前 turn 保留内容之前。
 
@@ -190,7 +200,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
     "enabled": false
   },
   "memory": {
-    "enabled": true, "input_radius": 0.18, "output_radius": 0.16, "neighbors": 64, "width": 3, "depth": 3
+    "enabled": true, "ttl_days": 30, "input_radius": 0.18, "output_radius": 0.16, "neighbors": 64, "width": 3, "depth": 3
   },
   "context_warning_percent": 50,
   "task_archive_grace_hours": 24,
@@ -215,7 +225,7 @@ multi-freehand mcp call demo some_tool '{"key":"value"}'
 
 - 模型按 `model_routing.agents.<id>`、`model_routing.roles.<chat|task>` 的顺序选择；未配置角色默认和 Agent 覆盖的 Agent 无法调用模型；`agent_settings.<id>.reasoning_effort` 设置推理强度。
 - `compaction` 默认关闭；支持 `enabled`、`threshold_tokens`、`reserve_tokens`、`keep_recent_tokens` 和 `model_overrides`。
-- `memory.enabled` 和检索参数均可在 Web 设置的「行为记忆」中修改。
+- `memory.enabled` 和检索参数均可在 Web 设置的「记忆」中修改。
 - `context_warning_percent` 默认 `50`，设为 `0` 关闭上下文占用提醒。
 - `task_archive_grace_hours` 默认 `24`（1 天），同时控制 Task 清理提醒的结束时间阈值和 `merge` 延迟归档的宽限时间；设为 `0` 时结束即可归档。
 - `budget` 控制高余额定期唤醒：只有目标 Chat 空闲且余额高于 `thresholdYuan` 时才发送唤醒消息；`enabled` 为布尔值，其余金额和秒数为数字。

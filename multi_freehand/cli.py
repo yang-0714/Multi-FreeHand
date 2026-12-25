@@ -101,10 +101,14 @@ def cmd_status(_args: argparse.Namespace) -> int:
 
 
 def cmd_memory(args: argparse.Namespace) -> int:
-    if args.operation == "store":
-        payload = {"action": "memory_store", "text": args.text}
+    if args.operation in ("store", "patterns", "cases"):
+        payload = {"action": "memory_" + args.operation, "text": args.text}
+    elif args.operation == "forget":
+        payload = {"action": "memory_forget", "id": args.id}
     elif args.operation == "search":
         payload = {"action": "memory_search", "query": args.query}
+    elif args.operation == "replace":
+        payload = {"action": "memory_replace", "old": args.old, "new": args.new}
     else:
         payload = {"action": "memory_" + args.operation, "input": args.input, "tool_result": args.tool_result}
         if args.operation == "add":
@@ -382,11 +386,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     mem = sub.add_parser("memory", help="store and recall content or learn next actions")
     ops = mem.add_subparsers(dest="operation", required=True)
+    p = ops.add_parser("cases", help="recall comparable stored transitions for a situation")
+    p.add_argument("text", help="the decision and its circumstances")
+    p.set_defaults(func=cmd_memory)
+    p = ops.add_parser("patterns", help="find stored behavior patterns containing literal text")
+    p.add_argument("text", help="substring of the action, observation or next action")
+    p.set_defaults(func=cmd_memory)
+    p = ops.add_parser("forget", help="delete all samples of one exact behavior pattern")
+    p.add_argument("id", type=int, help="pattern id returned by memory patterns")
+    p.set_defaults(func=cmd_memory)
     p = ops.add_parser("store", help="save a text entry to instance content memory")
     p.add_argument("text", help="original text to remember")
     p.set_defaults(func=cmd_memory)
     p = ops.add_parser("search", help="retrieve explicitly stored text by semantic similarity")
     p.add_argument("query", help="text or natural-language question")
+    p.set_defaults(func=cmd_memory)
+    p = ops.add_parser("replace", help="replace exact content memory text; does not modify behavior")
+    p.add_argument("old", nargs="+", help="one or more complete stored texts returned by search")
+    p.add_argument("new", help="corrected original text")
     p.set_defaults(func=cmd_memory)
     for op, help_text in (("add", "store one transition"), ("query", "recall possible next actions")):
         p = ops.add_parser(op, help=help_text)

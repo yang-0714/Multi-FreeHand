@@ -246,7 +246,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
         "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
-        "memory": "Trajectory retrieval: enabled, input_radius, output_radius, min_result_similarity, temperature, neighbors, width and depth.",
+        "memory": "Content TTL and behavior base retention: ttl_days. Behavior prediction: enabled, input_radius, output_radius, min_result_similarity, temperature, neighbors, width and depth. Confidence: initial_weight, learning_rate, delete_weight, protect_weight, ttl_min_factor and ttl_max_factor.",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
@@ -288,7 +288,7 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
         "type": "function",
         "name": "finish",
         "description": (
-            "End the current turn without sending a message. Call it alone "
+            "End the current turn without sending a message. If an answer or artifact was requested, deliver it with `message` first. Call it alone "
             "once all pending expectations are met. Plain text alone does not end the turn."
         ),
         "parameters": {
@@ -298,8 +298,10 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
                     "type": "array",
                     "items": {"type": "string"},
                     "description": (
-                        'Select only steps worth repeating in a similar situation (e.g. ["1.2"]). '
-                        'Skip routine acknowledgments. Use [] if none qualify.'
+                        'Select a step (e.g. "1.2") when its actual result helps decide the next action in another case. '
+                        'Routine setup, reading instructions and acknowledgments normally do not qualify. '
+                        'Use [] if none qualify. For a reusable correction, save the corrected decision via the memory skill '
+                        'before finishing; step IDs alone cannot express it.'
                     ),
                 },
                 "description": {
@@ -449,8 +451,9 @@ def fork_tool_spec() -> dict[str, Any]:
         "type": "function",
         "name": "fork",
         "description": (
-            "Delegate an independent subtask to a new Task. Returns its agent address. The Task starts when you send it an assignment "
-            "with `message`. It inherits the conversation up to the branch point, excluding the Chat turn "
+            "Create a Task only for distinct work you need someone else to do. Do a short practice exercise yourself. "
+            "Returns the new agent address; next, send it an assignment with `message` to start its work. "
+            "It inherits the conversation up to the branch point, excluding the Chat turn "
             "prefix and temporary turn context. Only Chat agents can call `fork`."
         ),
         "parameters": {
@@ -1010,6 +1013,9 @@ class Agent:
         self.model_adapter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         self._turn_prefix_item: dict[str, Any] | None = None
         self.turn_blocks: list[dict[str, Any]] = []
+        self.incoming_situations: dict[tuple[str, str], list[str]] = {}
+        self.learned_reply_checks: dict[tuple[str, str], str | None] = {}
+        self.unanswered_reminders: set[tuple[str, str]] = set()
         self.instance_home: Path | None = None   # Multi-FreeHand home (set by the Worker)
         self.turn_expect_pending: Callable[[str], bool] | None = None
         self.log_to_stderr = True
@@ -1273,18 +1279,43 @@ class Agent:
         return trajectory.visible_steps(self.meta, native)
 
     def _step_context(self, previous, cfg):
+        ticket = ()
         lines = [self.status_line() if self.cfg.get("status_line", True) else f"[harness] step {self._visible_step}"]
-        if previous and cfg["enabled"]:
+        incoming, self.incoming_situations = self.incoming_situations, {}
+        if (previous or incoming) and cfg["enabled"]:
             try:
                 graph = _memory.service(self.instance_home or self.state_dir.parent).graph
-                paths = [p for _, x, r in previous for p in graph.query(x, r, cfg)]
-                if paths:
-                    lines.append("Possible paths inferred from past experience:\n" + "\n".join(dict.fromkeys(paths)))
+                for peer, texts in incoming.items():
+                    cases = graph.cases("\n".join(texts), cfg, learned_only=True)
+                    if cases:
+                        self.learned_reply_checks.setdefault(peer, None)
+                        text = (f"[harness] Previously learned decisions for {json.dumps(peer, ensure_ascii=False)} "
+                                "(action, condition, next action). "
+                                "Before recommending a change, identify what the user wants to keep unchanged. "
+                                "If that is ambiguous, lead with an option that works under both readings, or ask "
+                                "which requirement is fixed. Offer a choice that relaxes a requirement only as "
+                                "a conditional alternative. Verify your example against the requirement.\n"
+                                + "\n".join(json.dumps([c["input"], c["tool_result"], c["output"]], ensure_ascii=False)
+                                            for c in cases))
+                        item = self.append_note(text)
+                        self.turn_blocks.append({"kind": "learned", "item": item, "text": text, "peer": peer})
+                if previous:
+                    paths, ticket = graph.suggest([(x, r) for _, x, r in previous], cfg)
+                    if paths:
+                        lines.append("Possible paths inferred from past experience:\n" + "\n".join(paths))
             except Exception as exc:
                 self.journal("memory_query_error", error=str(exc))
         self._step_note = self.provider.note("\n".join(lines))
         self.items.append(self._step_note)
         self._step_hints.append(self._step_note)
+        return ticket
+
+    def _report_choice(self, ticket, descriptions, cfg):
+        if ticket and descriptions:
+            try:
+                _memory.service(self.instance_home or self.state_dir.parent).graph.feedback(ticket, descriptions, cfg)
+            except Exception as exc:
+                self.journal("memory_feedback_error", error=str(exc))
 
     def _turn_block_active(self, block: dict[str, Any]) -> bool:
         if block.get("kind") != "expect":
@@ -2360,11 +2391,13 @@ class Agent:
             return self._run_turn(interactive)
         finally:
             self.notes.clear()
+            self.learned_reply_checks.clear()
+            self.unanswered_reminders.clear()
             self._step_hints = []
             self._turn_input_items = []
             self.discard_ephemeral_notes()
 
-    def _execute_tools(self, calls) -> list[trajectory.ToolResult]:
+    def _execute_tools(self, calls, chosen) -> list[trajectory.ToolResult]:
         results = []
         for k, call in enumerate(calls, 1):
             self._check_cancel()
@@ -2382,6 +2415,8 @@ class Agent:
             self.observe("tool_start", name=name, args=args,
                          output=str(self.out_path(k)) if name == "bash" and result is None else None)
             if result is None:
+                if (name == "bash" or name in self.tool_handlers) and isinstance(description, str) and description.strip():
+                    chosen.append(description)
                 try:
                     if name == "bash":
                         result = self.tool_bash(args, k)
@@ -2524,7 +2559,7 @@ class Agent:
             self._visible_step, self._trace_step = history.number_step(m["turn"] - start_turn)
             view = self._visible_steps()
             cfg = {**_memory.DEFAULTS, **self.cfg.get("memory", {})}
-            self._step_context(previous, cfg)
+            ticket = self._step_context(previous, cfg)
             previous = []
             try:
                 resp = self._model_call_for_step()
@@ -2587,6 +2622,7 @@ class Agent:
                     except InvalidFinish as exc:
                         note = f"[harness] {exc}"
                     else:
+                        self._report_choice(ticket, [summary], cfg)
                         return ("replied" if interactive else "done"), summary
                 self.items.extend(item for item in new_items if item.get("role") == "user")
                 if resp.get("status") == "incomplete":
@@ -2602,7 +2638,10 @@ class Agent:
                 self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
-            previous = self._execute_tools(calls)
+            chosen = []
+            previous = self._execute_tools(calls, chosen)
+            if resp.get("status") != "incomplete":
+                self._report_choice(ticket, chosen, cfg)
             history.record(self._visible_step, previous, len(calls))
             self.load_transcript_if_edited(when="mid-turn")
             warning = self._context_warning()

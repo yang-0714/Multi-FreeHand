@@ -335,7 +335,38 @@
             <input id="contextWarningPercent" type="number" step="1" min="0" max="100" placeholder="50" aria-label="压缩提示阈值百分比">
           </div>
           <p class="lede" id="compactionStatus" role="status" hidden></p>
-          <h3>行为记忆</h3>
+          <h3>记忆</h3>
+          <div class="card">
+            <div class="what">
+              <b>记忆保留天数</b>
+              <span>内容记忆使用此期限；行为记忆以此为基础，按可信度调整实际保留期。</span>
+            </div>
+            <input id="memoryTtlDays" type="number" step="1" min="1" placeholder="30" aria-label="记忆保留天数">
+          </div>
+          <div class="card">
+            <div class="what"><b>新样本可信度</b><span>每条新写入的行为从这个权重开始，修改不影响已有样本。</span></div>
+            <input id="memoryInitialWeight" type="number" step="any" min="0" max="1" placeholder="0.5" aria-label="新样本可信度">
+          </div>
+          <div class="card">
+            <div class="what"><b>反馈学习率</b><span>越大越快跟随实际动作；设为 0 仅预测，不调权。</span></div>
+            <input id="memoryLearningRate" type="number" step="any" min="0" max="1" placeholder="0.1" aria-label="反馈学习率">
+          </div>
+          <div class="card">
+            <div class="what"><b>删除线</b><span>低于此可信度的行为样本会被删除。</span></div>
+            <input id="memoryDeleteWeight" type="number" step="any" min="0" max="1" placeholder="0.1" aria-label="删除线">
+          </div>
+          <div class="card">
+            <div class="what"><b>保护线</b><span>达到此值不因超时删除；跌回后重新计时。</span></div>
+            <input id="memoryProtectWeight" type="number" step="any" min="0" max="1" placeholder="0.9" aria-label="保护线">
+          </div>
+          <div class="card">
+            <div class="what"><b>最低保留倍率</b><span>行为可信度在删除线时，保留基础天数的这个倍数。</span></div>
+            <input id="memoryTtlMinFactor" type="number" step="any" min="0" placeholder="0.25" aria-label="最低保留倍率">
+          </div>
+          <div class="card">
+            <div class="what"><b>最高保留倍率</b><span>可信度接近保护线时的保留倍数；中间按权重线性变化。</span></div>
+            <input id="memoryTtlMaxFactor" type="number" step="any" min="0" placeholder="1.75" aria-label="最高保留倍率">
+          </div>
           <div class="card">
             <div class="what">
               <b>行为记忆</b>
@@ -1440,6 +1471,13 @@ function renderRuntimeSettings(force) {
   $('compactionEnabled').setAttribute('aria-checked', String(Boolean(comp.enabled)));
   $('statusLineEnabled').setAttribute('aria-checked', String(runtime.statusLine !== false));
   $('memoryEnabled').setAttribute('aria-checked', String(Boolean(mem.enabled)));
+  setRuntimeInput('memoryTtlDays', mem.ttl_days, force);
+  setRuntimeInput('memoryInitialWeight', mem.initial_weight, force);
+  setRuntimeInput('memoryLearningRate', mem.learning_rate, force);
+  setRuntimeInput('memoryDeleteWeight', mem.delete_weight, force);
+  setRuntimeInput('memoryProtectWeight', mem.protect_weight, force);
+  setRuntimeInput('memoryTtlMinFactor', mem.ttl_min_factor, force);
+  setRuntimeInput('memoryTtlMaxFactor', mem.ttl_max_factor, force);
   setRuntimeInput('memoryInputRadius', mem.input_radius, force);
   setRuntimeInput('memoryOutputRadius', mem.output_radius, force);
   setRuntimeInput('memoryMinResultSimilarity', mem.min_result_similarity, force);
@@ -4215,6 +4253,13 @@ bindRuntimeNumber('wakeCap', 'wake', 'capYuan', 'wakeStatus', '唤醒设置已�
 bindRuntimeNumber('wakeRefill', 'wake', 'refillYuanPerMinute', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeThreshold', 'wake', 'thresholdYuan', 'wakeStatus', '唤醒设置已保存');
 bindRuntimeNumber('wakeInterval', 'wake', 'intervalSeconds', 'wakeStatus', '唤醒设置已保存');
+bindRuntimeNumber('memoryTtlDays', 'memory', 'ttl_days', 'memoryStatus', '记忆保留天数已保存');
+bindRuntimeNumber('memoryInitialWeight', 'memory', 'initial_weight', 'memoryStatus', '行为可信度设置已保存');
+bindRuntimeNumber('memoryLearningRate', 'memory', 'learning_rate', 'memoryStatus', '行为可信度设置已保存');
+bindRuntimeNumber('memoryDeleteWeight', 'memory', 'delete_weight', 'memoryStatus', '行为可信度设置已保存');
+bindRuntimeNumber('memoryProtectWeight', 'memory', 'protect_weight', 'memoryStatus', '行为可信度设置已保存');
+bindRuntimeNumber('memoryTtlMinFactor', 'memory', 'ttl_min_factor', 'memoryStatus', '行为可信度设置已保存');
+bindRuntimeNumber('memoryTtlMaxFactor', 'memory', 'ttl_max_factor', 'memoryStatus', '行为可信度设置已保存');
 bindRuntimeNumber('memoryInputRadius', 'memory', 'input_radius', 'memoryStatus', '行为记忆设置已保存');
 bindRuntimeNumber('memoryOutputRadius', 'memory', 'output_radius', 'memoryStatus', '行为记忆设置已保存');
 bindRuntimeNumber('memoryMinResultSimilarity', 'memory', 'min_result_similarity', 'memoryStatus', '行为记忆设置已保存');

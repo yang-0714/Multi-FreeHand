@@ -43,7 +43,7 @@ class TrajectoryTests(unittest.TestCase):
             agent = Agent(Path(tmp))
             agent.save_transcript()
             memory = service.return_value
-            memory.graph.query.side_effect = [["first hint"], [], []]
+            memory.graph.suggest.side_effect = [(["first hint"], ("ticket",)), ([], ()), ([], ())]
             agent.tool_bash = lambda args, _: args["command"]
             outputs = iter([
                 [call("bash", command="A", description="alpha")],
@@ -62,6 +62,8 @@ class TrajectoryTests(unittest.TestCase):
             self.assertEqual(agent.run_turn(), ("done", "all done"))
             memory.enqueue.assert_called_once_with([("alpha", "A", "beta"), ("gamma", "C", "finish")])
             self.assertIn("first hint", requests[1])
+            memory.graph.feedback.assert_called_once()
+            self.assertEqual(memory.graph.feedback.call_args.args[:2], (("ticket",), ["beta"]))
             self.assertNotIn("first hint", requests[2])
             self.assertIn("retained tool step IDs", requests[4])
             self.assertEqual(agent.run_turn(), ("done", "second turn"))
@@ -75,7 +77,7 @@ class TrajectoryTests(unittest.TestCase):
             agent = Agent(Path(tmp))
             agent.save_transcript()
             memory = service.return_value
-            memory.graph.query.return_value = []
+            memory.graph.suggest.return_value = ([], ())
             agent.tool_bash = lambda args, _: args["command"]
             outputs = iter([
                 [call("bash", command="A", description="alpha")],
@@ -204,3 +206,143 @@ class TrajectoryTests(unittest.TestCase):
                 self.assertEqual(paths, ["find → decode"])
             with patch("time.time", return_value=100.0 + 31 * 86400):
                 self.assertEqual(g.query("debug", "html", DEFAULTS), [])
+
+    def test_completed_node_names_and_directed_hops(self):
+        import numpy as np
+        from multi_freehand.runtime.memory import DEFAULTS
+        from multi_freehand.runtime.memory_graph import Graph
+        groups = [("查书",), ("按作者核对这本书", "按作者核对候选书籍", "按作者核对同名书"),
+                  ("阅读目录",), ("无关起点",), ("结束检查",), ("成功",)]
+        vectors = {t: np.eye(len(groups), dtype="float32")[i] for i, group in enumerate(groups) for t in group}
+        with tempfile.TemporaryDirectory() as tmp:
+            g = Graph(Path(tmp), lambda texts: np.stack([vectors[t] for t in texts]))
+            self.addCleanup(g.db.close)
+            g.insert([("查书", "成功", "按作者核对这本书"),
+                      ("按作者核对候选书籍", "成功", "阅读目录"),
+                      ("按作者核对同名书", "成功", "结束检查"),
+                      ("无关起点", "成功", "按作者核对这本书")])
+            self.assertEqual(g.query("查书", "成功", {**DEFAULTS, "depth": 1}), ["按作者核对"])
+            self.assertEqual(set(g.query("查书", "成功", DEFAULTS)),
+                             {"按作者核对 → 阅读目录", "按作者核对 → 结束检查"})
+            self.assertEqual(g.query("阅读目录", "成功", DEFAULTS), [])
+
+    def test_similar_cases_rank_observations_and_only_renew_returned_records(self):
+        import numpy as np
+        from multi_freehand.runtime.memory import DEFAULTS
+        from multi_freehand.runtime.memory_graph import Graph
+
+        def encode(texts):
+            return np.array([[1, 0] if t in ("new situation", "matching condition") else [0, 1]
+                             for t in texts], dtype="float32")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            g = Graph(Path(tmp), encode)
+            self.addCleanup(g.db.close)
+            with patch("time.time", return_value=0):
+                g.insert([("same action", "other condition", str(i)) for i in range(6)]
+                         + [("same action", "matching condition", "alternative")])
+            with patch("time.time", return_value=20 * 86400):
+                self.assertEqual(g.query("new situation", "matching condition", DEFAULTS), [])
+                hits = g.cases("new situation", DEFAULTS)
+                self.assertEqual(len(hits), 5)
+                self.assertEqual(hits[0]["output"], "alternative")
+            with patch("time.time", return_value=31 * 86400):
+                self.assertEqual({e["output"] for e in g.patterns("same action", DEFAULTS)},
+                                 {e["output"] for e in hits})
+
+    def test_new_message_hints_use_only_related_learned_decisions(self):
+        import numpy as np
+        from multi_freehand.runtime.memory import DEFAULTS
+        from multi_freehand.runtime.memory_graph import Graph
+
+        def encode(texts):
+            return np.array([[0, 1] if t == "translation" else [1, 0] for t in texts], dtype="float32")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            g = Graph(Path(tmp), encode)
+            self.addCleanup(g.db.close)
+            cfg = {**DEFAULTS, "neighbors": 1}
+            g.insert([("open manual", "ok", "list files")] * 5)
+            self.assertEqual(g.cases("question", cfg, learned_only=True), [])
+            g.insert([("decision", "condition", "changed action")], learned=True)
+            self.assertEqual([c["output"] for c in g.cases("question", cfg, learned_only=True)], ["changed action"])
+            self.assertEqual(g.cases("translation", cfg, learned_only=True), [])
+            g.forget(g.patterns("decision", cfg)[0]["id"])
+            self.assertEqual(g.cases("question", cfg, learned_only=True), [])
+
+    def test_learned_decision_is_available_through_delivery_but_not_retained(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("multi_freehand.runtime.memory.service") as service:
+            agent = Agent(Path(tmp))
+            agent.save_transcript()
+            graph = service.return_value.graph
+            graph.cases.return_value = [dict(input="compare", tool_result="fixed palette", output="retain its members")]
+            graph.suggest.return_value = ([], ())
+            agent.incoming_situations[("channel:local:default:viewer", "a")] = ["new question"]
+            agent.tool_bash = lambda *_: "ok"
+            outputs = iter(([call("bash", command="pwd", description="inspect")],
+                            [call("finish", steps=[], description="done")]))
+            seen = []
+            def model():
+                seen.append("retain its members" in "\n".join(map(item_text, agent.items)))
+                return {"output": next(outputs), "status": "completed"}
+            agent.call_model = model
+            self.assertEqual(agent.run_turn(), ("done", "done"))
+            self.assertEqual(seen, [True, True])
+            self.assertNotIn("retain its members", "\n".join(map(item_text, agent.items)))
+            self.assertEqual(graph.cases.call_count, 1)
+
+    def test_batch_recall_keeps_distinct_conversations_and_split_messages(self):
+        from unittest.mock import Mock
+        from multi_freehand.runtime import memory
+        from multi_freehand.runtime.worker import Worker
+        target = "channel:local:default:viewer"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(memory, "service") as service:
+            agent = Agent(Path(tmp))
+            w = Worker(Mock(), {"id": "chat-local-default", "kind": "chat"})
+            graph = service.return_value.graph
+            graph.cases.side_effect = lambda text, *_, **kw: [dict(input="check", tool_result=text, output="decision")]
+            for cid, text in (("warehouse","closed box"), ("editor","verbatim quote"), ("warehouse","three items")):
+                w._append_delivery(agent, dict(source=target, message=dict(text=text, conversation_id=cid)))
+            agent._step_context([], memory.DEFAULTS)
+            self.assertEqual(set(agent.learned_reply_checks), {(target,"warehouse"), (target,"editor")})
+            self.assertCountEqual([c.args[0] for c in graph.cases.call_args_list], ["closed box\nthree items", "verbatim quote"])
+            hints = [b["text"] for b in agent.turn_blocks if b["kind"] == "learned"]
+            self.assertTrue(any("warehouse" in h and "closed box" in h and "verbatim quote" not in h for h in hints))
+            self.assertTrue(any("editor" in h and "verbatim quote" in h and "closed box" not in h for h in hints))
+
+    def test_reviewed_reply_is_sent_once_to_its_own_conversation(self):
+        from unittest.mock import Mock
+        from types import SimpleNamespace
+        from multi_freehand.runtime.worker import Worker
+
+        router = Mock()
+        router.send.return_value = {"ok": True}
+        router.turn_pending_expects.return_value = []
+        w = Worker(router, {"id": "chat-local-default", "kind": "chat"})
+        target = "channel:local:default:viewer"
+        w._agent = SimpleNamespace(_trace_step="1.1.1", learned_reply_checks={(target, "a"): None})
+        def reply(cid, text):
+            return w._tool_message(dict(source=w.address, target=target, message=dict(conversation_id=cid, text=text)), 1)
+        for _ in range(2):
+            self.assertIn("nothing was sent", reply("a", "draft"))
+        router.send.assert_not_called()
+        self.assertTrue(w._before_turn_end(w._agent, ""))
+        self.assertTrue(json.loads(reply("b", "other"))["ok"])
+        self.assertTrue(w._before_turn_end(w._agent, ""))
+        w._agent._trace_step = "1.1.2"
+        self.assertTrue(json.loads(reply("a", "checked"))["ok"])
+        self.assertIsNone(w._before_turn_end(w._agent, ""))
+        self.assertEqual([c.args[0]["message"]["text"] for c in router.send.call_args_list], ["other", "checked"])
+
+    def test_no_delivery_reminder_targets_original_chat_but_allows_silent_finish(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from multi_freehand.runtime.worker import Worker
+        router = Mock()
+        router.turn_pending_expects.return_value = []
+        w = Worker(router, {"id": "chat-local-default", "kind": "chat"})
+        a = SimpleNamespace(learned_reply_checks={("channel:local:default:viewer","correct-id"):None},
+                            unanswered_reminders=set())
+        self.assertIn("correct-id", w._before_turn_end(a, ""))
+        self.assertIsNone(w._before_turn_end(a, ""))
+        router.send.assert_not_called()

@@ -6385,6 +6385,9 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(runtime["taskArchiveGraceHours"], 24)
         self.assertEqual(runtime["memory"], {
             "enabled": True,
+            "ttl_days": 30,
+            "initial_weight": 0.5, "learning_rate": 0.1, "delete_weight": 0.1,
+            "protect_weight": 0.9, "ttl_min_factor": 0.25, "ttl_max_factor": 1.75,
             "input_radius": 0.18,
             "output_radius": 0.16,
             "min_result_similarity": 0.55,
@@ -6420,6 +6423,9 @@ class MultiFreehandTests(unittest.TestCase):
                 "taskArchiveGraceHours": 12,
                 "memory": {
                     "enabled": False,
+                    "ttl_days": 7,
+                    "initial_weight": 0.4, "learning_rate": 0.2, "delete_weight": 0.05,
+                    "protect_weight": 0.8, "ttl_min_factor": 0.5, "ttl_max_factor": 3,
                     "input_radius": 0.25,
                     "output_radius": 0.2,
                     "min_result_similarity": 0.6,
@@ -6449,6 +6455,9 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(updated["taskArchiveGraceHours"], 12)
         self.assertEqual(updated["memory"], {
             "enabled": False,
+            "ttl_days": 7,
+            "initial_weight": 0.4, "learning_rate": 0.2, "delete_weight": 0.05,
+            "protect_weight": 0.8, "ttl_min_factor": 0.5, "ttl_max_factor": 3,
             "input_radius": 0.25,
             "output_radius": 0.2,
             "min_result_similarity": 0.6,
@@ -6537,6 +6546,10 @@ class MultiFreehandTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 viewer.update_runtime_settings(self.home, {"statusLine": bad_status})
         for bad_memory in (
+            {"ttl_days": 0},
+            {"ttl_days": 1.5},
+            {"learning_rate": -0.1}, {"delete_weight": 0.9}, {"initial_weight": 0.02},
+            {"protect_weight": 1.1}, {"ttl_min_factor": 0}, {"ttl_min_factor": 5, "ttl_max_factor": 2},
             {"input_radius": 2.1},
             {"output_radius": -0.1},
             {"min_result_similarity": 1.1},

@@ -21,17 +21,25 @@ def dispatch(router: Router, body: dict[str, Any]) -> dict[str, Any]:
         return {"inserted": 1}
     if action == "memory_search":
         return {"matches": content_search.search(router.home, body.get("query"))}
-    if action in ("memory_add", "memory_query"):
-        settings = memory.settings(config.read_config(router.home).get("memory"))
+    if action == "memory_replace":
+        return {"replaced": content_search.replace(router.home, body.get("old"), body.get("new"))}
+    if action == "memory_patterns":
+        return {"patterns": memory.service(router.home).graph.patterns(body.get("text"), memory.instance_settings(router.home))}
+    if action == "memory_forget":
+        return {"deleted": memory.service(router.home).graph.forget(body.get("id"))}
+    if action in ("memory_add", "memory_query", "memory_cases"):
+        settings = memory.instance_settings(router.home)
         if not settings["enabled"]:
             raise ValueError("behavior memory is disabled for this instance")
+        if action == "memory_cases":
+            return {"cases": memory.service(router.home).graph.cases(body.get("text"), settings)}
         fields = ("input", "tool_result", "output") if action == "memory_add" else ("input", "tool_result")
         for field in fields:
             if not isinstance(body.get(field), str) or not body[field].strip():
                 raise ValueError(f"{field} must be nonempty text")
         graph = memory.service(router.home).graph
         if action == "memory_add":
-            graph.insert([(body["input"], body["tool_result"], body["output"])])
+            graph.insert([(body["input"], body["tool_result"], body["output"])], learned=True, cfg=settings)
             return {"inserted": 1}
         return {"paths": graph.query(body["input"], body["tool_result"], settings)}
     if action == "agent_list":

@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable
 
-from . import config as cfg, memory
+from . import config as cfg, content_search, memory
 
 DEFAULTS = {
     "trace_days": 14,
@@ -437,8 +437,11 @@ def cleanup(
     states = home / "states"
     if not states.is_dir():
         return dict(report)
+    memory_cfg = memory.settings(config.get("memory"))
     if (states / "memory" / "graph.sqlite3").is_file():
-        memory.service(home).graph.expire(current)
+        memory.service(home).graph.expire(memory_cfg, current)
+    if (states / "memory" / "content.sqlite3").is_file():
+        content_search.expire(home, memory.expiry_cutoff(memory_cfg, current))
     for state in sorted(states.iterdir()):
         if not state.is_dir():
             continue

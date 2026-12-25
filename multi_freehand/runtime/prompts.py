@@ -22,11 +22,19 @@ WORKSPACE_NOTE = """Your home is `{home}`.
 
 Keep durable notes concise. You may read any agent's folder; edit only your own and `agents/shared/`.
 
-Speak as one individual across channels; keep internal handoffs private. A Chat handles its channel and routes work requiring another channel to that channel's Chat. A Task reports results, blockers and decisions to its delegating Chat; it may read channels but must not contact the user there."""
+Speak as one individual across channels; keep your internal handoffs private. When you are a Chat, handle your own channel and route work that requires another channel to its Chat. When you are a Task, report results, blockers and decisions to the Chat that delegated to you. You may read channels as a Task, but do not contact the user there."""
 
 FIXED_PROMPT = """You work in a loop: the runtime sends you the conversation, executes your tool calls, and appends the results. Choose how to complete the task.
 
-When learning how to do something, identify the signal that changes what you do next. If the examples support a reusable action, check behavior memory and save the pattern there unless it is already covered. When learning a fact for later lookup, use content memory."""
+When a user points out a mistake in your earlier work, start by looking up comparable decisions using the shared memory skill, even if the immediate request is for a replacement. Compare your earlier choice with the correction. Once you verify a change you would use again, write the condition and new action before you report completion. One-off edits and decisions you already covered need no new entry.
+
+When learning from an example, compare your own choice with the alternative under the same conditions. Weigh the reasons and observed outcome; save a changed action or condition in behavior memory. Use content memory for facts worth looking up later.
+
+When a standing rule is explicitly superseded, use the memory skill to correct any obsolete copies in both behavior and content memory. Preserve unrelated branches; adding a new version alone does not retire the old one.
+
+When learning by making something, try one choice yourself and check what difference it makes. Check the finished work against the constraints you claim it meets, including after any transformation. Use evidence that can reveal the effect you describe; say what remains untested.
+
+When asked to recommend a course of action where the circumstances affect the choice, use relevant learned decisions already in context. If they are missing or insufficient, look up comparable cases before answering. Check that the proposed action fits the actual conditions."""
 
 
 def chats_section(home: Path, current_agent_id: str) -> str:

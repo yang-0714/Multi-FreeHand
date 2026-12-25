@@ -336,6 +336,12 @@ class Worker:
     def _append_delivery(self, agent: Any, delivery: dict[str, Any]) -> None:
         source = delivery.get("source")
         body = delivery.get("message")
+        if isinstance(source, str) and source.startswith("channel:") and isinstance(body, dict):
+            text = body.get("text")
+            if isinstance(text, str) and text.strip():
+                cid = body.get("conversation_id")
+                peer = (source, cid if isinstance(cid, str) else "")
+                agent.incoming_situations.setdefault(peer, []).append(text.strip())
         if isinstance(source, str) and source.startswith("channel:local:") and isinstance(body, dict):
             cid = body.get("conversation_id")
             if isinstance(cid, str) and cid:
@@ -387,10 +393,25 @@ class Worker:
                 if len(cids) > 1:
                     return "message: multiple local conversations; specify the inbound conversation_id"
                 args = {**args, "message": {**body, "conversation_id": next(iter(cids))}}
+        checks = getattr(self._agent, "learned_reply_checks", {})
+        peer = None
+        if isinstance(target, str) and isinstance(body, dict) and isinstance(body.get("text"), str):
+            cid = args["message"].get("conversation_id")
+            peer = (target, cid if isinstance(cid, str) else "")
+        if peer in checks and (checks[peer] is None or checks[peer] == self._agent._trace_step):
+            checks[peer] = self._agent._trace_step
+            return ("Draft only; nothing was sent. Before delivering it, test your main recommendation on a concrete "
+                    "example against what this user asked to preserve, using the recalled condition. Does the first "
+                    "recommendation silently relax that condition? If so, lead with a compatible action or ask what "
+                    "may change. Apply current rules as stated; do not invent exceptions or treat a completed change "
+                    "as another prerequisite. Preserve required field values and verbatim quotes. Do not claim an external update "
+                    "unless it succeeded. Send only the requested result using message.")
         try:
             result = self.router.send(args, caller=self.address)
         except Exception as exc:  # noqa: BLE001
             return f"message: {exc}"
+        if result.get("ok", True):
+            checks.pop(peer, None)
         return json.dumps({"ok": True, **result}, ensure_ascii=False)
 
     def _fork_snapshot(self, agent: Any, boundary: int) -> list[dict[str, Any]]:
@@ -529,6 +550,15 @@ class Worker:
         return self.router.turn_expect_count(self.id, [delivery_id]) > 0
 
     def _before_turn_end(self, agent: Any, reply: str) -> str | None:
+        if any(step is not None for step in getattr(agent, "learned_reply_checks", {}).values()):
+            return "[harness] Your draft has not been delivered. Send your checked reply to the original conversation before finishing."
+        missing = {peer for peer in getattr(agent, "learned_reply_checks", {})
+                   if peer[0].startswith("channel:local:") and peer[1]} - getattr(agent, "unanswered_reminders", set())
+        if missing:
+            agent.unanswered_reminders.update(missing)
+            return ("[harness] No text reply was delivered to these incoming local conversations: "
+                    + json.dumps(sorted(missing), ensure_ascii=False)
+                    + ". If a result was requested, send it there before finishing. If no reply was requested, finish silently.")
         pending = self.router.turn_pending_expects(self.id, self._turn_delivery_ids)
         if not pending:
             return None
