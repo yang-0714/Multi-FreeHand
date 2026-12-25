@@ -1222,12 +1222,10 @@ class MultiFreehandTests(unittest.TestCase):
             message_props["message"]["description"],
             "Key-value fields kept in the recipient's conversation history.",
         )
-        self.assertEqual(
-            message_props["expect"]["description"],
-            "Fields an agent must include in its reply before ending the turn. Use a flat object: "
-            "a string describes the requested field and requires a non-empty reply value; "
-            "other values must match exactly.",
-        )
+        expect_desc = message_props["expect"]["description"]
+        for phrase in ("information or a decision", "final report that needs no reply",
+                       "flat object", "non-empty reply value", "other values must match exactly"):
+            self.assertIn(phrase, expect_desc)
         delivery_desc = message_props["delivery"]["description"]
         for mode in ("queue", "steer", "remind"):
             self.assertIn(mode, delivery_desc)

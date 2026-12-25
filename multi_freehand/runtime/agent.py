@@ -297,7 +297,10 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
                 "steps": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": 'Choose the steps you think are worth remembering (e.g. ["1.2"]).',
+                    "description": (
+                        'Select only steps worth repeating in a similar situation (e.g. ["1.2"]). '
+                        'Skip routine acknowledgments. Use [] if none qualify.'
+                    ),
                 },
                 "description": {
                     "type": "string",
@@ -395,7 +398,9 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
                 "expect": {
                     "type": "object",
                     "description": (
-                        "Fields an agent must include in its reply before ending the turn. Use a flat object: "
+                        "Use only when you need information or a decision from the recipient to proceed. "
+                        "Omit it for a final report that needs no reply. "
+                        "The recipient must reply with these fields before ending its turn. Use a flat object: "
                         "a string describes the requested field and requires a non-empty reply value; "
                         "other values must match exactly."
                     ),
