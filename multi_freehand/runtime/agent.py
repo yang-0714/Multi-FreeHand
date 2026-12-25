@@ -298,10 +298,8 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
                     "type": "array",
                     "items": {"type": "string"},
                     "description": (
-                        'Select a step (e.g. "1.2") when its actual result helps decide the next action in another case. '
-                        'Routine setup, reading instructions and acknowledgments normally do not qualify. '
-                        'Use [] if none qualify. For a reusable correction, save the corrected decision via the memory skill '
-                        'before finishing; step IDs alone cannot express it.'
+                        'Choose the currently visible tool steps you consider worth remembering. '
+                        'List their IDs (e.g. ["1.2"]), or use [] if none are worth remembering.'
                     ),
                 },
                 "description": {
@@ -353,8 +351,10 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "name": "message",
         "description": (
             "Send a message to an agent or an external channel. Returns an id once the message is accepted. "
-            "Skip courtesy replies such as 'received' or 'confirmed' unless confirmation was requested "
-            "or communicates a decision or a change in status."
+            "Skip courtesy replies such as 'received' or 'confirmed' unless confirmation was requested. "
+            "After sending a Task its assignment, let it report back; do not repeat a pending request just to prompt a reply. "
+            "When a Task reports back to you as a Chat, use its result to continue the work or answer the user. "
+            "Reply to the Task only if you need something from it or it explicitly asked for acknowledgment."
         ),
         "parameters": {
             "type": "object",
