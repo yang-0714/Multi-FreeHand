@@ -262,6 +262,7 @@ class Worker:
                 agent.bash_env = self._bash_env()
                 agent.workdir = self.home
                 agent.instance_home = self.home
+                agent.instance_space = self.router.instance_space
                 agent.tool_handlers = {"message": self._tool_message, "fork": self._tool_fork, "merge": self._tool_merge}
                 self._last_merge_hint = ""
                 agent.before_step = self._before_step

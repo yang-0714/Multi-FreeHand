@@ -256,6 +256,9 @@ class Router:
         self._budget_lock = threading.Lock()
         self._wake_lock = threading.Lock()
         self._usage_tracker = ModelUsageTracker(self.home)
+        self._space_lock = threading.Lock()
+        self._space_refresh_at = 0.0
+        self._home_bytes = 0
         # Router 邮箱：活跃投递与延时队列；pending requests 统一跟踪 agent/channel 的超时与 expect。
         self._mailboxes = MailboxRuntime(self.home)
         self._state_lock = threading.RLock()
@@ -702,6 +705,14 @@ class Router:
         except Exception as exc:  # noqa: BLE001
             self._poll_log(component="router", error=f"budget poll failed: {exc}")
             return []
+
+    def instance_space(self, config: dict) -> tuple[float, float]:
+        """Used GiB and retention cap; share one directory scan per minute across workers."""
+        with self._space_lock:
+            if time.monotonic() >= self._space_refresh_at:
+                self._home_bytes = retention.home_bytes(self.home)
+                self._space_refresh_at = time.monotonic() + 60
+            return self._home_bytes / 1024**3, retention.settings(config)["maxHomeGb"]
 
     def new_agent(self, root: Path, agent_id: str) -> Any:
         return self.agent_factory(Path(root), agent_id)

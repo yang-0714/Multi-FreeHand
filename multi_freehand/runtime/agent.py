@@ -1019,6 +1019,7 @@ class Agent:
         self.turn_blocks: list[dict[str, Any]] = []
         self.incoming_observations: list[trajectory.Observation] = []
         self.instance_home: Path | None = None   # Multi-FreeHand home (set by the Worker)
+        self.instance_space: Callable[[dict], tuple[float, float]] | None = None
         self.turn_expect_pending: Callable[[str], bool] | None = None
         self.log_to_stderr = True
         self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
@@ -2264,7 +2265,6 @@ class Agent:
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def _end_step(self, outcome, started, usage, step_cost_usd, memory_status):
-        m = self.meta
         step_cost = f"¥{step_cost_usd * self.usd_to_cny:.4f}" if step_cost_usd is not None else "n/a"
         configured_window = self.configured_context_window()
         window = f" / {configured_window:,}" if configured_window is not None else ""
@@ -2272,9 +2272,13 @@ class Agent:
                     f"(cached {(usage.get('input_tokens_details') or {}).get('cached_tokens', 0):,}) "
                     f"out {usage['output_tokens']:,}" if usage and 'input_tokens' in usage and 'output_tokens' in usage
                     else "usage: n/a")
-        line = (f"[harness] step {self._visible_step} {outcome} | {measured} | step time: {time.monotonic() - started:.1f}s "
-                f"| step cost: {step_cost} | total in {m['input_tokens']:,} (cached {m['cached_tokens']:,}) "
-                f"out {m['output_tokens']:,} | memory: {memory_status}")
+        elapsed = time.monotonic() - started
+        space = ""
+        if self.instance_space:
+            used, cap = self.instance_space(self.cfg)
+            space = f" | instance space: {used:.2f} / {cap:.2f} GiB"
+        line = (f"[harness] step {self._visible_step} {outcome} | {measured} | step time: {elapsed:.1f}s "
+                f"| step cost: {step_cost}{space} | memory: {memory_status}")
         self.append_note(line, step_hint=False)
         self.trace.note(self._req, "step_status", step=self._trace_step, text=line)
         self.log(line.removeprefix("[harness] "))
@@ -2527,6 +2531,7 @@ class Agent:
         start_turn = m["turn"]
         previous = []
         last_warning = ""
+        space_warning_active = False
         empty_replies = 0
         overflow_compacted = False
         while True:
@@ -2566,6 +2571,16 @@ class Agent:
             started = time.monotonic()
             self.append_note(f"[harness] step {self._visible_step}")
             self.flush_notes()
+            if self.instance_space:
+                used, cap = self.instance_space(self.cfg)
+                high = used > 0.8 * cap
+                if high and not space_warning_active:
+                    self._append_request_note(
+                        f"[harness] Instance space exceeds 80% ({used:.2f} / {cap:.2f} GiB). "
+                        "Clean up unused files in your workspace, including temporary outputs and duplicates. "
+                        "Remove shared files only after checking that no agent still needs them. Keep required deliverables."
+                    )
+                space_warning_active = high
             view = self._visible_steps()
             cfg = {**_memory.DEFAULTS, **self.cfg.get("memory", {})}
             origin = trajectory.step_origin(previous, self.incoming_observations)

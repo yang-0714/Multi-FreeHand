@@ -13,6 +13,27 @@ def call(name, **args):
 
 
 class TrajectoryTests(unittest.TestCase):
+    def test_space_warning_at_step_start_on_crossing_even_with_status_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = Agent(Path(tmp))
+            agent.cfg.update(status_line=False, memory={"enabled": False})
+            samples = iter([8, 8.1, 9, 7, 8.2, 9])
+            agent.instance_space = lambda _: (next(samples), 10)
+            agent.tool_bash = lambda *_: "done"
+            seen = []
+            def model():
+                hints = [item_text(item) for item in agent.items if "Instance space exceeds" in item_text(item)]
+                seen.append(hints)
+                action = (call("finish", steps=[], description="done") if len(seen) >= 5
+                          else call("bash", command="pwd", description=f"inspect {len(seen)}"))
+                return {"status": "completed", "output": [action]}
+            agent.call_model = model
+            for _ in range(2):
+                self.assertEqual(agent.run_turn(), ("done", "done"))
+            self.assertEqual(list(map(len, seen)), [0, 1, 0, 0, 1, 1])
+            self.assertIn("8.10 / 10.00 GiB", seen[1][0])
+            self.assertIn("shared files", seen[1][0])
+
     def test_only_finish_ends_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             agent = Agent(Path(tmp))
@@ -109,7 +130,7 @@ class TrajectoryTests(unittest.TestCase):
             self.assertEqual([n["step"] for n in statuses], [r["step"] for r in records])
             self.assertIn("memory: no match", statuses[1]["text"])
             self.assertIn("in 200 (cached 0) out 5", statuses[1]["text"])
-            self.assertIn("total in 300 (cached 0) out 10", statuses[1]["text"])
+            self.assertNotIn("total in", statuses[1]["text"])
             self.assertIn("step cost: ¥0.1300", statuses[1]["text"])
             self.assertNotIn("total cost:", statuses[1]["text"])
             self.assertNotIn("session elapsed:", statuses[1]["text"])

@@ -2814,6 +2814,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertIn("[harness] step", seen[0])
         self.assertIn("step time:", seen[0])
+        self.assertRegex(seen[0], r"instance space: \d+\.\d{2} / 10\.00 GiB")
         self.assertIn("[attachment from channel:local:test-sender", seen[0])
         self.assertIn("attachment-only-brief", seen[0])
         transcript = transcript_text(self.home, cfg.session_dir(self.home, alice["id"]))
