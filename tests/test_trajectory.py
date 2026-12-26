@@ -111,7 +111,8 @@ class TrajectoryTests(unittest.TestCase):
             self.assertIn("in 200 (cached 0) out 5", statuses[1]["text"])
             self.assertIn("total in 300 (cached 0) out 10", statuses[1]["text"])
             self.assertIn("step cost: ¥0.1300", statuses[1]["text"])
-            self.assertIn("total cost: ¥0.20", statuses[1]["text"])
+            self.assertNotIn("total cost:", statuses[1]["text"])
+            self.assertNotIn("session elapsed:", statuses[1]["text"])
             self.assertIn("step 1.5 completed", statuses[4]["text"])
             self.assertIn("skipped (no input)", statuses[-1]["text"])
             self.assertEqual([(r["step"], r["visible_step"]) for r in (records[0],records[-1])],

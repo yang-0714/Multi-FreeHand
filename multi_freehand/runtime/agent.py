@@ -2266,7 +2266,6 @@ class Agent:
     def _end_step(self, outcome, started, usage, step_cost_usd, memory_status):
         m = self.meta
         step_cost = f"¥{step_cost_usd * self.usd_to_cny:.4f}" if step_cost_usd is not None else "n/a"
-        total_cost = f"¥{m['cost_usd'] * self.usd_to_cny:.2f}" if m.get("cost_known", True) else "n/a"
         configured_window = self.configured_context_window()
         window = f" / {configured_window:,}" if configured_window is not None else ""
         measured = (f"context {usage['input_tokens']:,}{window} tokens | in {usage['input_tokens']:,} "
@@ -2275,8 +2274,7 @@ class Agent:
                     else "usage: n/a")
         line = (f"[harness] step {self._visible_step} {outcome} | {measured} | step time: {time.monotonic() - started:.1f}s "
                 f"| step cost: {step_cost} | total in {m['input_tokens']:,} (cached {m['cached_tokens']:,}) "
-                f"out {m['output_tokens']:,} | total cost: {total_cost} "
-                f"| session elapsed: {(now() - m['t0']) / 60:.1f} min | memory: {memory_status}")
+                f"out {m['output_tokens']:,} | memory: {memory_status}")
         self.append_note(line, step_hint=False)
         self.trace.note(self._req, "step_status", step=self._trace_step, text=line)
         self.log(line.removeprefix("[harness] "))

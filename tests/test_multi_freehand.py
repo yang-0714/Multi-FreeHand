@@ -846,7 +846,7 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertIn("[harness] Unread messages are queued", captured[1])
         self.assertIn("Fork a Task", captured[1])
         self.assertIn("Finish this turn", captured[1])
-        self.assertNotIn("session elapsed:", captured[1])
+        self.assertNotIn("step time:", captured[1])
 
     def test_channel_receive_marks_delivery_for_pending_hint(self) -> None:
         alice = self.create_chat("local", "alice")
@@ -2814,12 +2814,11 @@ class MultiFreehandTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertIn("[harness] step", seen[0])
         self.assertIn("step time:", seen[0])
-        self.assertIn("session elapsed:", seen[0])
         self.assertIn("[attachment from channel:local:test-sender", seen[0])
         self.assertIn("attachment-only-brief", seen[0])
         transcript = transcript_text(self.home, cfg.session_dir(self.home, alice["id"]))
         self.assertNotIn("[harness] step", transcript)
-        self.assertNotIn("session elapsed:", transcript)
+        self.assertNotIn("step time:", transcript)
         self.assertNotIn("attachment-only-brief", transcript)
         self.assertIn("tool-output", transcript)
         self.assertIn("final answer", transcript)
