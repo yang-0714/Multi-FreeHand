@@ -55,6 +55,7 @@ except ImportError:
 
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
+    from . import budget as _budget
     from . import providers as _providers
     from . import compaction as _compaction
     from . import shellenv as _shellenv
@@ -64,6 +65,7 @@ try:                                   # imported as freehand.runtime.agent
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
+    import budget as _budget
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
@@ -953,6 +955,7 @@ class Agent:
         for d in (self.log_dir, self.state_dir, self.out_dir):
             d.mkdir(parents=True, exist_ok=True)
         self.cfg: dict[str, Any] = dict(DEFAULT_CONFIG)
+        self.usd_to_cny = _budget.NUMERIC_DEFAULTS["usdToCny"]
         self.prompt: str = ""
         self.items: list[dict[str, Any]] = []
         self.transcript_sha: str = ""
@@ -1171,6 +1174,7 @@ class Agent:
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
             data["memory"] = _memory.settings(data.get("memory"))
+            self.usd_to_cny = _budget.settings(data.get("budget", {}))["usdToCny"]
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] Invalid config.json ({exc}). Previous settings remain active.")
             return
@@ -1985,7 +1989,7 @@ class Agent:
         return (f"the request used {inp + out:,} tokens (input {inp:,}, output {out:,}), "
                 f"exceeding the configured context window of {window:,} tokens")
 
-    def account(self, resp: dict[str, Any]) -> None:
+    def account(self, resp: dict[str, Any]) -> float | None:
         u = resp.get("usage") or {}
         inp = int(u.get("input_tokens") or 0)
         cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
@@ -2025,6 +2029,7 @@ class Agent:
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+        return cost if has_cost and u else None
 
     def compaction_event(self, kind: str, **fields: Any) -> None:
         self.journal(kind, **fields)
@@ -2258,18 +2263,20 @@ class Agent:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
-    def _end_step(self, outcome, started, usage, memory_status):
+    def _end_step(self, outcome, started, usage, step_cost_usd, memory_status):
         m = self.meta
-        cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
+        step_cost = f"¥{step_cost_usd * self.usd_to_cny:.4f}" if step_cost_usd is not None else "n/a"
+        total_cost = f"¥{m['cost_usd'] * self.usd_to_cny:.2f}" if m.get("cost_known", True) else "n/a"
         configured_window = self.configured_context_window()
         window = f" / {configured_window:,}" if configured_window is not None else ""
         measured = (f"context {usage['input_tokens']:,}{window} tokens | in {usage['input_tokens']:,} "
                     f"(cached {(usage.get('input_tokens_details') or {}).get('cached_tokens', 0):,}) "
                     f"out {usage['output_tokens']:,}" if usage and 'input_tokens' in usage and 'output_tokens' in usage
                     else "usage: n/a")
-        line = (f"[harness] step {self._visible_step} {outcome} | {measured} | {time.monotonic()-started:.1f}s "
-                f"| total in {m['input_tokens']:,} (cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} "
-                f"| {(now() - m['t0']) / 60:.1f} min elapsed | memory: {memory_status}")
+        line = (f"[harness] step {self._visible_step} {outcome} | {measured} | step time: {time.monotonic() - started:.1f}s "
+                f"| step cost: {step_cost} | total in {m['input_tokens']:,} (cached {m['cached_tokens']:,}) "
+                f"out {m['output_tokens']:,} | total cost: {total_cost} "
+                f"| session elapsed: {(now() - m['t0']) / 60:.1f} min | memory: {memory_status}")
         self.append_note(line, step_hint=False)
         self.trace.note(self._req, "step_status", step=self._trace_step, text=line)
         self.log(line.removeprefix("[harness] "))
@@ -2567,6 +2574,7 @@ class Agent:
             ticket, match = self._step_context(origin, cfg)
             suggested = bool(ticket)
             usage = None
+            step_cost_usd = None
 
             def end_step(outcome="completed", descriptions=()):
                 score = self._report_choice(ticket, descriptions, cfg)
@@ -2575,7 +2583,7 @@ class Agent:
                 detail = match
                 if suggested:
                     detail += " | best match: " + ("n/a" if score is None else f"{score:.2f}")
-                self._end_step(outcome, started, usage, detail)
+                self._end_step(outcome, started, usage, step_cost_usd, detail)
 
             try:
                 resp = self._model_call_for_step()
@@ -2601,7 +2609,7 @@ class Agent:
                 self.incoming_observations.extend((t, t) for t in texts if t.strip())
                 origin = trajectory.step_origin(previous, self.incoming_observations)
                 ticket = ()
-            self.account(resp)
+            step_cost_usd = self.account(resp)
             usage = resp.get("usage")
             self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             self.save_meta()

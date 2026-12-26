@@ -45,6 +45,10 @@ class TrajectoryTests(unittest.TestCase):
             memory = service.return_value
             memory.graph.suggest.side_effect = [(["first hint"], ("ticket",)), ([], ()), ([], ()), ([], ())]
             memory.graph.feedback.return_value = .84
+            (Path(tmp) / "config.json").write_text(json.dumps({
+                "budget": {"usdToCny": 6.5}, "pricing_per_token": {"input": .0001}
+            }))
+            agent.load_config()
             agent.tool_bash = lambda args, _: args["command"]
             outputs = iter([
                 [call("bash", command="A", description="alpha")],
@@ -106,6 +110,8 @@ class TrajectoryTests(unittest.TestCase):
             self.assertIn("memory: no match", statuses[1]["text"])
             self.assertIn("in 200 (cached 0) out 5", statuses[1]["text"])
             self.assertIn("total in 300 (cached 0) out 10", statuses[1]["text"])
+            self.assertIn("step cost: ¥0.1300", statuses[1]["text"])
+            self.assertIn("total cost: ¥0.20", statuses[1]["text"])
             self.assertIn("step 1.5 completed", statuses[4]["text"])
             self.assertIn("skipped (no input)", statuses[-1]["text"])
             self.assertEqual([(r["step"], r["visible_step"]) for r in (records[0],records[-1])],

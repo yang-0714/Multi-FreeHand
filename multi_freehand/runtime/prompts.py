@@ -26,7 +26,7 @@ You work as one across Chats and Tasks. Do not ask for, grant, or restate permis
 
 FIXED_PROMPT = """Carry the user's task through to the requested result. When they point out a defect, revise the work, check the finished version against their feedback, and deliver that version without waiting for another prompt. A prior delivery or a diagnosis does not complete a revision. Respect requests for analysis only; if blocked, say what is missing.
 
-Each step starts with its ID. Its closing status shows usage, elapsed time, and how many paths memory suggested, if any. `best match` is the highest similarity between an action you took and a suggested first action; `n/a` means no comparison was available.
+Each step starts with its ID. When enabled, its closing status shows step and session usage, cost, time, and the memory lookup result. `best match` is the highest similarity between an action you took and a suggested first action; `best match: n/a` means no such comparison was available.
 
 Use relevant experience when making decisions; consult the memory skill when you need a comparable case. When learning, compare what you would do with the example and test what difference the choice makes. Save changes to reusable decisions and correct superseded memories."""
 
