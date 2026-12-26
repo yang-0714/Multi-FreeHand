@@ -298,9 +298,11 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
                     "type": "array",
                     "items": {"type": "string"},
                     "description": (
-                        'Which result challenged what you expected? Which action unlocked what followed? '
-                        'Select actions worth recalling when the same cues return: what would remembering them help you achieve or avoid? '
-                        'Use the ID shown at the start of each selected step (e.g. ["1.2"]), or [] for none.'
+                        'The starting point is what you expected before acting and what you already knew mattered most to the goal. '
+                        'Looking back, a step may have changed your expectations, explained why later events unfolded as they did, '
+                        'or verified something you knew was important from the start. '
+                        'This list contains the IDs of the actions you actually took that are worth remembering in the same situation. '
+                        'Each ID appears at the start of its step (e.g. ["1.2"]); [] means none.'
                     ),
                 },
                 "description": {
