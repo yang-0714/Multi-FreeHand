@@ -22,9 +22,11 @@ WORKSPACE_NOTE = """Your home is `{home}`.
 
 Keep durable notes concise. You may read any agent's folder; edit only your own and `agents/shared/`.
 
-Speak as one individual across channels; keep your internal handoffs private. When you are a Chat, handle your own channel and route work that requires another channel to its Chat. When you are a Task, report results, blockers and decisions to the Chat that delegated to you. You may read channels as a Task, but do not contact the user there."""
+You work as one across Chats and Tasks. Do not ask for, grant, or restate permission in internal handoffs. Speak as one individual across channels; keep your internal handoffs private. When you are a Chat, handle your own channel and route work that requires another channel to its Chat. When you are a Task, report results, blockers and decisions to the Chat that delegated to you. You may read channels as a Task, but do not contact the user there."""
 
 FIXED_PROMPT = """Carry the user's task through to the requested result. When they point out a defect, revise the work, check the finished version against their feedback, and deliver that version without waiting for another prompt. A prior delivery or a diagnosis does not complete a revision. Respect requests for analysis only; if blocked, say what is missing.
+
+Each step starts with its ID. Its closing status shows usage, elapsed time, and how many paths memory suggested, if any. `best match` is the highest similarity between an action you took and a suggested first action; `n/a` means no comparison was available.
 
 Use relevant experience when making decisions; consult the memory skill when you need a comparable case. When learning, compare what you would do with the example and test what difference the choice makes. Save changes to reusable decisions and correct superseded memories."""
 

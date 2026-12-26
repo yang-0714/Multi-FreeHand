@@ -683,7 +683,7 @@ class Router:
                 "target": selected_address,
                 "description": "budget high wake",
                 "delivery": "queue",
-                "message": {"text": "You are awake."},
+                "message": {"text": "You are awake. This is your free time. You decide what to do next; no permission is needed."},
                 "attachment": {"budget": budget_payload, "recomand": custom_prompt},
             }
             state["lastSentAt"] = now_ms

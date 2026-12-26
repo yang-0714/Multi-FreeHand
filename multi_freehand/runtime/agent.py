@@ -251,7 +251,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
         "image_max_bytes": "largest image file attached from the person's message (pasted, dropped or named)",
-        "status_line": "show context, tokens, cost and elapsed time next to the visible step ID for this request",
+        "status_line": "show usage, elapsed time and behavior memory matches at the end of each step",
         "max_turns": "maximum loop iterations per run or user message; null = unlimited",
         "max_cost_usd": "the loop stops when the accumulated cost exceeds this; null = unlimited",
         "pricing_per_token": "USD per token used for the cost shown to you: input, cached_input, output and optionally "
@@ -298,8 +298,9 @@ def tool_specs(user: str = "user") -> list[dict[str, Any]]:
                     "type": "array",
                     "items": {"type": "string"},
                     "description": (
-                        'Which actions from the visible tool steps are worth remembering? '
-                        'List the IDs of the steps where you took those actions (e.g. ["1.2"]), or [] for none.'
+                        'Which result challenged what you expected? Which action unlocked what followed? '
+                        'Select actions worth recalling when the same cues return: what would remembering them help you achieve or avoid? '
+                        'Use the ID shown at the start of each selected step (e.g. ["1.2"]), or [] for none.'
                     ),
                 },
                 "description": {
@@ -351,8 +352,8 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "name": "message",
         "description": (
             "Send a message to an agent or an external channel. Returns an id once the message is accepted. "
-            "Use message only to transfer useful information: a Chat sends its Task only requirements, and a Task sends its Chat only results. "
-            "Do not send acknowledgements, confirmations, or similar handshake messages; they waste tokens."
+            "Use message only to transfer useful information: assignments, constraints, results, or blockers. "
+            "Do not send acknowledgements, confirmations, or similar handshake messages."
         ),
         "parameters": {
             "type": "object",
@@ -398,7 +399,7 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
                 "expect": {
                     "type": "object",
                     "description": (
-                        "Use only when you need information or a decision from the recipient to proceed. "
+                        "Use only when you need information or a decision about the work to continue. "
                         "Omit it for a final report that needs no reply. "
                         "The recipient must reply with these fields before ending its turn. Use a flat object: "
                         "a string describes the requested field and requires a non-empty reply value; "
@@ -1219,12 +1220,13 @@ class Agent:
             self.save_transcript()
             self.save_meta()
 
-    def append_note(self, text: str) -> dict[str, Any]:
+    def append_note(self, text: str, *, step_hint: bool = True) -> dict[str, Any]:
         """A turn-scoped harness note. It is visible to the model during this turn and removed when the turn ends."""
         note = self.provider.note(text)
         self.items.append(note)
         self._ephemeral_note_items.append(note)
-        self._step_hints.append(note)
+        if step_hint:
+            self._step_hints.append(note)
         return note
 
     def append_step_input(self, item: dict[str, Any]) -> None:
@@ -1281,23 +1283,25 @@ class Agent:
         self._step_hints.append(note)
 
     def _step_context(self, origin, cfg):
-        ticket = ()
-        self.append_note(self.status_line() if self.cfg.get("status_line", True)
-                         else f"[harness] step {self._visible_step}")
-        if origin and cfg["enabled"]:
-            try:
-                graph = _memory.service(self.instance_home or self.state_dir.parent).graph
-                paths, ticket = graph.suggest(origin, cfg)
-                if paths:
-                    self._append_request_note("Possible actions inferred from past experience:\n" + "\n".join(paths))
-            except Exception as exc:
-                self.journal("memory_query_error", error=str(exc))
-        return ticket
+        if not cfg["enabled"]:
+            return (), "disabled"
+        if not origin:
+            return (), "skipped (no input)"
+        try:
+            graph = _memory.service(self.instance_home or self.state_dir.parent).graph
+            paths, ticket = graph.suggest(origin, cfg)
+            if paths:
+                self._append_request_note("Possible actions inferred from past experience:\n" + "\n".join(paths))
+                return ticket, f"{len(paths)} path" + ("s" if len(paths) != 1 else "")
+            return (), "no match"
+        except Exception as exc:
+            self.journal("memory_query_error", error=str(exc))
+            return (), "query error"
 
     def _report_choice(self, ticket, descriptions, cfg):
         if ticket and descriptions:
             try:
-                _memory.service(self.instance_home or self.state_dir.parent).graph.feedback(ticket, descriptions, cfg)
+                return _memory.service(self.instance_home or self.state_dir.parent).graph.feedback(ticket, descriptions, cfg)
             except Exception as exc:
                 self.journal("memory_feedback_error", error=str(exc))
 
@@ -2252,14 +2256,21 @@ class Agent:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
-    def status_line(self) -> str:
+    def _end_step(self, outcome, started, usage, memory_status):
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         configured_window = self.configured_context_window()
         window = f" / {configured_window:,}" if configured_window is not None else ""
-        return (f"[harness] step {self._visible_step} | context {m['last_context_tokens']:,}{window} tokens | total in {m['input_tokens']:,} "
-                f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
-                f"{(now() - m['t0']) / 60:.1f} min elapsed")
+        measured = (f"context {usage['input_tokens']:,}{window} tokens | in {usage['input_tokens']:,} "
+                    f"(cached {(usage.get('input_tokens_details') or {}).get('cached_tokens', 0):,}) "
+                    f"out {usage['output_tokens']:,}" if usage and 'input_tokens' in usage and 'output_tokens' in usage
+                    else "usage: n/a")
+        line = (f"[harness] step {self._visible_step} {outcome} | {measured} | {time.monotonic()-started:.1f}s "
+                f"| total in {m['input_tokens']:,} (cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} "
+                f"| {(now() - m['t0']) / 60:.1f} min elapsed | memory: {memory_status}")
+        self.append_note(line, step_hint=False)
+        self.trace.note(self._req, "step_status", step=self._trace_step, text=line)
+        self.log(line.removeprefix("[harness] "))
 
     def _context_warning(self) -> str:
         configured_window = self.configured_context_window()
@@ -2524,7 +2535,6 @@ class Agent:
             if self.before_step:
                 self.before_step(self)
             # Step results and newly arrived notices share one injection before the next request.
-            self.flush_notes()
             for text, images in self.take_pending():
                 if text.strip():
                     self.incoming_observations.append((text, text))
@@ -2546,13 +2556,32 @@ class Agent:
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self)
             self._visible_step, self._trace_step = history.number_step(m["turn"] - start_turn)
+            started = time.monotonic()
+            self.append_note(f"[harness] step {self._visible_step}")
+            self.flush_notes()
             view = self._visible_steps()
             cfg = {**_memory.DEFAULTS, **self.cfg.get("memory", {})}
             origin = trajectory.step_origin(previous, self.incoming_observations)
-            ticket = self._step_context(origin, cfg)
+            ticket, match = self._step_context(origin, cfg)
+            suggested = bool(ticket)
+            usage = None
+
+            def end_step(outcome="completed", descriptions=()):
+                score = self._report_choice(ticket, descriptions, cfg)
+                if not self.cfg.get("status_line", True):
+                    return
+                detail = match
+                if suggested:
+                    detail += " | best match: " + ("n/a" if score is None else f"{score:.2f}")
+                self._end_step(outcome, started, usage, detail)
+
             try:
                 resp = self._model_call_for_step()
+            except (Cancelled, KeyboardInterrupt):
+                end_step("interrupted")
+                raise
             except ModelError as exc:
+                end_step("failed")
                 decision = self._handle_request_error(exc, overflow_compacted=overflow_compacted)
                 if not isinstance(decision, RequestRetry):
                     return decision
@@ -2560,6 +2589,7 @@ class Agent:
                     overflow_compacted = True
                 continue
             except _auth.NeedLogin as exc:
+                end_step("failed")
                 return "error", str(exc)
             self.edited_pending = False      # the API accepted what we sent
             if resp.get("_steered"):
@@ -2570,10 +2600,12 @@ class Agent:
                 origin = trajectory.step_origin(previous, self.incoming_observations)
                 ticket = ()
             self.account(resp)
+            usage = resp.get("usage")
             self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             self.save_meta()
             overflow_detail = self.context_window_exceeded(resp)
             if overflow_detail is not None:
+                end_step("context overflow")
                 self.observe("context_overflow", error=overflow_detail, turn=m["turn"])
                 if not overflow_compacted and self.compact_context(force=True):
                     overflow_compacted = True
@@ -2584,6 +2616,7 @@ class Agent:
             overflow_compacted = False
             refused = self.handle_refusal(resp)
             if refused:
+                end_step("refused")
                 self.save_transcript()
                 self.save_meta()
                 return "stopped_refusal", refused
@@ -2593,6 +2626,7 @@ class Agent:
                 # or extra harness notes to the context; the trace and usage keep every attempt.
                 gate = self.before_turn_end(self, "") if self.before_turn_end else None
                 self.notes.append(gate or "[harness] Use the finish tool to end this turn.")
+                end_step("empty response")
                 empty_replies += 1
                 self.items.extend(item for item in new_items if item.get("role") == "user")
                 self.save_transcript()
@@ -2618,12 +2652,14 @@ class Agent:
                     except InvalidFinish as exc:
                         note = f"[harness] {exc}"
                     else:
-                        self._report_choice(ticket, [summary], cfg)
+                        end_step(descriptions=[summary])
                         return ("replied" if interactive else "done"), summary
                 self.items.extend(item for item in new_items if item.get("role") == "user")
                 if resp.get("status") == "incomplete":
                     self.notes.append("[harness] the model response was cut off.")
                 self.notes.append(note or "[harness] Use the finish tool to end this turn.")
+                end_step("incomplete" if resp.get("status") == "incomplete" else
+                         "finish rejected" if wants_finish else "completed")
                 self.save_transcript()
                 self.save_meta()
                 continue
@@ -2635,18 +2671,23 @@ class Agent:
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
             chosen = []
-            previous = self._execute_tools(calls, chosen)
-            if resp.get("status") != "incomplete":
-                self._report_choice(ticket, chosen, cfg)
+            try:
+                previous = self._execute_tools(calls, chosen)
+            except (Cancelled, KeyboardInterrupt):
+                end_step("interrupted")
+                raise
             history.record(self._visible_step, origin, previous, len(calls))
             self.load_transcript_if_edited(when="mid-turn")
+            if resp.get("status") == "incomplete":
+                end_step("incomplete")
+            else:
+                end_step(descriptions=chosen)
             warning = self._context_warning()
             if warning and warning != last_warning:
                 self.notes.append(warning)
             last_warning = warning
             self.save_transcript()
             self.save_meta()
-            self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
 
 
 def main() -> int:

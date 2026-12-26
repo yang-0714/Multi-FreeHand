@@ -1299,6 +1299,12 @@ def step_context(home: Path, line_id: str, step_id: str, context_window: int | N
     step_segments.extend(dict(segment) for segment in output_segments)
     step_segments.extend(_step_result_segments(reader, step_key))
     step_segments = _order_step_segments(step_segments)
+    for note in reader.notes:
+        if note.get("kind") == "step_status" and note.get("step") == step_key:
+            text = note["text"]
+            step_segments.append({"key": "step-status", "label": "步骤结束状态", "role": "developer",
+                                  "source": "runtime", "tokens": _estimate(text),
+                                  "content": [{"type": "text", "text": text}]})
     output_estimate = sum(segment["tokens"] for segment in output_segments)
     usage = _usage_to_viewer(response_rec.get("usage")) if response_rec is not None else None
     input_tokens = usage["inputTokens"] if usage else 0

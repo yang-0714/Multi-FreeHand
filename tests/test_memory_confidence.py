@@ -28,10 +28,14 @@ class ConfidenceTests(unittest.TestCase):
         g.insert([("A","H","B"),("A","H","B2"),("B","H","C"),("B","H","D"),("E","H","B")])
         paths, ticket = g.suggest([("A","H"),("A","H")], DEFAULTS)
         self.assertEqual(len(paths), 2)
-        g.feedback(ticket, ["C","B"], DEFAULTS)
+        score = g.feedback(ticket, ["C","B"], DEFAULTS)
         center = self.vec["B"] + self.vec["B2"]
         center /= np.linalg.norm(center)
         y = center @ self.vec["B"]
+        self.assertAlmostEqual(score, y)
+        weights_before = self.weights()
+        self.assertAlmostEqual(g.feedback(ticket, ["B"], {**DEFAULTS, "learning_rate": 0}), y)
+        self.assertEqual(self.weights(), weights_before)
         weights = self.weights()
         for i,text in [(1,"B"),(2,"B2")]:
             self.assertAlmostEqual(weights[i], .5+.1*(center @ self.vec[text])*(y-.5))

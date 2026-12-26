@@ -44,6 +44,7 @@ class TrajectoryTests(unittest.TestCase):
             agent.save_transcript()
             memory = service.return_value
             memory.graph.suggest.side_effect = [(["first hint"], ("ticket",)), ([], ()), ([], ()), ([], ())]
+            memory.graph.feedback.return_value = .84
             agent.tool_bash = lambda args, _: args["command"]
             outputs = iter([
                 [call("bash", command="A", description="alpha")],
@@ -67,7 +68,8 @@ class TrajectoryTests(unittest.TestCase):
             def model():
                 requests.append("\n".join(map(item_text, agent.items)))
                 agent.sending({"input": agent.items}, "input")
-                return {"output": next(outputs), "status": "completed"}
+                return {"output": next(outputs), "status": "completed",
+                        "usage": {"input_tokens": 100 * len(requests), "output_tokens": 5}}
             agent.call_model = model
             self.assertEqual(agent.run_turn(), ("done", "all done"))
             samples = [("start", "initial request", "alpha"),
@@ -95,8 +97,42 @@ class TrajectoryTests(unittest.TestCase):
             self.assertNotIn("Possible actions", first[0])
             self.assertEqual(first[1], "Possible actions inferred from past experience:\nfirst hint")
             self.assertEqual(len(second), 1)
+            self.assertEqual(first[0], "[harness] step 1.1")
+            self.assertNotIn("1.1 completed", requests[0])
+            self.assertIn("1.1 completed", requests[1])
+            self.assertIn("memory: 1 path | best match: 0.84", requests[1])
+            statuses = [n for n in reader.notes if n["kind"] == "step_status"]
+            self.assertEqual([n["step"] for n in statuses], [r["step"] for r in records])
+            self.assertIn("memory: no match", statuses[1]["text"])
+            self.assertIn("in 200 (cached 0) out 5", statuses[1]["text"])
+            self.assertIn("total in 300 (cached 0) out 10", statuses[1]["text"])
+            self.assertIn("step 1.5 completed", statuses[4]["text"])
+            self.assertIn("skipped (no input)", statuses[-1]["text"])
             self.assertEqual([(r["step"], r["visible_step"]) for r in (records[0],records[-1])],
                              [("1.1.1", "1.1"), ("1.2.1", "2.1")])
+
+    def test_query_error_is_not_a_miss_and_hidden_status_preserves_suggestions(self):
+        from multi_freehand.runtime import calltrace
+        with tempfile.TemporaryDirectory() as tmp, patch("multi_freehand.runtime.memory.service") as service:
+            agent = Agent(Path(tmp))
+            graph = service.return_value.graph
+            graph.suggest.side_effect = [ValueError("encoder unavailable"), (["check"], ("ticket",))]
+            def model():
+                agent.sending({"input": agent.items}, "input")
+                return {"status": "completed", "output": [call("finish", steps=[], description="checked")]}
+            agent.call_model = model
+            for show in (True, False):
+                agent.cfg["status_line"] = show
+                agent.incoming_observations.append(("inspect", "ready"))
+                self.assertEqual(agent.run_turn(), ("done", "checked"))
+            reader = calltrace.Reader(agent.trace.dir)
+            statuses = [n for n in reader.notes if n["kind"] == "step_status"]
+            self.assertEqual(len(statuses), 1)
+            self.assertIn("memory: query error", statuses[0]["text"])
+            body = str(reader.body(max(reader.requests)))
+            self.assertIn("[harness] step 2.1", body)
+            self.assertIn("Possible actions inferred", body)
+            graph.feedback.assert_called_once()
 
     def test_finish_skips_steps_already_saved_to_memory(self):
         with tempfile.TemporaryDirectory() as tmp, patch("multi_freehand.runtime.memory.service") as service:
@@ -175,8 +211,12 @@ class TrajectoryTests(unittest.TestCase):
             for key in ("1.1.1", "2.1.2"):
                 n = writer.request({"model": "model", "input": []}, "input", 1, step=key, visible_step="1.1")
                 writer.response(n, True, output=[])
+                writer.note(n, "step_status", step=key, text="finished " + key)
             steps = viewertrace.build_view(home)["steps"]["lines"][aid]
             self.assertEqual([(s["step"],s["visibleStep"]) for s in steps], [("1.1.1","1.1"),("2.1.2","1.1")])
+            for step in steps:
+                ctx = viewertrace.step_context(home, aid, step["id"])["context"]
+                self.assertEqual(ctx["stepSegments"][-1]["content"][0]["text"], "finished " + step["step"])
 
     def test_finish_enqueue_does_not_wait_for_encoder(self):
         from threading import Event

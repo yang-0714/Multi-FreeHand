@@ -325,15 +325,21 @@ class Graph:
             return [(path, first) for _, _, path, first in beam if path]
 
     def feedback(self, ticket, descriptions, cfg):
+        """Return the best first-hop cosine and reuse the same scores for confidence updates."""
         texts = list(dict.fromkeys(t.strip() for t in descriptions if isinstance(t,str) and t.strip()))
-        if not ticket or not texts or cfg["learning_rate"] == 0:
+        if not ticket or not texts:
             return
         actual = np.asarray(self.encode(texts))
         evidence = {}
+        best = -1.0
         for head in ticket:
-            y = float(np.clip((actual @ head.center).max(), 0, 1))
+            cosine = float(np.clip((actual @ head.center).max(), -1, 1))
+            best = max(best, cosine)
+            y = max(0., cosine)
             for i, s in zip(head.ids, head.similarities):
                 evidence[i] = max((float(s), y), evidence.get(i, (0., 0.)))
+        if cfg["learning_rate"] == 0:
+            return best
         with self.lock, self.db:
             # Read and update the live value in SQL; outstanding requests may share samples.
             self.db.executemany("UPDATE edges SET weight=weight+?*(?-weight) WHERE id=?",
@@ -346,3 +352,4 @@ class Graph:
             if self.db.executemany("DELETE FROM edges WHERE id=? AND weight<?",
                                    [(i, cfg["delete_weight"]) for i in evidence]).rowcount:
                 self.index = None
+        return best
